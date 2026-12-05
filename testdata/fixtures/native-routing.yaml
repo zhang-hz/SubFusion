@@ -1,0 +1,100 @@
+# SubFusion 原生 routing 合成 fixture（假数据）。
+#
+# 用途：routing schema 解析、组展开、规则集内联、mihomo 规则生成与 golden 对比。
+# 不是 mihomo 配置，也不是 INI；只供 SubFusion 导入/编译链路读取。
+# 组名、正则与规则目标与 testdata/fixtures/vpn1.yaml、vpn2.yaml 的节点命名对应。
+
+version: 1
+
+node_ops:
+  include:
+    - "(香港|HK|Hong Kong|日本|JP|Japan|新加坡|SG|Singapore|美国|US|United States)"
+  exclude:
+    - "(剩余流量|到期时间|到期|过期|重置|套餐|官网)"
+  rename:
+    - match: "\\s*\\[[0-9.]+[xX]\\]\\s*$"
+      replace: ""
+  emoji:
+    add: true
+    remove_old: true
+    rules:
+      - {match: "(香港|HK|Hong Kong)", emoji: "🇭🇰"}
+      - {match: "(日本|JP|Japan)", emoji: "🇯🇵"}
+      - {match: "(新加坡|SG|Singapore)", emoji: "🇸🇬"}
+      - {match: "(美国|US|United States)", emoji: "🇺🇸"}
+
+compile_options:
+  enable_rules: true
+  overwrite_base_rules: true
+
+groups:
+  - name: "🚀 节点选择"
+    type: select
+    members:
+      - {ref: "♻️ 自动选择"}
+      - {ref: "🇭🇰 香港节点"}
+      - {ref: "🇯🇵 日本节点"}
+      - {ref: "🇸🇬 新加坡节点"}
+      - {ref: "🇺🇸 美国节点"}
+      - {group_id: "0-1"}
+      - {insert_group_id: "0"}
+      - {ref: "DIRECT"}
+  - name: "♻️ 自动选择"
+    type: url-test
+    members:
+      - {all: true}
+    url: "https://cp.example.test/generate_204"
+    interval: 300
+    tolerance: 50
+  - name: "🇭🇰 香港节点"
+    type: url-test
+    members:
+      - {match: "(香港|HK|Hong Kong)"}
+    url: "https://cp.example.test/generate_204"
+    interval: 300
+    tolerance: 50
+  - name: "🇯🇵 日本节点"
+    type: fallback
+    members:
+      - {match: "(日本|JP|Japan)"}
+    url: "https://cp.example.test/generate_204"
+    interval: 300
+  - name: "🇸🇬 新加坡节点"
+    type: url-test
+    members:
+      - {match: "(新加坡|SG|Singapore)"}
+    url: "https://cp.example.test/generate_204"
+    interval: 300
+    tolerance: 50
+  - name: "🇺🇸 美国节点"
+    type: url-test
+    members:
+      - {match: "(美国|US|United States)"}
+    url: "https://cp.example.test/generate_204"
+    interval: 300
+    tolerance: 50
+  - name: "🎯 全球直连"
+    type: select
+    members:
+      - {ref: "DIRECT"}
+  - name: "🛑 广告拦截"
+    type: select
+    members:
+      - {ref: "REJECT"}
+  - name: "🧬 ChatGPT"
+    type: select
+    members:
+      - {ref: "🇺🇸 美国节点"}
+      - {ref: "DIRECT"}
+
+rulesets:
+  - {group: "🚀 节点选择", geosite: "gfw"}
+  - {group: "🎯 全球直连", geosite: "cn"}
+  - {group: "🎯 全球直连", geoip: "CN"}
+  - {group: "🛑 广告拦截", geosite: "category-ads-all"}
+
+rules:
+  - "DOMAIN-SUFFIX,example.test,🎯 全球直连"
+  - "DOMAIN-SUFFIX,openai.example.test,🧬 ChatGPT"
+  - "IP-CIDR,192.0.2.0/24,🎯 全球直连,no-resolve"
+  - "MATCH,🚀 节点选择"

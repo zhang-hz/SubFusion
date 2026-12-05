@@ -1,0 +1,116 @@
+# VPN1 合成源配置（假数据）。
+#
+# 用途：SubFusion 源解析 / DNS 作用域推导 / 节点管线 / mihomo -t 校验的离线输入。
+# 所有域名、地址、端口、凭证均为虚构值，不得作为真实 mihomo 配置或订阅使用。
+#
+# DNS 结构：源自身监听 udp://127.0.0.1:7874 解引用到 nameserver-policy。
+# 节点域名全部由 nameserver-policy 覆盖；hosts 提供域名别名链。
+
+mixed-port: 17890
+mode: rule
+log-level: warning
+ipv6: false
+
+proxies:
+  - name: "🇭🇰 香港 01"
+    type: anytls
+    server: vpn1-node-01.example.test
+    port: 35101
+    password: vpn1-fake-password-01
+    client-fingerprint: chrome
+    sni: vpn1-node-01.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+  - name: "🇭🇰 香港 02 [0.5X]"
+    type: anytls
+    server: vpn1-node-02.example.test
+    port: 35102
+    password: vpn1-fake-password-02
+    client-fingerprint: chrome
+    sni: vpn1-node-02.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+  - name: "🇯🇵 日本 01"
+    type: anytls
+    server: vpn1-node-03.example.test
+    port: 35103
+    password: vpn1-fake-password-03
+    client-fingerprint: chrome
+    sni: vpn1-node-03.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+    dialer-proxy: "🇭🇰 香港 01"
+  - name: "剩余流量：100GB"
+    type: ss
+    server: 192.0.2.99
+    port: 9
+    cipher: aes-128-gcm
+    password: vpn1-fake-pseudo-password
+    udp: true
+
+dns:
+  enable: true
+  ipv6: false
+  listen: 0.0.0.0:7874
+  use-hosts: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "+.example.test"
+    - "+.lan"
+    - "*.local"
+  default-nameserver:
+    - 192.0.2.53
+    - 198.51.100.53
+  nameserver:
+    - https://doh-default.vpn1-resolver.example.test/dns-query
+  proxy-server-nameserver:
+    - udp://127.0.0.1:7874
+  nameserver-policy:
+    "vpn1-node-01.example.test": [https://doh-node.vpn1-resolver.example.test/dns-query]
+    "vpn1-node-02.example.test": [https://doh-node.vpn1-resolver.example.test/dns-query]
+    "vpn1-node-03.example.test": [https://doh-node.vpn1-resolver.example.test/dns-query]
+    "vpn1-pool-a.example.test": [https://doh-node.vpn1-resolver.example.test/dns-query]
+    "vpn1-edge.example.test": [https://doh-node.vpn1-resolver.example.test/dns-query]
+
+hosts:
+  "vpn1-node-01.example.test": "vpn1-pool-a.example.test"
+  "vpn1-edge.example.test": "vpn1-node-03.example.test"
+
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  override-destination: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+  skip-domain:
+    - "+.telemetry.example.test"
+
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    proxies:
+      - "🇭🇰 香港 01"
+      - "🇭🇰 香港 02 [0.5X]"
+      - "🇯🇵 日本 01"
+      - DIRECT
+  - name: "♻️ 自动选择"
+    type: url-test
+    proxies:
+      - "🇭🇰 香港 01"
+      - "🇭🇰 香港 02 [0.5X]"
+      - "🇯🇵 日本 01"
+    url: https://cp.example.test/generate_204
+    interval: 300
+    tolerance: 50
+
+rules:
+  - "DOMAIN-SUFFIX,example.test,DIRECT"
+  - "MATCH,🚀 节点选择"

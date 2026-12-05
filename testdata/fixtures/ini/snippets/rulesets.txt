@@ -1,0 +1,6 @@
+; 条目级 !!import: 片段（片段模式）：ruleset 裸条目。
+; 被 acl4ssr.ini 的 ruleset=!!import: 引用。
+; 全部为假数据；URL 规则集只在生成期由 fetcher 提供内容。
+
+🚀 节点选择,[]GEOSITE,gfw
+🛑 广告拦截,https://rules.example.test/ads.list

@@ -1,0 +1,4 @@
+; groups.txt 内嵌 !!import: 的目标片段（片段模式）。
+; 全部为假数据。
+
+🇯🇵 日本节点`url-test`(日本|JP|Japan)`https://cp.example.test/generate_204`300,,50

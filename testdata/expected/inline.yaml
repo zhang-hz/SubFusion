@@ -1,0 +1,98 @@
+# inline 期望骨架（假数据）。
+#
+# 用途：fusion inline 输出的最小可加载骨架，固定生成段的形状与顺序约定；
+# 不是 vpn1/vpn2/native-routing 的具体生成结果，期望 golden 由 fusion 测试维护
+# （更新显式设置 UPDATE_GOLDEN=1 并审查 diff）。
+# 全部域名、地址、凭证均为虚构值。
+
+mixed-port: 7890
+mode: rule
+log-level: warning
+ipv6: false
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  use-hosts: true
+  default-nameserver:
+    - 192.0.2.53
+    - 198.51.100.53
+  nameserver:
+    - https://doh.base-resolver.example.test/dns-query
+  proxy-server-nameserver:
+    - https://doh-node.vpn1-resolver.example.test/dns-query
+    - https://doh.vpn2-resolver.example.test/dns-query
+  proxy-server-nameserver-policy:
+    "vpn1-node-01.example.test": [https://doh-node.vpn1-resolver.example.test/dns-query]
+    "vpn1-pool-a.example.test": [https://doh-node.vpn1-resolver.example.test/dns-query]
+    "vpn2-node-01.example.test": [https://doh.vpn2-resolver.example.test/dns-query]
+    "vpn2-pool-b.example.test": [https://doh.vpn2-resolver.example.test/dns-query]
+
+hosts:
+  "vpn1-node-01.example.test": "vpn1-pool-a.example.test"
+  "vpn1-edge.example.test": "vpn1-node-03.example.test"
+  "vpn2-edge.example.test": "vpn2-node-02.example.test"
+  "vpn2-node-03.example.test": "vpn2-pool-b.example.test"
+
+proxies:
+  - name: "[VPN1] 🇭🇰 香港 01"
+    type: anytls
+    server: vpn1-node-01.example.test
+    port: 35101
+    password: vpn1-fake-password-01
+    client-fingerprint: chrome
+    sni: vpn1-node-01.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+  - name: "[VPN1] 🇯🇵 日本 01"
+    type: anytls
+    server: vpn1-node-03.example.test
+    port: 35103
+    password: vpn1-fake-password-03
+    client-fingerprint: chrome
+    sni: vpn1-node-03.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+    dialer-proxy: "[VPN1] 🇭🇰 香港 01"
+  - name: "[VPN2] 🇺🇸 美国 01"
+    type: anytls
+    server: vpn2-node-03.example.test
+    port: 35203
+    password: vpn2-fake-password-03
+    client-fingerprint: chrome
+    sni: vpn2-node-03.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    proxies:
+      - "[VPN1] 🇭🇰 香港 01"
+      - "[VPN1] 🇯🇵 日本 01"
+      - "[VPN2] 🇺🇸 美国 01"
+      - DIRECT
+  - name: "♻️ 自动选择"
+    type: url-test
+    proxies:
+      - "[VPN1] 🇭🇰 香港 01"
+      - "[VPN1] 🇯🇵 日本 01"
+      - "[VPN2] 🇺🇸 美国 01"
+    url: https://cp.example.test/generate_204
+    interval: 300
+    tolerance: 50
+  - name: "🎯 全球直连"
+    type: select
+    proxies:
+      - DIRECT
+  - name: "🛑 广告拦截"
+    type: select
+    proxies:
+      - REJECT
+
+rules:
+  - "DOMAIN-SUFFIX,example.test,🎯 全球直连"
+  - "IP-CIDR,198.51.100.0/24,🎯 全球直连,no-resolve"
+  - "MATCH,🚀 节点选择"

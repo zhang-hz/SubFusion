@@ -1,0 +1,93 @@
+# VPN2 合成源配置（假数据）。
+#
+# 用途：SubFusion 源解析 / DNS 作用域推导 / 节点管线 / mihomo -t 校验的离线输入。
+# 所有域名、地址、端口、凭证均为虚构值，不得作为真实 mihomo 配置或订阅使用。
+#
+# DNS 结构：无自身监听、无 proxy-server-nameserver；节点域名解析直接走 DoH nameserver。
+# hosts 提供域名别名，sniffer 段用于验证机场运行参数被忽略。
+
+mixed-port: 17891
+mode: rule
+log-level: warning
+ipv6: false
+
+proxies:
+  - name: "🇭🇰 香港 01"
+    type: anytls
+    server: vpn2-node-01.example.test
+    port: 35201
+    password: vpn2-fake-password-01
+    client-fingerprint: chrome
+    sni: vpn2-node-01.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+  - name: "🇸🇬 新加坡 01"
+    type: anytls
+    server: vpn2-node-02.example.test
+    port: 35202
+    password: vpn2-fake-password-02
+    client-fingerprint: chrome
+    sni: vpn2-node-02.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+  - name: "🇺🇸 美国 01 [0.3X]"
+    type: anytls
+    server: vpn2-node-03.example.test
+    port: 35203
+    password: vpn2-fake-password-03
+    client-fingerprint: chrome
+    sni: vpn2-node-03.example.test
+    alpn: [h2, http/1.1]
+    udp: true
+
+dns:
+  enable: true
+  ipv6: false
+  use-hosts: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "+.example.test"
+    - "+.lan"
+    - "*.local"
+  default-nameserver:
+    - 192.0.2.53
+    - 198.51.100.53
+  nameserver:
+    - https://doh.vpn2-resolver.example.test/dns-query
+
+hosts:
+  "vpn2-edge.example.test": "vpn2-node-02.example.test"
+  "vpn2-node-03.example.test": "vpn2-pool-b.example.test"
+
+sniffer:
+  enable: true
+  override-destination: false
+  sniff:
+    TLS:
+      ports: [443]
+      override-destination: true
+  skip-domain:
+    - "+.update.example.test"
+
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    proxies:
+      - "🇭🇰 香港 01"
+      - "🇸🇬 新加坡 01"
+      - "🇺🇸 美国 01 [0.3X]"
+      - DIRECT
+  - name: "♻️ 自动选择"
+    type: url-test
+    proxies:
+      - "🇭🇰 香港 01"
+      - "🇸🇬 新加坡 01"
+      - "🇺🇸 美国 01 [0.3X]"
+    url: https://cp.example.test/generate_204
+    interval: 300
+    tolerance: 50
+
+rules:
+  - "DOMAIN-SUFFIX,example.test,DIRECT"
+  - "MATCH,🚀 节点选择"

@@ -1,0 +1,8 @@
+; 条目级 !!import: 片段（片段模式：每行一个裸条目，不带 section/key）。
+; 被 acl4ssr.ini 的 custom_proxy_group 引用；末行再次 import 同目录片段。
+; 全部为假数据。
+
+♻️ 自动选择`url-test`.*`https://cp.example.test/generate_204`300,,50
+🇸🇬 新加坡节点`url-test`(新加坡|SG|Singapore)`https://cp.example.test/generate_204`300,,50
+🇺🇸 美国节点`url-test`(美国|US|United States)`https://cp.example.test/generate_204`300,,50
+!!import:groups-extra.txt
