@@ -17,10 +17,10 @@
 |---|---|---|
 | 单元 | 纯函数、解析器、编译器、DNS 推导、INI Lexer/Resolver、存储事务、auth | 是 |
 | 组件集成 | `app` 编排 + fake fetcher + 临时 SQLite；预览/刷新/订阅/规则集确认 | 是 |
-| 契约 | OpenAPI 与 handler/TS 类型一致；配置文件 schema 与示例 | 是 |
+| 契约 | OpenAPI 与 handler 由 Go 契约测试校验；TS 类型用 `pnpm --dir web check:api` 校验；配置文件 schema 与示例 | 是 |
 | Golden | 合成源 + ACL4SSR INI → routing/最终 YAML/DNS 矩阵/诊断 | 是 |
-| 端到端 | 真实 mihomo `-t`、Docker 镜像、Go serve 静态目录、HTTP 订阅 | 是 |
-| UI | AntD 组件测试 + Playwright 冒烟 + 静态约束检查 | 是 |
+| 端到端 | 真实 mihomo `-t`（`scripts/check.sh`）；真实 HTTP 链路用可选的 `scripts/e2e-smoke.sh`；Docker 镜像属发布验证 | 是 |
+| UI | AntD 组件测试 + 静态约束检查（`scripts/check.sh`）；Playwright 冒烟独立运行 | 是 |
 | 性能/安全扫描 | 关键路径延迟、依赖 CVE、镜像扫描 | 按发布需要 |
 
 不建立多套并行 CI；以仓库脚本与单一 CI 工作流为唯一入口。
@@ -36,12 +36,13 @@
 
 ## 基线命令
 
+单一验证入口是 `bash scripts/check.sh`：按顺序执行下列步骤，逐项输出 PASS/FAIL/SKIP，任一步失败退出非 0。CI 的唯一工作流执行同一个脚本，不另设并行门禁。
+
 ```text
 gofmt -l .
 go vet ./...
 go test ./...
 go test -race ./...
-go test ./... -run TestAcceptance
 
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web typecheck
@@ -49,13 +50,19 @@ pnpm --dir web lint
 pnpm --dir web test
 pnpm --dir web build
 
-mihomo -t -d testdata/geodata -f testdata/expected/inline.yaml
+node scripts/check-web-static.mjs web/src
+bash scripts/mihomo-check.sh testdata/expected/inline.yaml
 ```
 
-- `go test` 失败时先读完整错误与日志，定位后再改；不反复重跑碰运气。
+- `web/` 存在时执行安装、类型检查、lint、组件测试、构建与静态约束；安装失败时其余 web 步骤标记 SKIP，整体仍失败。
+- mihomo 步骤需要可执行的校验二进制与预置 geodata：默认 `/tmp/mihomo` 与 `/tmp/mihomo-home`（含 `GeoSite.dat`、`geoip.metadb`），用 `MIHOMO_BIN`、`MIHOMO_HOME` 覆盖。`scripts/mihomo-check.sh` 只调用本地二进制，不联网下载 geodata；单个配置可用 `bash scripts/mihomo-check.sh [config.yaml]` 校验。
 - Golden 更新必须显式设置 `UPDATE_GOLDEN=1` 并审查 diff；默认不允许自动接受快照。
 - 测试失败不通过重试掩盖；flaky 测试必须修复或显式隔离并记录原因。
 - 覆盖率不作为门禁；关键路径必须有测试，避免为数字补空测试。
+
+Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的 UI 冒烟，需要先 `pnpm exec playwright install chromium`；它用 `page.route` 提供管理 API 响应，不启动 Go 后端，因此不验证生成与订阅链路。
+
+真实 HTTP 链路由可选入口 `bash scripts/e2e-smoke.sh` 覆盖，它同样不并入 `scripts/check.sh`：构建二进制、在随机回环端口启动临时 `subfusion serve`，用 curl 完成登录/CSRF→源→routing→profile→refresh→订阅→`mihomo -t`→provider→停用 profile 409 的完整链路。它需要 Go、curl、python3 与本地 mihomo 校验二进制、预置 geodata（默认 `/tmp/mihomo`、`/tmp/mihomo-home`，可用 `MIHOMO_BIN`、`MIHOMO_HOME` 覆盖），不访问外网，临时数据在 `mktemp -d` 中并由脚本清理。
 
 ## 领域测试矩阵
 
@@ -126,7 +133,7 @@ mihomo -t -d testdata/geodata -f testdata/expected/inline.yaml
 - 源测试、INI 导入向导、组编辑器、规则集 pending diff、Profile 预览、订阅复制。
 - 静态约束：无自研 CSS 文件/内联样式；无 ProComponents/Tailwind/拖拽库；CodeMirror 仅 YAML/JSON/diff。
 - 窄屏隐藏复杂编辑器；订阅轻操作可用。
-- Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
+- Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅；用 `page.route` 模拟管理 API，不依赖 Go 后端。
 
 ### 部署与安全
 

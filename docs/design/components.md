@@ -311,29 +311,29 @@ func (a *Auth) ChangePassword(ctx context.Context, current, next string) error
 
 ```go
 type Service struct {
-    Store     *store.DB
-    Fetcher   source.Fetcher
-    Parser    *source.Parser
-    Nodes     nodes.Pipeline
-    DNS       dnsfusion.Planner
-    Routing   routing.Compiler
-    LegacyINI legacyini.Importer
-    Fusion    fusion.Builder
-    Validator validate.Validator
-    Settings  SettingsProvider
+    Store         *store.DB
+    Auth          *auth.Auth
+    Fetcher       Fetcher
+    Parser        Parser
+    Generator     Generator
+    Validator     Validator
+    Importer      Importer
+    GroupTester   GroupTester
+    RoutingParser RoutingParser
 }
 
-func (s *Service) TestSource(ctx context.Context, draft domain.Source) (domain.SourceTest, error)
-func (s *Service) FetchSource(ctx context.Context, id string) (domain.SourceTest, error)
-func (s *Service) PreviewProfile(ctx context.Context, id string, draft *domain.Profile) (domain.Preview, error)
-func (s *Service) RefreshProfile(ctx context.Context, id string) (domain.RefreshResult, error)
+func (s *Service) TestSource(ctx context.Context, in SourceInput) (SourceTest, error)
+func (s *Service) FetchSource(ctx context.Context, id string) (SourceTest, error)
+func (s *Service) PreviewProfile(ctx context.Context, id string, draft *ProfileInput) (Preview, error)
+func (s *Service) RefreshProfile(ctx context.Context, id string) (RefreshResult, error)
 func (s *Service) ApproveRuleset(ctx context.Context, rulesetID string) error
-func (s *Service) Subscription(ctx context.Context, profileID, token string) (domain.Subscription, error)
+func (s *Service) Subscription(ctx context.Context, profileID, token string) (Subscription, error)
+func (s *Service) Provider(ctx context.Context, profileID string, generation domain.Generation, sourceID, token string) (ProviderContent, error)
 ```
 
 - `Service` 负责单飞、超时、当前配置替换与错误分类；不直接写 HTTP。
 - `PreviewProfile` 不发布；`RefreshProfile` 发布。
-- `Subscription` 执行一次请求驱动的生成（与 `RefreshProfile` 同管线），校验通过后读取当前配置；失败时返回当前配置 + stale，无当前配置返回 503。
+- `Subscription` 执行一次请求驱动的生成（与 `RefreshProfile` 同管线，按 profile singleflight 合并）：校验通过后原子发布并返回该 generation；失败时有当前配置则返回当前配置并标记 stale，无当前配置返回 503。
 - provider 路径只读当前 generation；不触发重新生成。
 
 ### HTTP 层
@@ -388,9 +388,10 @@ store.Tx:
 ```text
 server /sub/{profileId}.yaml?token
   → app.Subscription
-  → 校验 token/profile
-  → 使用当前配置；必要时触发一次刷新（按架构的请求驱动语义）
-  → 返回当前 YAML；失败时返回当前 + stale，或 503
+  → 校验 token/profile（停用 profile 返回冲突诊断）
+  → 触发一次生成（与刷新同管线，singleflight 合并）
+  → 成功：原子发布当前配置与 provider，返回新 generation 的 YAML
+  → 失败：有 current 则返回 current + stale，无 current 则 503
 ```
 
 ### INI 导入
@@ -406,11 +407,11 @@ app 接收文件/zip/layers/URLs
 ## 并发与所有权
 
 - 每个 profile 的生成/发布由 `app` 的 singleflight 串行化；并发订阅请求共享一次结果。
-- 源与规则集拉取在单次生成内可并行，结果按源/规则集顺序回收；并发上限来自设置。
-- `validate` 使用有界信号量，避免 `mihomo -t` 并发耗尽资源。
+- 源与规则集拉取在单次生成内可并行，结果按源/规则集顺序回收；并发上限为设置 `fetch_concurrency`（1..16）。
+- `validate` 使用独立于拉取的有界信号量，最多同时运行 4 个 `mihomo -t`，避免子进程与临时文件耗尽资源。
 - SQLite 使用 WAL；写事务短小，不在事务中执行网络请求或子进程。
 - `domain` 值对象在编排中只读；需要变换时返回新值。
-- 全局设置与 token 由 `SettingsProvider` 读取，缓存为只读快照；更新通过 store 事务。
+- 全局设置与 token 由 `Service.settingsSnapshot` 在每次生成开始时读取为只读快照；更新通过 store 事务写入，下一次生成生效。
 
 ## 错误模型
 

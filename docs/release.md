@@ -86,8 +86,9 @@ CMD ["serve", "--web-dir", "/app/web"]
 - 非 root 用户运行；根文件系统只读；`/data` 为唯一可写卷。
 - `/data` 保存 SQLite、导入/校验临时目录；挂载持久卷。
 - geodata 位于 `/app/geodata`，由镜像预置或由部署挂载，不属于 `/data` 应用数据。
+- mihomo 校验二进制位于 `/app/mihomo`，即设置 `mihomo_binary` 的默认值；镜像不创建 PATH 链接。
 - `--web-dir /app/web`；SPA fallback 到 `index.html`；API/`/sub`/`/p` 优先。
-- `HEALTHCHECK` 使用应用自身健康检查或最小 HTTP 端点。
+- `HEALTHCHECK` 执行 `/app/subfusion healthcheck`：探测 `SUBFUSION_HEALTH_URL`（默认 `http://127.0.0.1:8080/healthz`），2xx 为健康。distroless 镜像无需 shell 或 curl，探测不写文件，可在只读根文件系统下运行。
 - 运行镜像不含 shell 依赖、Node、包管理器、构建工具。
 - 镜像标签不可变；`latest` 仅作便利标签，部署应使用版本或 digest。
 
@@ -166,7 +167,8 @@ docker run --rm --read-only -v /tmp/subfusion-data:/data subfusion:<version> ser
 
 - `docker save` 后检查文件清单：不含 `node`、`npm`、`pnpm`、`node_modules`、构建缓存。
 - 运行用户非 root；根文件系统只读；`/data` 可写。
-- `/app/mihomo -v` 为固定版本；geodata 存在。
+- `/app/mihomo -v` 为固定版本；`mihomo_binary` 默认值 `/app/mihomo` 可用；geodata 存在。
+- 运行容器的 `HEALTHCHECK` 为 healthy：`subfusion healthcheck` 通过回环探测 `/healthz`。
 - Go 二进制 `--version` 输出正确版本/commit。
 - 静态目录 `/` 返回 SPA；`/healthz` 正常；API/订阅优先于静态回退。
 - 登录、CSRF、订阅 token、provider 404、规则集 pending 冒烟。
@@ -178,8 +180,8 @@ docker run --rm --read-only -v /tmp/subfusion-data:/data subfusion:<version> ser
 - [ ] 前后端测试、lint、类型检查、构建通过
 - [ ] golden/验收测试通过；`mihomo -t` 通过
 - [ ] 运行镜像无 Node/包管理器/构建工具
-- [ ] 镜像非 root、只读根、`/data` 卷、healthz
-- [ ] mihomo/geodata 版本与哈希记录
+- [ ] 镜像非 root、只读根、`/data` 卷、healthz；运行容器 healthcheck 为 healthy
+- [ ] mihomo/geodata 版本与哈希记录；`mihomo_binary` 默认路径 `/app/mihomo` 可用
 - [ ] checksums、许可证/第三方通知完整
 - [ ] 依赖与镜像 CVE 扫描通过
 - [ ] 数据库备份策略与回滚步骤明确

@@ -58,13 +58,13 @@ web_dir: ./web
 | `fetch_max_body_bytes` | int | `10485760` | > 0 |
 | `fetch_concurrency` | int | `4` | 1..16 |
 | `allow_private_sources` | bool | `false` | 是否允许私网/回环源与导入 URL |
-| `mihomo_binary` | string | `/usr/local/bin/mihomo` | 校验二进制路径 |
+| `mihomo_binary` | string | `/app/mihomo` | 校验二进制路径；与发布镜像中的路径一致 |
 | `mihomo_timeout_ms` | int | `10000` | > 0 |
 | `geodata_dir` | string | `/app/geodata` | `mihomo -d` 使用；部署提供 |
 | `session_ttl_seconds` | int | `86400` | 管理员会话有效期 |
 | `subscription_token` | string | 启动时生成 | 实例级单 token；通过轮换接口更新 |
 
-设置 API 更改后立即生效；已在进行的生成使用启动时的只读快照。
+设置 API 更改后立即生效；进行中的生成使用各自开始时的只读快照。
 
 ## 源定义
 
@@ -260,7 +260,7 @@ enabled: true
 | `output.mode` | enum | `inline` / `providers` |
 | `output.provider.interval` | int | 秒；默认 3600；仅 provider |
 | `output.provider.health_check` | bool | 默认 false；仅 provider |
-| `enabled` | bool | 默认 true |
+| `enabled` | bool | 默认 true；停用后 preview/refresh 与订阅/provider 拒绝生成，读取与编辑不受影响 |
 
 `output.mode=providers` 需要设置 `public_base_url` 非空。
 

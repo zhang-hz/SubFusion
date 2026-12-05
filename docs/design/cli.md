@@ -34,11 +34,11 @@ subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]
 ## build
 
 ```text
-subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--public-base-url url]
+subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--geodata dir] [--public-base-url url]
 ```
 
 - 读取 Bundle（源/routing/profile），拉取源与规则集，生成 mihomo YAML。
-- `--validate` 运行内部校验 + `mihomo -t`；失败退出码 3。
+- `--validate` 运行内部校验 + `mihomo -t`；`--mihomo` 缺省 `/app/mihomo`，`--geodata` 提供时作为 `-d` 参数；失败退出码 3。
 - provider 模式必须提供 `--public-base-url` 或 bundle/settings 中的公开前缀。
 - 不读写服务数据库。
 - 规则集使用已确认内容；本地构建没有 approved 时首次拉取自动确认。
@@ -50,7 +50,7 @@ subfusion validate -f config.yaml [--mihomo path] [--geodata dir]
 ```
 
 - 对已有 mihomo YAML 执行内部校验与 `mihomo -t`。
-- `--geodata` 覆盖设置中的 geodata 目录。
+- `--mihomo` 缺省 `/app/mihomo`；`--geodata` 作为 `mihomo -d` 目录，未提供时不传 `-d`。
 - 失败退出码 3；诊断输出到 stderr，`--json` 时为 JSON。
 
 ## import-ini
@@ -70,7 +70,9 @@ subfusion import-ini \
 - 不写服务数据库；可在导入前用编辑器复核。
 - 导入失败退出码 3；不产生部分输出。
 - `--json` 输出 ImportReport 与诊断。
-- 本地引用限制在 `--import-root`；URL 受 SSRF 规则约束。
+- `--entry` 可以只存在于 `--zip`：本地导入根没有入口时，由解析器在 zip 内查找入口；`--zip` 文件本身必须位于 `--import-root` 内。
+- 本地引用限制在 `--import-root`；zip 作为虚拟文件来源参与解析，zip 内的相对引用在 bundle 内解析，不出 bundle 根。
+- URL 受 SSRF 规则约束。
 
 ## admin
 
@@ -92,6 +94,18 @@ subfusion subscription-token rotate [--data-dir dir]
 - 轮换实例级订阅 token；旧订阅/provider URL 立即失效。
 - 输出新 token 到 stdout；不写入日志。
 - 服务运行时执行需确保 SQLite 可用。
+
+## healthcheck
+
+```text
+subfusion healthcheck [--json]
+```
+
+- 对 `SUBFUSION_HEALTH_URL`（默认 `http://127.0.0.1:8080/healthz`）执行一次 GET，超时 3s。
+- 2xx 退出 0；非 2xx、不可达或 URL 不是绝对 http(s) 退出 1；未知参数退出 2。
+- 成功默认静默；`--json` 在 stdout 输出 `{"status":"ok"}`；失败只输出不含探测目标与响应体的诊断。
+- 不打印探测 URL 与响应体：URL 可能携带部署凭据，退出码是容器健康信号。
+- 不写文件、不访问数据库，可在只读根文件系统与 distroless 镜像内运行；容器 `HEALTHCHECK` 使用该子命令。
 
 ## 版本
 

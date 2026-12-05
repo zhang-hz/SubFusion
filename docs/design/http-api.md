@@ -47,16 +47,17 @@
 |---|---|
 | 200 | 成功；生成失败但返回诊断也用 200（管理预览/刷新） |
 | 201 | 创建成功 |
-| 204 | 删除/登出成功 |
+| 204 | 删除/登出/改密成功 |
 | 400 | 请求格式/字段非法 |
 | 401 | 未登录/会话过期 |
 | 403 | CSRF/token/权限失败 |
 | 404 | 资源不存在 |
-| 409 | 资源被引用，不能删除 |
+| 409 | 资源被引用不能删除，或资源状态冲突（如停用的 profile 不得生成/发布） |
 | 413 | 请求体过大 |
 | 422 | 配置语义校验失败（创建/更新/导入提交） |
 | 429 | 登录限速 |
 | 503 | 订阅请求无当前配置且生成失败 |
+| 504 | 生成操作整体超时（管理预览/刷新） |
 
 ## 认证
 
@@ -71,7 +72,7 @@
 响应 200：
 
 ```json
-{"csrf_token": "...", "expires_at": "..."}
+{"authenticated": true, "csrf_token": "...", "expires_at": "..."}
 ```
 
 - 失败 401；连续失败 429。
@@ -97,7 +98,7 @@
 {"current_password": "...", "new_password": "..."}
 ```
 
-- 200；失效所有会话（包括当前），响应后需重新登录。
+- 204；失效所有会话（包括当前）并清除 Cookie，响应后需重新登录。
 - 当前密码错误 403；新密码不满足策略 422。
 
 ## 设置
@@ -115,7 +116,7 @@
   "fetch_max_body_bytes": 10485760,
   "fetch_concurrency": 4,
   "allow_private_sources": false,
-  "mihomo_binary": "/usr/local/bin/mihomo",
+  "mihomo_binary": "/app/mihomo",
   "mihomo_timeout_ms": 10000,
   "geodata_dir": "/app/geodata",
   "session_ttl_seconds": 86400,
@@ -128,8 +129,8 @@
 - 局部更新；未提供字段保持不变。
 - `public_base_url` 必须为 http/https 或空。
 - `default_headers` 值必须为字符串。
-- `mihomo_binary`/`geodata_dir` 必须存在或可创建。
-- 变更立即生效；进行中的生成使用启动快照。
+- `mihomo_binary` 必须是已存在的文件；`geodata_dir` 必须存在且为目录，不存在时服务尝试创建。
+- 变更立即生效；进行中的生成使用各自开始时的快照。
 
 ### `POST /api/subscription-token/rotate`
 
@@ -354,6 +355,8 @@ Content-Type 二选一：
 | `POST /api/profiles/:id/preview` | 生成预览，不发布 |
 | `POST /api/profiles/:id/refresh` | 生成、校验、发布 |
 
+- profile 可停用；停用只影响生成类操作：`preview`、`refresh` 以及订阅/provider 请求返回 409 `PROFILE_DISABLED` 并带说明诊断，读取与编辑不受影响。
+
 ### `POST /api/profiles/:id/preview`
 
 请求可带草稿：
@@ -363,6 +366,7 @@ Content-Type 二选一：
 ```
 
 - 省略 body 使用已保存 profile。
+- 停用 profile 的预览返回 409 `PROFILE_DISABLED`；草稿把 `enabled` 改为 true 时按启用后的定义生成。
 - 响应 200：
 
 ```json
@@ -376,12 +380,15 @@ Content-Type 二选一：
   "references": [
     {"from": "dialer-proxy", "to": "旧组", "status": "rewritten"}
   ],
-  "providers": [],
+  "providers": [
+    {"source_id": "vpn1", "url": "", "bytes": 1234, "hash": "...", "valid": true}
+  ],
   "stale": false
 }
 ```
 
 - 校验失败 `ok:false`，仍返回 200 + diagnostics；请求非法 400/422。
+- 预览候选不是已发布 generation：`providers[].url` 恒为空，`source_id`/`bytes`/`hash`/`valid` 元数据保留；可访问的 provider URL 只在刷新或订阅发布后由 provider 端点提供。
 
 ### `POST /api/profiles/:id/refresh`
 
@@ -398,7 +405,8 @@ Content-Type 二选一：
 ```
 
 - `status`: `published` / `failed` / `stale`。
-- 刷新失败仍返回 200 + diagnostics；订阅端点在没有当前配置时返回 503。
+- 停用 profile 的刷新返回 409 `PROFILE_DISABLED`。
+- 刷新失败仍返回 200 + diagnostics；有当前配置时保留并标记 stale，没有当前配置时订阅端点返回 503。
 - 上游超时作为诊断返回，不改变当前配置。
 
 ## 规则集
@@ -446,28 +454,32 @@ Content-Type 二选一：
 
 ### `GET /sub/{profileId}.yaml?token=...`
 
+- 请求驱动一次生成（与 refresh 同管线，按 profile singleflight 合并）：成功则原子发布新 generation 并返回该 YAML；失败时若有当前配置，继续服务当前配置并以 `X-SubFusion-Status: stale` 标记；无当前配置返回 503 与诊断。
 - 200：mihomo YAML；`Content-Type: application/yaml`。
-- Header：`ETag`、`Last-Modified`、`X-SubFusion-Status: fresh|stale`、`X-SubFusion-Generation`。
-- token 无效 403；profile 不存在 404；无当前配置 503。
+- Header：`ETag`、`Last-Modified`、`Cache-Control: no-cache`、`X-SubFusion-Status: fresh|stale`、`X-SubFusion-Generation`、`X-SubFusion-Generated-At`。
+- token 无效 403；profile 不存在 404；profile 停用 409 `PROFILE_DISABLED`；无当前配置 503。
 - 条件请求命中返回 304。
 
 ### `GET /p/{profileId}/{generationId}/{sourceId}.yaml?token=...`
 
-- 200：provider YAML（`proxies:` 列表）。
+- 200：provider YAML（`proxies:` 列表）；`Content-Type: application/yaml`。
+- Header：`ETag`、`Last-Modified`、`Cache-Control: no-cache`、`X-SubFusion-Generation`。
 - 只读当前 generation；旧 generation 或 source 不存在 404。
-- token 无效 403。
+- token 无效 403；profile 停用 409 `PROFILE_DISABLED`。
+- 条件请求命中返回 304。
 
 ## OpenAPI
 
 - 管理 API 的契约源：[OpenAPI 规范](../api/openapi.yaml)。
 - 构建期生成 TypeScript 类型；前端不手写重复 DTO。
 - 订阅/provider 端点与 `/healthz` 不进入管理 OpenAPI；其格式由 [架构](../architecture/fusion-pipeline.md) 与本文约束。
-- CI 校验 OpenAPI 与生成类型一致；handler 与 schema 漂移视为失败。
+- `pnpm --dir web check:api` 校验生成的 TypeScript 类型与 OpenAPI 一致；handler 与 schema 的漂移由 `go test ./...` 中的 Go 契约测试检查。
 
 ## 并发与冲突
 
-- 同一 profile 的预览/刷新按 singleflight 合并；并发请求共享结果。
+- 同一 profile 的预览、刷新与订阅生成按 singleflight 合并；并发请求共享一次生成结果。
 - 更新 profile/routing/source 不阻塞进行中的生成；生成使用开始时读取的快照。
 - 删除被 profile 引用的 source/routing 返回 409；需先调整或删除 profile。
+- profile 停用是状态冲突而非引用冲突：其生成类请求返回 409 `PROFILE_DISABLED`。
 - 规则集批准/拒绝是事务操作；与生成并发时，下一次生成看到新 approved。
-- 订阅读取当前配置不等待生成；生成提交后下一次请求看到新 generation。
+- 发布是原子的：订阅请求成功返回即已发布该 generation；失败时继续服务上一次 current 并标记 stale。

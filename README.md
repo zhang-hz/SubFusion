@@ -48,8 +48,8 @@ export SUBFUSION_ADMIN_PASSWORD='首次启动的管理员密码'
 
 - 首次启动用 `SUBFUSION_ADMIN_PASSWORD` 创建单管理员；订阅 token 在首次启动时自动生成，之后从设置页或 `subscription-token rotate` 获取。
 - 配置优先级为 CLI 参数 > 环境变量 > 启动配置文件 > 默认值。环境变量：`SUBFUSION_CONFIG`、`SUBFUSION_LISTEN`、`SUBFUSION_DATA_DIR`、`SUBFUSION_WEB_DIR`、`SUBFUSION_ADMIN_PASSWORD`。
-- 管理设置中的 `mihomo_binary` 与 `geodata_dir`（默认 `/usr/local/bin/mihomo`、`/app/geodata`）是预览、刷新与发布的校验输入。
-- 其他子命令 `build`、`validate`、`import-ini`、`admin set-password`、`subscription-token rotate` 见 [CLI](docs/design/cli.md)。
+- 管理设置中的 `mihomo_binary` 与 `geodata_dir`（默认 `/app/mihomo`、`/app/geodata`）是预览、刷新与发布的校验输入。
+- 其他子命令 `build`、`validate`、`import-ini`、`admin set-password`、`subscription-token rotate`、`healthcheck` 见 [CLI](docs/design/cli.md)。
 
 ## 反向代理与订阅
 
@@ -73,12 +73,14 @@ export SUBFUSION_ADMIN_PASSWORD='首次启动的管理员密码'
 
 - `gofmt -l .`、`go vet ./...`、`go test ./...`、`go test -race ./...`
 - `web/` 存在时：`pnpm --dir web install --frozen-lockfile`、typecheck、lint、test、build（安装失败时其余 web 步骤标记跳过）
-- `mihomo -t testdata/expected/inline.yaml`
+- `bash scripts/mihomo-check.sh testdata/expected/inline.yaml`（`mihomo -t`）
 - `web/src` 的 AntD-only 静态约束：无自研样式表、无内联 `style` 属性、无 ProComponents/Tailwind/拖拽库/CSS-in-JS import
 
 前置条件：mihomo v1.19.34 校验二进制位于 `/tmp/mihomo`，预置 geodata（`GeoSite.dat`、`geoip.metadb`）位于 `/tmp/mihomo-home`；可用 `MIHOMO_BIN`、`MIHOMO_HOME` 覆盖。单个配置可用 `bash scripts/mihomo-check.sh [config.yaml]` 校验。
 
 Golden 期望文件默认只读，更新必须显式设置 `UPDATE_GOLDEN=1` 并审查 diff，不自动接受快照。CI 只有 `.github/workflows/ci.yml` 一个工作流，固定 Go/Node/mihomo 版本并运行同一个脚本。
+
+可选的 `bash scripts/e2e-smoke.sh` 在临时目录构建二进制并启动真实 `serve`，用 curl 覆盖登录→源→routing→profile→refresh→订阅→provider→停用 profile 的全链路，并用 `mihomo -t` 校验生成结果；它需要 Go、curl、python3 与同样的 mihomo/geodata 前置条件，不并入 `check.sh`。
 
 ## UI 边界
 
