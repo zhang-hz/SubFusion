@@ -34,13 +34,15 @@ dist/
 └── checksums.txt            # SHA-256
 ```
 
-构建产物 `dist/` 不入库；Docker 镜像：
+构建产物 `dist/` 不入库；自动化发布把镜像推送到 GHCR，并附按架构的离线归档：
 
 ```text
-subfusion:<version>
-subfusion:<commit>
-subfusion:latest
+ghcr.io/<owner>/subfusion:<tag>        # 版本 tag：v1.2.3 或预发布 v1.2.3-rc.1
+ghcr.io/<owner>/subfusion:sha-<short>  # 同一次构建的 commit
+ghcr.io/<owner>/subfusion:latest       # 仅稳定版，部署不使用
 ```
+
+镜像同时发布 `subfusion-<version>-linux-amd64.tar.gz`、`subfusion-<version>-linux-arm64.tar.gz` 与 `checksums.txt`；归档在 CI 中按目标架构 `docker load` 校验。
 
 镜像内含 `/app/subfusion`、`/app/web/`、`/app/mihomo`、`/app/geodata/`；不含 Node、包管理器或构建工具。
 
@@ -74,6 +76,16 @@ subfusion:latest
 - 不在镜像中保留 `node_modules`、pnpm store、源码或测试缓存。
 - Docker 构建使用 `.dockerignore`；构建缓存按 [AGENTS.md](../AGENTS.md) 第 9 节管理，避免空间爆炸。
 - 大构建前后查看 `docker system df`；只清理本任务临时镜像/容器/缓存，不清理用户卷或无关镜像。
+
+## 自动化发布
+
+发布由 [GitHub Actions 流水线](github-actions.md) 执行；本地构建流程用于开发与手工验证，自动化发布是 tag 的标准路径。
+
+- `push` SemVer tag（稳定版 `vMAJOR.MINOR.PATCH`，预发布 `vMAJOR.MINOR.PATCH-rc.N`/`-beta.N`）触发 Release 工作流：先以与 PR 相同的 `scripts/check.sh` 门禁验证 tag 提交，再构建镜像与二进制、生成归档和 `checksums.txt`、创建 GitHub Release。
+- 手动重发从默认分支 `workflow_dispatch` 输入已存在的 tag；tag 本身决定版本，工作流不创建或移动 tag。
+- 已存在的 GitHub Release 不被覆盖；需要重发同一 tag 时先删除不完整 Release，保留 tag。
+- 预发布 tag 的 Release 标记为 pre-release，且不更新 `latest`；稳定版更新 `latest`。
+- 发布后不回写 tag、镜像 tag 与 release 资产。
 
 ## 镜像契约
 
@@ -137,13 +149,14 @@ subfusion serve \
 ## 回滚
 
 - 回滚 = 旧镜像 digest + 升级前数据库备份。
+- 旧镜像按旧版本 tag 从 GHCR 解析 digest 拉取，或从对应 Release 的按架构归档 `docker load`；已发布 tag 与 Release 资产保持可取。
 - 若较新的数据库迁移已执行，较早的二进制可能无法读取数据库；必须恢复备份。
 - 回滚后重新启动服务，验证健康、登录、订阅与 provider。
 - 不做应用内配置回滚；不使用旧 provider generation（旧 URL 已失效）。
 
 ## 发布验证
 
-发布前必须完成：
+自动化发布在构建前必然运行 Release 工作流调用的 `verify` 作业（`scripts/check.sh`）；手工构建发布前必须完成：
 
 ```text
 gofmt -l .
@@ -177,6 +190,7 @@ docker run --rm --read-only -v /tmp/subfusion-data:/data subfusion:<version> ser
 ## 发布检查清单
 
 - [ ] 版本/tag/commit 一致；工作树干净
+- [ ] 自动化发布：`verify` 作业通过，`binaries`/`images`/`release` 作业成功，Release 资产与 checksums 完整
 - [ ] 前后端测试、lint、类型检查、构建通过
 - [ ] golden/验收测试通过；`mihomo -t` 通过
 - [ ] 运行镜像无 Node/包管理器/构建工具
@@ -197,6 +211,7 @@ docker run --rm --read-only -v /tmp/subfusion-data:/data subfusion:<version> ser
 - 清理本任务构建缓存/临时镜像/临时脚本；保留可复用缓存。
 - 发现回归时优先回滚镜像 + 恢复数据库，再定位。
 - 发布说明与校验和随产物保存；不记录 token、订阅 URL 凭证或源 headers。
+- 不删除已发布 tag、GHCR 版本 tag 或 Release 资产；修复通过新版本发布。
 
 ## 不做什么
 
@@ -204,5 +219,6 @@ docker run --rm --read-only -v /tmp/subfusion-data:/data subfusion:<version> ser
 - 不在运行镜像中保留 Node 或构建链。
 - 不提供应用内配置历史/回滚。
 - 不建立多套并行发布流水线或环境矩阵。
+- 不移动已发布 tag、不覆盖已存在 Release、不重建同一版本。
 - 不把构建产物、数据库、日志写入镜像层。
 - 不跳过测试或校验直接发布。

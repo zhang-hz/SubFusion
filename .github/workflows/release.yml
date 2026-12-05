@@ -1,0 +1,399 @@
+# Release pipeline for SubFusion.
+#
+# A `v*.*.*` tag (optionally with a SemVer pre-release suffix such as `-rc.1`)
+# first passes the same verification gate as a pull request through the reusable
+# CI workflow, then publishes:
+#   - a multi-architecture image on GHCR tagged `<tag>`, `sha-<short>` and, for
+#     stable tags only, `latest`, with buildx provenance and SBOM attestations;
+#   - per-architecture docker archives that `docker load` on the target
+#     architecture;
+#   - linux/amd64 and linux/arm64 binaries and a checksums file for every asset;
+#   - a GitHub Release carrying those assets, auto-generated release notes and a
+#     pre-release marker for pre-release tags.
+#
+# `workflow_dispatch` republishes an existing tag from the default branch; the
+# tag itself is authoritative for the version, so a manual run cannot invent a
+# version that does not exist. The workflow never overwrites an existing GitHub
+# Release: a repeated run fails and starts after the operator removes the
+# incomplete Release, which keeps published assets append-only.
+#
+# The image path derives from the event's repository owner and is lowercased
+# because GHCR paths must be lowercase; no account or repository name is
+# hardcoded.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish (vX.Y.Z or vX.Y.Z-rc.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One release per tag, never cancelled: an interrupted publish would leave a
+# half-populated GitHub Release. Tag pushes and manual runs for the same tag
+# share one group.
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  metadata:
+    name: resolve metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      tag_ref: ${{ steps.meta.outputs.tag_ref }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - name: Resolve tag, version and image name
+        id: meta
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          tag=$REQUESTED_TAG
+          # The tag doubles as the primary image tag, so it must be a SemVer tag
+          # (no build metadata: `+` is invalid in a docker tag) and short enough
+          # for the docker tag limit.
+          if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::'${tag}' is not a release tag; expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-<prerelease>"
+            exit 1
+          fi
+          if ((${#tag} > 128)); then
+            echo "::error::'${tag}' exceeds the 128-character docker tag limit"
+            exit 1
+          fi
+          version=${tag#v}
+          prerelease=false
+          if [[ $version == *-* ]]; then
+            prerelease=true
+          fi
+          # GHCR repository paths are lowercase; the owner comes from the event
+          # instead of a hardcoded account.
+          image="ghcr.io/$(printf '%s' "$REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/subfusion"
+          {
+            printf 'tag=%s\n' "$tag"
+            printf 'version=%s\n' "$version"
+            printf 'prerelease=%s\n' "$prerelease"
+            printf 'tag_ref=refs/tags/%s\n' "$tag"
+            printf 'image=%s\n' "$image"
+          } >>"$GITHUB_OUTPUT"
+
+      # A tag push is authoritative by construction; a manual run must point at
+      # a tag that already exists, otherwise checkout later would fail with a
+      # less useful error.
+      - name: Verify the requested tag exists
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::tag '${TAG}' does not exist in ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+
+  # Release tags are verified by exactly the pull request gate: same toolchain
+  # pins, same scripts/check.sh, no duplicated setup. The job below is the
+  # caller of the reusable workflow.
+  verify:
+    name: verify
+    needs: metadata
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.metadata.outputs.tag_ref }}
+
+  binaries:
+    name: binaries
+    needs: [metadata, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.tag_ref }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Resolve build identity
+        id: identity
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::cannot resolve the commit of the checked-out tag"
+            exit 1
+          fi
+          {
+            printf 'commit=%s\n' "$commit"
+            printf 'build_time=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Build release binaries
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          COMMIT: ${{ steps.identity.outputs.commit }}
+          BUILD_TIME: ${{ steps.identity.outputs.build_time }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false \
+              -ldflags "-s -w \
+                -X subfusion/internal/version.Version=${VERSION} \
+                -X subfusion/internal/version.Commit=${COMMIT} \
+                -X subfusion/internal/version.BuildTime=${BUILD_TIME}" \
+              -o "assets/subfusion-linux-${arch}" ./cmd/subfusion
+          done
+
+      - name: Verify binary identity and architecture
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          COMMIT: ${{ steps.identity.outputs.commit }}
+        run: |
+          set -euo pipefail
+          version_out=$(./assets/subfusion-linux-amd64 --version)
+          printf '%s\n' "$version_out"
+          if [[ $version_out != "subfusion ${VERSION} (commit ${COMMIT},"* ]]; then
+            echo "::error::binary build identity does not match the release tag"
+            exit 1
+          fi
+          file assets/subfusion-linux-arm64
+          # Build info proves the cross-compiled binary targets linux/arm64.
+          if ! go version -m assets/subfusion-linux-arm64 | grep -F 'GOARCH=arm64' >/dev/null; then
+            echo "::error::subfusion-linux-arm64 is not a linux/arm64 build"
+            exit 1
+          fi
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: assets/subfusion-linux-*
+          if-no-files-found: error
+          retention-days: 1
+
+  images:
+    name: images
+    needs: [metadata, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.tag_ref }}
+          persist-credentials: false
+
+      - name: Resolve build identity
+        id: identity
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          short=$(git rev-parse --short=7 HEAD)
+          if [[ ! $commit =~ ^[0-9a-f]{40}$ || ! $short =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::cannot resolve the commit of the checked-out tag"
+            exit 1
+          fi
+          {
+            printf 'commit=%s\n' "$commit"
+            printf 'short=%s\n' "$short"
+            printf 'build_time=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compose image tags
+        id: tags
+        env:
+          IMAGE: ${{ needs.metadata.outputs.image }}
+          VERSION_TAG: ${{ needs.metadata.outputs.tag }}
+          PRERELEASE: ${{ needs.metadata.outputs.prerelease }}
+          SHORT_COMMIT: ${{ steps.identity.outputs.short }}
+        run: |
+          set -euo pipefail
+          {
+            echo 'tags<<TAGS_EOF'
+            printf '%s:%s\n' "$IMAGE" "$VERSION_TAG"
+            printf '%s:sha-%s\n' "$IMAGE" "$SHORT_COMMIT"
+            # latest points at the newest stable release only.
+            if [[ $PRERELEASE != true ]]; then
+              printf '%s:latest\n' "$IMAGE"
+            fi
+            echo 'TAGS_EOF'
+          } >>"$GITHUB_OUTPUT"
+          sed -n '/^tags<</,/^TAGS_EOF$/p' "$GITHUB_OUTPUT"
+
+      # BuildKit runs the arm64 stages through QEMU. The build cache is bounded
+      # by GitHub's 10 GiB repository cache quota (least-recently used entries
+      # are evicted); the fixed scope reuses the entry across re-runs of the same
+      # tag (GitHub scopes caches per tag, so a new tag starts cold) and a failed
+      # cache export does not fail the release.
+      - name: Build and push multi-architecture image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          build-args: |
+            VERSION=${{ needs.metadata.outputs.version }}
+            COMMIT=${{ steps.identity.outputs.commit }}
+            BUILD_TIME=${{ steps.identity.outputs.build_time }}
+          cache-from: type=gha,scope=subfusion-release-image
+          cache-to: type=gha,mode=max,scope=subfusion-release-image,ignore-error=true
+          provenance: true
+          sbom: true
+
+      - name: Export loadable per-architecture image archives
+        env:
+          IMAGE: ${{ needs.metadata.outputs.image }}
+          TAG: ${{ needs.metadata.outputs.tag }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          for platform in linux/amd64 linux/arm64; do
+            arch=${platform#linux/}
+            archive="assets/subfusion-${VERSION}-linux-${arch}.tar.gz"
+            docker pull --platform "$platform" "${IMAGE}:${TAG}"
+            # Modern engines store the multi-platform index and need --platform
+            # on save; Docker before 25 saved the pulled platform implicitly.
+            if docker save --help 2>&1 | grep -q -- '--platform'; then
+              docker save --platform "$platform" "${IMAGE}:${TAG}" | gzip -n >"$archive"
+            else
+              docker save "${IMAGE}:${TAG}" | gzip -n >"$archive"
+            fi
+            gzip -t "$archive"
+            # The archive must load back and carry the target architecture.
+            docker load -i "$archive" >/dev/null
+            loaded=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "${IMAGE}:${TAG}")
+            if [[ $loaded != "$platform" ]]; then
+              echo "::error::${archive} contains ${loaded}, expected ${platform}"
+              exit 1
+            fi
+            # Running the image is possible because setup-qemu registered
+            # binfmt; it proves the archive is the right architecture and that
+            # the injected build identity matches the tag.
+            image_version=$(docker run --rm --platform "$platform" "${IMAGE}:${TAG}" --version)
+            printf '%s: %s\n%s\n' "$archive" "$loaded" "$image_version"
+            case $image_version in
+            "subfusion ${VERSION} ("*) ;;
+            *)
+              echo "::error::${platform} image has an unexpected version: ${image_version}"
+              exit 1
+              ;;
+            esac
+          done
+
+      - name: Upload image archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-archives
+          path: assets/subfusion-*-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: release
+    needs: [metadata, binaries, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: assets
+
+      - name: Download image archives
+        uses: actions/download-artifact@v4
+        with:
+          name: image-archives
+          path: assets
+
+      - name: Generate checksums
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd assets
+          # checksums.txt covers every published asset except itself.
+          sha256sum \
+            "subfusion-${VERSION}-linux-amd64.tar.gz" \
+            "subfusion-${VERSION}-linux-arm64.tar.gz" \
+            subfusion-linux-amd64 \
+            subfusion-linux-arm64 >checksums.txt
+          sha256sum --check --strict checksums.txt
+          cat checksums.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.metadata.outputs.tag }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          PRERELEASE: ${{ needs.metadata.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          # Existing releases are never modified or replaced: a repeated run
+          # fails instead of silently changing published assets.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::a GitHub Release for '${TAG}' already exists; refusing to overwrite it"
+            exit 1
+          fi
+          args=(release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG"
+            --verify-tag --generate-notes)
+          if [[ $PRERELEASE == true ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}" \
+            "assets/subfusion-${VERSION}-linux-amd64.tar.gz" \
+            "assets/subfusion-${VERSION}-linux-arm64.tar.gz" \
+            assets/subfusion-linux-amd64 \
+            assets/subfusion-linux-arm64 \
+            assets/checksums.txt

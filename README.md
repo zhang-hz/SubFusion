@@ -78,7 +78,7 @@ export SUBFUSION_ADMIN_PASSWORD='首次启动的管理员密码'
 
 前置条件：mihomo v1.19.34 校验二进制位于 `/tmp/mihomo`，预置 geodata（`GeoSite.dat`、`geoip.metadb`）位于 `/tmp/mihomo-home`；可用 `MIHOMO_BIN`、`MIHOMO_HOME` 覆盖。单个配置可用 `bash scripts/mihomo-check.sh [config.yaml]` 校验。
 
-Golden 期望文件默认只读，更新必须显式设置 `UPDATE_GOLDEN=1` 并审查 diff，不自动接受快照。CI 只有 `.github/workflows/ci.yml` 一个工作流，固定 Go/Node/mihomo 版本并运行同一个脚本。
+Golden 期望文件默认只读，更新必须显式设置 `UPDATE_GOLDEN=1` 并审查 diff，不自动接受快照。PR 门禁是 [CI 工作流](.github/workflows/ci.yml) 的 `verify` 作业：固定 Go/Node/mihomo 版本并运行同一个脚本；发布由 tag 触发的 [Release 工作流](.github/workflows/release.yml) 复用该门禁，构建 GHCR 多架构镜像、按架构可 `docker load` 的归档、二进制与 `checksums.txt`，并创建 GitHub Release。流程细节见 [GitHub Actions 流水线](docs/github-actions.md)。
 
 可选的 `bash scripts/e2e-smoke.sh` 在临时目录构建二进制并启动真实 `serve`，用 curl 覆盖登录→源→routing→profile→refresh→订阅→provider→停用 profile 的全链路，并用 `mihomo -t` 校验生成结果；它需要 Go、curl、python3 与同样的 mihomo/geodata 前置条件，不并入 `check.sh`。
 
@@ -95,6 +95,7 @@ Golden 期望文件默认只读，更新必须显式设置 `UPDATE_GOLDEN=1` 并
 | `web/` | Ant Design 管理台构建期工程 |
 | `testdata/` | 合成 fixtures 与期望骨架（全部为假域名、假凭证） |
 | `scripts/` | 验证脚本 |
+| `.github/` | PR 门禁与 tag 发布工作流 |
 | `docs/` | 概念、架构、设计、测试与发布文档 |
 
-开发与协作约束见 [AGENTS.md](AGENTS.md)，文档索引见 [docs/README.md](docs/README.md)，测试矩阵见 [docs/testing.md](docs/testing.md)，发布检查清单见 [docs/release.md](docs/release.md)。
+开发与协作约束见 [AGENTS.md](AGENTS.md)，分支/PR/发布操作流程见 [贡献指南](CONTRIBUTING.md)，文档索引见 [docs/README.md](docs/README.md)，测试矩阵见 [docs/testing.md](docs/testing.md)，发布检查清单见 [docs/release.md](docs/release.md)。
