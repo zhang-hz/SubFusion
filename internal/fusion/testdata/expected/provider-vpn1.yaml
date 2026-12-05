@@ -1,0 +1,35 @@
+proxies:
+  - name: "[VPN1] 🇭🇰 香港 01"
+    type: anytls
+    server: vpn1-node-01.example.test
+    port: 35101
+    password: vpn1-fake-password-01
+    udp: true
+    sni: vpn1-node-01.example.test
+    alpn:
+      - h2
+      - http/1.1
+    client-fingerprint: chrome
+  - name: "[VPN1] 🇭🇰 香港 02"
+    type: anytls
+    server: vpn1-node-02.example.test
+    port: 35102
+    password: vpn1-fake-password-02
+    udp: true
+    sni: vpn1-node-02.example.test
+    alpn:
+      - h2
+      - http/1.1
+    client-fingerprint: chrome
+  - name: "[VPN1] 🇯🇵 日本 01"
+    type: anytls
+    server: vpn1-node-03.example.test
+    port: 35103
+    password: vpn1-fake-password-03
+    udp: true
+    sni: vpn1-node-03.example.test
+    alpn:
+      - h2
+      - http/1.1
+    client-fingerprint: chrome
+    dialer-proxy: "[VPN1] 🇭🇰 香港 01"

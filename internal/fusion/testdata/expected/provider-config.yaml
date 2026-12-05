@@ -1,0 +1,130 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+unified-delay: true
+log-level: warning
+ipv6: false
+tcp-concurrent: true
+dns:
+  enable: true
+  ipv6: false
+  use-hosts: true
+  nameserver:
+    - https://doh.base-resolver.example.test/dns-query
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - +.lan
+    - '*.local'
+  default-nameserver:
+    - 192.0.2.53
+    - 198.51.100.53
+  proxy-server-nameserver:
+    - https://doh-node.vpn1-resolver.example.test/dns-query
+    - https://doh.vpn2-resolver.example.test/dns-query
+  proxy-server-nameserver-policy:
+    vpn1-node-01.example.test:
+      - https://doh-node.vpn1-resolver.example.test/dns-query
+    vpn1-node-02.example.test:
+      - https://doh-node.vpn1-resolver.example.test/dns-query
+    vpn1-node-03.example.test:
+      - https://doh-node.vpn1-resolver.example.test/dns-query
+    vpn1-pool-a.example.test:
+      - https://doh-node.vpn1-resolver.example.test/dns-query
+    vpn2-node-01.example.test:
+      - https://doh.vpn2-resolver.example.test/dns-query
+    vpn2-node-02.example.test:
+      - https://doh.vpn2-resolver.example.test/dns-query
+    vpn2-node-03.example.test:
+      - https://doh.vpn2-resolver.example.test/dns-query
+    vpn2-pool-b.example.test:
+      - https://doh.vpn2-resolver.example.test/dns-query
+proxies: []
+proxy-providers:
+  vpn1:
+    type: http
+    url: https://subfusion.example.test/p/router/g0123456789abcdef01234567/vpn1.yaml
+    interval: 3600
+    health-check:
+      enable: false
+  vpn2:
+    type: http
+    url: https://subfusion.example.test/p/router/g0123456789abcdef01234567/vpn2.yaml
+    interval: 3600
+    health-check:
+      enable: false
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    proxies:
+      - ♻️ 自动选择
+      - "🇭🇰 香港节点"
+      - "🇯🇵 日本节点"
+      - "🇸🇬 新加坡节点"
+      - "🇺🇸 美国节点"
+      - DIRECT
+    filter: "^(?:\\[VPN1\\] 🇭🇰 香港 01|\\[VPN1\\] 🇭🇰 香港 02|\\[VPN1\\] 🇯🇵 日本 01|\\[VPN2\\] 🇭🇰 香港 01|\\[VPN2\\] 🇸🇬 新加坡 01|\\[VPN2\\] 🇺🇸 美国 01)$"
+    include-all-providers: true
+  - name: ♻️ 自动选择
+    type: url-test
+    url: https://cp.example.test/generate_204
+    interval: 300
+    tolerance: 50
+    include-all-providers: true
+  - name: "🇭🇰 香港节点"
+    type: url-test
+    url: https://cp.example.test/generate_204
+    interval: 300
+    tolerance: 50
+    filter: (香港|HK|Hong Kong)
+    include-all-providers: true
+  - name: "🇯🇵 日本节点"
+    type: fallback
+    url: https://cp.example.test/generate_204
+    interval: 300
+    filter: (日本|JP|Japan)
+    include-all-providers: true
+  - name: "🇸🇬 新加坡节点"
+    type: url-test
+    url: https://cp.example.test/generate_204
+    interval: 300
+    tolerance: 50
+    filter: (新加坡|SG|Singapore)
+    include-all-providers: true
+  - name: "🇺🇸 美国节点"
+    type: url-test
+    url: https://cp.example.test/generate_204
+    interval: 300
+    tolerance: 50
+    filter: (美国|US|United States)
+    include-all-providers: true
+  - name: "🎯 全球直连"
+    type: select
+    proxies:
+      - DIRECT
+  - name: "🛑 广告拦截"
+    type: select
+    proxies:
+      - REJECT
+  - name: "🧬 ChatGPT"
+    type: select
+    proxies:
+      - "🇺🇸 美国节点"
+      - DIRECT
+rules:
+  - "GEOSITE,gfw,🚀 节点选择"
+  - "GEOSITE,cn,🎯 全球直连"
+  - "GEOIP,CN,🎯 全球直连"
+  - "GEOSITE,category-ads-all,🛑 广告拦截"
+  - "DOMAIN-SUFFIX,example.test,🎯 全球直连"
+  - "DOMAIN-SUFFIX,openai.example.test,🧬 ChatGPT"
+  - "IP-CIDR,192.0.2.0/24,🎯 全球直连,no-resolve"
+  - "MATCH,🚀 节点选择"
+hosts:
+  vpn1-edge.example.test: vpn1-node-03.example.test
+  vpn1-node-01.example.test: vpn1-pool-a.example.test
+  vpn2-edge.example.test: vpn2-node-02.example.test
+  vpn2-node-03.example.test: vpn2-pool-b.example.test
+profile:
+  store-fake-ip: true
+  store-selected: true

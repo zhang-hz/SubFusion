@@ -1,0 +1,34 @@
+proxies:
+  - name: "[VPN2] 🇭🇰 香港 01"
+    type: anytls
+    server: vpn2-node-01.example.test
+    port: 35201
+    password: vpn2-fake-password-01
+    udp: true
+    sni: vpn2-node-01.example.test
+    alpn:
+      - h2
+      - http/1.1
+    client-fingerprint: chrome
+  - name: "[VPN2] 🇸🇬 新加坡 01"
+    type: anytls
+    server: vpn2-node-02.example.test
+    port: 35202
+    password: vpn2-fake-password-02
+    udp: true
+    sni: vpn2-node-02.example.test
+    alpn:
+      - h2
+      - http/1.1
+    client-fingerprint: chrome
+  - name: "[VPN2] 🇺🇸 美国 01"
+    type: anytls
+    server: vpn2-node-03.example.test
+    port: 35203
+    password: vpn2-fake-password-03
+    udp: true
+    sni: vpn2-node-03.example.test
+    alpn:
+      - h2
+      - http/1.1
+    client-fingerprint: chrome
