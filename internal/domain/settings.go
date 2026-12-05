@@ -1,0 +1,82 @@
+package domain
+
+import (
+	"fmt"
+	"net/url"
+)
+
+// SubscriptionToken is the instance-wide subscription/provider credential. It
+// is carried as a query parameter, compared in constant time by the subscription
+// path and rotated as a whole: every old URL stops working at rotation. The
+// token never appears in logs, errors, configuration examples or the startup
+// file.
+type SubscriptionToken string
+
+// Settings holds the runtime parameters managed through the admin API and
+// stored in SQLite. It does not include startup configuration (listen address,
+// data directory, web directory).
+type Settings struct {
+	PublicBaseURL       string            `json:"public_base_url"`
+	DefaultUserAgent    string            `json:"default_user_agent"`
+	DefaultHeaders      map[string]string `json:"default_headers"`
+	FetchTimeoutMS      int               `json:"fetch_timeout_ms"`
+	FetchMaxBodyBytes   int64             `json:"fetch_max_body_bytes"`
+	FetchConcurrency    int               `json:"fetch_concurrency"`
+	AllowPrivateSources bool              `json:"allow_private_sources"`
+	MihomoBinary        string            `json:"mihomo_binary"`
+	MihomoTimeoutMS     int               `json:"mihomo_timeout_ms"`
+	GeodataDir          string            `json:"geodata_dir"`
+	SessionTTLSeconds   int               `json:"session_ttl_seconds"`
+	SubscriptionToken   SubscriptionToken `json:"subscription_token"`
+}
+
+// DefaultSettings returns the documented defaults. The subscription token and
+// public base URL are empty here: the token is generated on first startup and
+// the base URL is deployment-specific.
+func DefaultSettings() Settings {
+	return Settings{
+		DefaultUserAgent:    "clash-verge/v2.6.0",
+		DefaultHeaders:      map[string]string{},
+		FetchTimeoutMS:      20000,
+		FetchMaxBodyBytes:   10485760,
+		FetchConcurrency:    4,
+		AllowPrivateSources: false,
+		MihomoBinary:        "/usr/local/bin/mihomo",
+		MihomoTimeoutMS:     10000,
+		GeodataDir:          "/app/geodata",
+		SessionTTLSeconds:   86400,
+	}
+}
+
+// Validate enforces the documented settings constraints that are checkable
+// without touching the filesystem or network.
+func (s Settings) Validate() error {
+	if s.PublicBaseURL != "" {
+		u, err := url.Parse(s.PublicBaseURL)
+		if err != nil {
+			return fmt.Errorf("%w: public_base_url is not a valid URL: %v", ErrInvalid, err)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return fmt.Errorf("%w: public_base_url must use http or https", ErrInvalid)
+		}
+		if u.Host == "" {
+			return fmt.Errorf("%w: public_base_url must include a host", ErrInvalid)
+		}
+	}
+	if s.FetchTimeoutMS <= 0 {
+		return fmt.Errorf("%w: fetch_timeout_ms must be positive", ErrInvalid)
+	}
+	if s.FetchMaxBodyBytes <= 0 {
+		return fmt.Errorf("%w: fetch_max_body_bytes must be positive", ErrInvalid)
+	}
+	if s.FetchConcurrency < 1 || s.FetchConcurrency > 16 {
+		return fmt.Errorf("%w: fetch_concurrency must be within 1..16", ErrInvalid)
+	}
+	if s.MihomoTimeoutMS <= 0 {
+		return fmt.Errorf("%w: mihomo_timeout_ms must be positive", ErrInvalid)
+	}
+	if s.SessionTTLSeconds <= 0 {
+		return fmt.Errorf("%w: session_ttl_seconds must be positive", ErrInvalid)
+	}
+	return nil
+}
