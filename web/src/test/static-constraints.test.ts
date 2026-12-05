@@ -86,4 +86,15 @@ describe('AntD-only 静态约束', () => {
     }
     expect(violations).toEqual([])
   })
+
+  it('不再引用 Drawer（创建与预览浮层统一使用 AntD Modal）', () => {
+    const violations: string[] = []
+    for (const file of productionFiles) {
+      const content = readFileSync(file, 'utf8')
+      if (/\bDrawer\b/.test(content)) {
+        violations.push(relative(srcDir, file))
+      }
+    }
+    expect(violations).toEqual([])
+  })
 })

@@ -6,10 +6,10 @@ import {
   Badge,
   Button,
   Card,
-  Drawer,
   Flex,
   Form,
   Input,
+  Modal,
   Popconfirm,
   Select,
   Space,
@@ -31,6 +31,7 @@ import { useSources } from '../api/sources'
 import type { ProfileInput, ProfileSummary } from '../api/types'
 import { LoadingBlock } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
+import { useIsMobile } from '../hooks/useIsMobile'
 import { useAppStore } from '../store/app'
 import { errorMessage } from '../utils/errors'
 import { formatDateTime } from '../utils/format'
@@ -43,9 +44,10 @@ interface CreateProfileValues {
   output_mode: 'inline' | 'providers'
 }
 
-function CreateProfileDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+function CreateProfileModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [form] = Form.useForm<CreateProfileValues>()
   const navigate = useNavigate()
+  const isMobile = useIsMobile()
   const sources = useSources()
   const routings = useRoutings()
   const createProfile = useCreateProfile()
@@ -76,21 +78,23 @@ function CreateProfileDrawer({ open, onClose }: { open: boolean; onClose: () => 
       onClose()
       navigate(`/profiles/${created.id}`)
     } catch {
-      // 创建失败保留 Drawer 并展示服务端错误。
+      // 创建失败保留弹窗并展示服务端错误。
     }
   }
 
   return (
-    <Drawer
+    <Modal
       title="新建 Profile"
       open={open}
-      size={520}
-      onClose={() => {
+      centered
+      destroyOnHidden
+      width={isMobile ? '100%' : 720}
+      onCancel={() => {
         form.resetFields()
         createProfile.reset()
         onClose()
       }}
-      extra={
+      footer={
         <Space>
           <Button
             onClick={() => {
@@ -158,7 +162,7 @@ function CreateProfileDrawer({ open, onClose }: { open: boolean; onClose: () => 
           />
         </Form.Item>
       </Form>
-    </Drawer>
+    </Modal>
   )
 }
 
@@ -356,7 +360,7 @@ export function ProfilesPage() {
           <Tag color="blue">删除被引用的源/路由时服务端返回 409，需要先调整 Profile。</Tag>
         </Flex>
       </Card>
-      <CreateProfileDrawer
+      <CreateProfileModal
         open={createOpen}
         onClose={() => {
           setCreateOpen(false)

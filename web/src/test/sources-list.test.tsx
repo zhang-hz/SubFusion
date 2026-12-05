@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { SourcesPage } from '../pages/SourcesPage'
@@ -56,5 +56,21 @@ describe('源列表', () => {
     renderRoute(<SourcesPage />, { path: '/sources', route: '/sources' })
 
     expect(await screen.findByText(/源列表读取失败/)).toBeInTheDocument()
+  })
+
+  it('新建源使用居中 Modal，空名称不提交', async () => {
+    const user = userEvent.setup()
+    const { requests } = installApiMock([{ match: '/api/sources', body: [] }])
+
+    renderRoute(<SourcesPage />, { path: '/sources', route: '/sources' })
+
+    await user.click(await screen.findByRole('button', { name: /新建源/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.closest('.ant-modal-centered')).not.toBeNull()
+
+    await user.click(within(dialog).getByRole('button', { name: /创建并编辑/ }))
+    expect(await screen.findByText('请输入源名称')).toBeInTheDocument()
+    expect(requests.some((request) => request.method === 'POST')).toBe(false)
+    expect(within(dialog).getByRole('button', { name: /取\s*消/ })).toBeInTheDocument()
   })
 })

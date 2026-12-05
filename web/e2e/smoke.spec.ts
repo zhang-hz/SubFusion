@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 /**
  * 冒烟：用 page.route 提供管理 API 响应，不依赖 Go 后端。
@@ -50,6 +50,15 @@ async function mockApi(page: Page, routes: Record<string, ApiResult>): Promise<v
       })
     },
   )
+}
+
+async function expectHorizontallyCentered(page: Page, locator: Locator): Promise<void> {
+  const box = await locator.boundingBox()
+  const viewport = page.viewportSize()
+  if (!box || !viewport) {
+    throw new Error('无法读取弹窗或视口尺寸')
+  }
+  expect(Math.abs(box.x + box.width / 2 - viewport.width / 2)).toBeLessThan(24)
 }
 
 test('未登录访问管理页时进入登录页', async ({ page }) => {
@@ -144,4 +153,58 @@ test('重新导入展示 diff 并在整体替换前确认手工修改丢失', as
   await expect(dialog.getByText('整体替换会丢失手工修改')).toBeVisible()
   await dialog.getByRole('button', { name: '确认整体替换' }).click()
   await expect(page).toHaveURL(/\/routing\/rt-old$/)
+})
+
+test('新建路由在居中 Modal 提交最小模板并进入编辑器', async ({ page }) => {
+  const model =
+    'version: 1\ngroups:\n  - name: Proxy\n    type: select\n    members:\n      - all: true\nrules:\n  - "MATCH,Proxy"\n'
+  const created = {
+    id: 'rt-new',
+    name: '新路由',
+    counts: { groups: 1, rulesets: 0, rules: 1 },
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    model,
+  }
+  let postedModel = ''
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/routings') {
+      const body = request.postDataJSON() as { model?: string }
+      postedModel = body.model ?? ''
+    }
+  })
+  await mockApi(page, {
+    ...defaultApi,
+    '/api/routings': { body: [] },
+    'POST /api/routings': { status: 201, body: created },
+    'GET /api/routings/rt-new': { body: created },
+  })
+
+  await page.goto('/routing')
+  await page.getByRole('button', { name: '新建路由' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expectHorizontallyCentered(page, dialog)
+
+  await dialog.getByLabel('路由名称').fill('新路由')
+  await dialog.getByRole('button', { name: /创\s*建/ }).click()
+
+  await expect(page).toHaveURL(/\/routing\/rt-new$/)
+  await expect(page.getByRole('heading', { name: '新路由' })).toBeVisible()
+  expect(postedModel).toContain('version: 1')
+  expect(postedModel).toContain('type: select')
+  expect(postedModel).toContain('MATCH,Proxy')
+})
+
+test('新建源 Modal 居中并在取消后关闭', async ({ page }) => {
+  await mockApi(page, defaultApi)
+  await page.goto('/sources')
+  await page.getByRole('button', { name: '新建源' }).click()
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expectHorizontallyCentered(page, dialog)
+
+  await dialog.getByRole('button', { name: /取\s*消/ }).click()
+  await expect(dialog).toBeHidden()
 })

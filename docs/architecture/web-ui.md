@@ -16,6 +16,7 @@ UI 的硬约束：
 - 主题使用 AntD 默认颜色；浅色默认，`ConfigProvider` 切换 `theme.darkAlgorithm`；`componentSize="middle"`；`locale={zhCN}`；界面仅中文。
 - 布局只组合 AntD `Layout`、`Sider`、`Menu`、`Header`、`Content`、`Flex`、`Space`、`Row`、`Col`、`Splitter`。
 - 排序只用 AntD 上移/下移按钮。
+- 创建表单、diff/预览等浮层用 AntD `Modal`（`centered`），不用 `Drawer`；普通表单宽约 720，diff/预览宽 1000–1200，窄屏宽度自适应。
 - 桌面优先；窄屏隐藏复杂编辑器，只保留只读/轻操作。
 
 ## 应用外壳
@@ -46,12 +47,12 @@ Layout
 |---|---|---|
 | `/login` | 登录 | Layout / Card / Form / Alert |
 | `/` | 轻概览 | Row / Col / Card / Statistic / Badge / Alert / Button |
-| `/sources` | 源列表 | Card / Table / Input.Search / Select / Button / Tag / Badge |
+| `/sources` | 源列表 | Card / Table / Input.Search / Select / Button / Tag / Badge / Modal |
 | `/sources/:id` | 源详情与编辑 | Tabs / Form / Input / Select / Switch / Descriptions / Alert |
-| `/routing` | 路由列表 | Card / Table / Button |
-| `/routing/:id` | 路由编辑器 | Tabs / Table / Form / Splitter / Drawer / Alert |
+| `/routing` | 路由列表 | Card / Table / Button / Modal |
+| `/routing/:id` | 路由编辑器 | Tabs / Table / Form / Splitter / Modal / Alert |
 | `/routing/import` | INI 导入向导 | Steps / Upload.Dragger / Form / Table / Tree / Alert / Modal |
-| `/profiles` | Profile 列表 | Card / List / Table / Badge / Button |
+| `/profiles` | Profile 列表 | Card / List / Table / Badge / Button / Modal |
 | `/profiles/:id` | Profile 编辑器 | Splitter / Tabs / Form / Table / Select / Switch / CodeMirror |
 | `/profiles/:id/preview` | 合并预览 | Tabs / Table / Alert / Descriptions / CodeMirror |
 | `/subscriptions` | 订阅 | List / Card / QRCode / Typography.Text copyable / Badge / Button |
@@ -94,7 +95,7 @@ Layout
 **Rulesets**：
 
 - `Table`：顺序、目标组、类型、URL/伪规则、状态、条数、interval。
-- 上移/下移；行内预览用 `Drawer` 展示解析后的规则摘要。
+- 上移/下移；行内预览用居中 `Modal` 展示解析后的规则摘要。
 - 待确认用顶部 `Alert` 与 pending `Table`；不放到全局 header。
 
 **Rules**：
@@ -115,7 +116,7 @@ Layout
 
 - 顶部 `Alert` 显示待确认数量。
 - `Table` 列出规则集、目标组、approved/pending hash、时间。
-- 点击行打开 `Drawer`，用 CodeMirror MergeView 展示 diff；`Button` 批准/拒绝。
+- 点击行打开居中 `Modal`，用 CodeMirror MergeView 展示 diff；`Button` 批准/拒绝。
 - 批准后更新 Approved；生成仍由订阅/预览触发。
 
 ## INI 导入向导
@@ -232,4 +233,4 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 - Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、订阅复制、移动端隐藏编辑器。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
-- 静态约束检查：无自研 CSS 文件、无内联样式、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。
+- 静态约束检查：无自研 CSS 文件、无内联样式、无 `Drawer`、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。

@@ -6,11 +6,11 @@ import {
   Button,
   Card,
   Descriptions,
-  Drawer,
   Empty,
   Flex,
   Form,
   Input,
+  Modal,
   Result,
   Select,
   Space,
@@ -168,15 +168,18 @@ function PendingRulesetsSection() {
         </>
       )}
 
-      <Drawer
+      <Modal
         title="规则集 approved / pending 差异"
         open={Boolean(selectedId)}
-        size={isMobile ? '100%' : 960}
-        onClose={() => {
+        centered
+        destroyOnHidden
+        width={isMobile ? '100%' : 1100}
+        onCancel={() => {
           setSelectedId(null)
         }}
-        extra={
+        footer={
           <Space>
+            <Button onClick={() => setSelectedId(null)}>关闭</Button>
             <Button danger loading={reject.isPending} onClick={() => void handleReject()}>
               拒绝
             </Button>
@@ -202,7 +205,7 @@ function PendingRulesetsSection() {
         ) : (
           <Empty description="没有差异内容" />
         )}
-      </Drawer>
+      </Modal>
     </Flex>
   )
 }

@@ -58,6 +58,8 @@ describe('路由编辑器规则集 pending', () => {
     expect(await screen.findByText('有 1 个规则集等待确认')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /查看差异/ }))
 
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.closest('.ant-modal-centered')).not.toBeNull()
     const diffView = await screen.findByTestId('ruleset-diff')
     expect(diffView).toHaveTextContent('new-rule')
 

@@ -6,11 +6,11 @@ import {
   Badge,
   Button,
   Card,
-  Drawer,
   Empty,
   Flex,
   Form,
   Input,
+  Modal,
   Popconfirm,
   Select,
   Space,
@@ -32,6 +32,7 @@ import { queryKeys } from '../api/keys'
 import type { SourceInput, SourceSummary } from '../api/types'
 import { DiagnosticsTable, LoadingBlock } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
+import { useIsMobile } from '../hooks/useIsMobile'
 import { errorMessage } from '../utils/errors'
 import { formatDateTime, hostOfUrl } from '../utils/format'
 import { sourceFormatLabel, sourceStatusMeta } from '../utils/status'
@@ -51,10 +52,11 @@ const statusFilterOptions = [
   { value: 'never', label: '未拉取' },
 ]
 
-function CreateSourceDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+function CreateSourceModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [form] = Form.useForm<SourceFormValues>()
   const createSource = useCreateSource()
   const navigate = useNavigate()
+  const isMobile = useIsMobile()
 
   const handleCreate = async () => {
     let values: SourceFormValues
@@ -89,15 +91,18 @@ function CreateSourceDrawer({ open, onClose }: { open: boolean; onClose: () => v
   }
 
   return (
-    <Drawer
+    <Modal
       title="新建源"
       open={open}
-      onClose={() => {
+      centered
+      destroyOnHidden
+      width={isMobile ? '100%' : 720}
+      onCancel={() => {
         form.resetFields()
         createSource.reset()
         onClose()
       }}
-      extra={
+      footer={
         <Space>
           <Button
             onClick={() => {
@@ -141,11 +146,11 @@ function CreateSourceDrawer({ open, onClose }: { open: boolean; onClose: () => v
           <Input.TextArea rows={6} placeholder="粘贴 mihomo YAML 或分享链接" />
         </Form.Item>
       </Form>
-    </Drawer>
+    </Modal>
   )
 }
 
-/** 源列表：Table、工具栏筛选与启用开关；创建走 Drawer，详情与完整编辑在独立路由。 */
+/** 源列表：Table、工具栏筛选与启用开关；创建走居中 Modal，详情与完整编辑在独立路由。 */
 export function SourcesPage() {
   const navigate = useNavigate()
   const { message, modal } = AntdApp.useApp()
@@ -382,7 +387,7 @@ export function SourcesPage() {
           )}
         </Flex>
       </Card>
-      <CreateSourceDrawer
+      <CreateSourceModal
         open={createOpen}
         onClose={() => {
           setCreateOpen(false)
