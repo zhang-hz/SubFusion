@@ -447,3 +447,216 @@ func TestFetchThroughCachePutFailureIsWarning(t *testing.T) {
 		t.Errorf("content = %q", result.Content)
 	}
 }
+
+// mirrorRequest is one observed mirror request.
+type mirrorRequest struct {
+	path  string
+	query string
+}
+
+// newMirrorServer serves a fixed source body and records every requested path.
+func newMirrorServer(t *testing.T, requests *[]mirrorRequest, status int, body string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*requests = append(*requests, mirrorRequest{path: r.URL.Path, query: r.URL.RawQuery})
+		if status != http.StatusOK {
+			http.Error(w, "mirror failed", status)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// TestFetchRewritesGitHubFileURLsThroughMirror verifies the actual request path
+// of a mirrored GitHub file pull: prefix + original absolute URL, with the
+// original query preserved and the original URL kept as the reported target.
+func TestFetchRewritesGitHubFileURLsThroughMirror(t *testing.T) {
+	requests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &requests, http.StatusOK, "proxies: []\n")
+	fetcher := NewFetcher(FetcherOptions{})
+	const original = "https://raw.githubusercontent.com/o/r/main/sub.yaml?token=1"
+
+	result, err := fetcher.Fetch(context.Background(), FetchRequest{
+		URL:                original,
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	})
+	if err != nil {
+		t.Fatalf("mirrored Fetch: %v", err)
+	}
+	if string(result.Content) != "proxies: []\n" || result.Status != http.StatusOK {
+		t.Fatalf("mirrored result = %+v", result)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("mirror requests = %+v, want exactly one", requests)
+	}
+	if want := "/https://raw.githubusercontent.com/o/r/main/sub.yaml"; requests[0].path != want {
+		t.Fatalf("mirror path = %q, want %q", requests[0].path, want)
+	}
+	if requests[0].query != "token=1" {
+		t.Fatalf("mirror query = %q, want the original query", requests[0].query)
+	}
+}
+
+// TestFetchMirrorLeavesOrdinaryURLsUntouched verifies that only GitHub file
+// hosts are rewritten: an ordinary URL is requested exactly as configured.
+func TestFetchMirrorLeavesOrdinaryURLsUntouched(t *testing.T) {
+	requests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &requests, http.StatusOK, "proxies: []\n")
+	fetcher := NewFetcher(FetcherOptions{})
+
+	ordinary := mirror.URL + "/sub?token=abc"
+	if _, err := fetcher.Fetch(context.Background(), FetchRequest{
+		URL:                ordinary,
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	}); err != nil {
+		t.Fatalf("ordinary Fetch: %v", err)
+	}
+	if len(requests) != 1 || requests[0].path != "/sub" || requests[0].query != "token=abc" {
+		t.Fatalf("ordinary request = %+v, want the URL unchanged", requests)
+	}
+}
+
+// TestFetchMirrorFailureReturnsRealError verifies that an unreachable or
+// failing mirror fails the fetch with the mirror error; there is no silent
+// direct fallback and the diagnostic target stays the original GitHub URL.
+func TestFetchMirrorFailureReturnsRealError(t *testing.T) {
+	requests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &requests, http.StatusBadGateway, "")
+	fetcher := NewFetcher(FetcherOptions{})
+	const original = "https://raw.githubusercontent.com/o/r/main/sub.yaml"
+
+	_, err := fetcher.Fetch(context.Background(), FetchRequest{
+		URL:                original,
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	})
+	if err == nil {
+		t.Fatalf("mirror failure = nil error")
+	}
+	if code := fetchErrorCode(t, err); code != CodeFetch {
+		t.Fatalf("mirror failure code = %q, want %q", code, CodeFetch)
+	}
+	var fetchErr *FetchError
+	if !errors.As(err, &fetchErr) {
+		t.Fatalf("error = %T", err)
+	}
+	if fetchErr.Status != http.StatusBadGateway {
+		t.Fatalf("mirror failure status = %d, want 502 (the mirror error, not a fallback)", fetchErr.Status)
+	}
+	if fetchErr.Target != original {
+		t.Fatalf("mirror failure target = %q, want the original URL %q", fetchErr.Target, original)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("mirror requests = %d, want exactly one (no retry/fallback)", len(requests))
+	}
+}
+
+// TestFetchRejectsInvalidMirrorPrefix verifies that a corrupt configured prefix
+// fails the fetch instead of being silently ignored.
+func TestFetchRejectsInvalidMirrorPrefix(t *testing.T) {
+	requests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &requests, http.StatusOK, "proxies: []\n")
+	fetcher := NewFetcher(FetcherOptions{})
+	_, err := fetcher.Fetch(context.Background(), FetchRequest{
+		URL:                "https://raw.githubusercontent.com/o/r/main/sub.yaml",
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/?token=1",
+	})
+	if err == nil {
+		t.Fatalf("invalid mirror prefix = nil error")
+	}
+	if code := fetchErrorCode(t, err); code != CodeURL {
+		t.Fatalf("invalid mirror prefix code = %q, want %q", code, CodeURL)
+	}
+	if !strings.Contains(err.Error(), "github_mirror_prefix") {
+		t.Fatalf("error = %q, want a github_mirror_prefix diagnostic", err)
+	}
+	if len(requests) != 0 {
+		t.Fatalf("invalid prefix still made %d requests", len(requests))
+	}
+}
+
+// TestFetchMirrorErrorDoesNotLeakPrefixCredentials verifies that mirror userinfo
+// never reaches the error text or the diagnostic target.
+func TestFetchMirrorErrorDoesNotLeakPrefixCredentials(t *testing.T) {
+	fetcher := NewFetcher(FetcherOptions{})
+	_, err := fetcher.Fetch(context.Background(), FetchRequest{
+		URL:                "https://raw.githubusercontent.com/o/r/main/sub.yaml",
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: "http://mirror-user:super-secret@127.0.0.1:1/",
+	})
+	if err == nil {
+		t.Fatalf("unreachable mirror = nil error")
+	}
+	for _, secret := range []string{"mirror-user", "super-secret"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("error leaks mirror credentials %q: %q", secret, err.Error())
+		}
+	}
+	var fetchErr *FetchError
+	if errors.As(err, &fetchErr) && strings.Contains(fetchErr.Target, "mirror-user") {
+		t.Fatalf("diagnostic target leaks mirror credentials: %q", fetchErr.Target)
+	}
+}
+
+// TestFetchThroughCacheKeepsOriginalCacheKeyWithMirror pins the cache contract:
+// mirroring is a transport hop, so entries stay keyed by the original
+// source/ruleset identity, not by the mirror URL.
+func TestFetchThroughCacheKeepsOriginalCacheKeyWithMirror(t *testing.T) {
+	requests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &requests, http.StatusOK, "proxies: []\n")
+	cache := newFakeCache()
+	fetcher := NewFetcher(FetcherOptions{Cache: cache, Now: fixedNow})
+	const original = "https://raw.githubusercontent.com/o/r/main/sub.yaml"
+
+	result, err := fetcher.FetchThroughCache(context.Background(), FetchRequest{
+		URL:                original,
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	}, domain.FetchKindSource, "src-vpn1")
+	if err != nil {
+		t.Fatalf("FetchThroughCache: %v", err)
+	}
+	if string(result.Content) != "proxies: []\n" {
+		t.Fatalf("content = %q", result.Content)
+	}
+	if _, ok := cache.entries[cacheID(domain.FetchKindSource, "src-vpn1")]; !ok {
+		t.Fatalf("cache entry is not keyed by the original source id: %+v", cache.entries)
+	}
+	if len(requests) != 1 || requests[0].path != "/https://raw.githubusercontent.com/o/r/main/sub.yaml" {
+		t.Fatalf("mirror requests = %+v", requests)
+	}
+}
+
+// TestFetchMirrorAppliesSSRFPolicyToMirrorURL verifies the SSRF policy runs
+// against the address actually dialed: with private sources disabled, a public
+// GitHub file URL routed through a loopback mirror is blocked at the mirror
+// host, not allowed because the original host is public.
+func TestFetchMirrorAppliesSSRFPolicyToMirrorURL(t *testing.T) {
+	requests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &requests, http.StatusOK, "proxies: []\n")
+	fetcher := NewFetcher(FetcherOptions{})
+	const original = "https://raw.githubusercontent.com/o/r/main/sub.yaml"
+
+	_, err := fetcher.Fetch(context.Background(), FetchRequest{
+		URL:                original,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	})
+	if err == nil {
+		t.Fatalf("loopback mirror without allow_private = nil error")
+	}
+	if code := fetchErrorCode(t, err); code != CodeSSRF {
+		t.Fatalf("blocked mirror code = %q, want %q", code, CodeSSRF)
+	}
+	var fetchErr *FetchError
+	if errors.As(err, &fetchErr) && fetchErr.Target != original {
+		t.Fatalf("blocked mirror target = %q, want the original URL", fetchErr.Target)
+	}
+	if len(requests) != 0 {
+		t.Fatalf("blocked mirror received %d requests", len(requests))
+	}
+}

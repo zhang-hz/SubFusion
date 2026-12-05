@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"subfusion/internal/app"
+	"subfusion/internal/githubmirror"
 )
 
 // stringList collects a repeatable string flag.
@@ -33,19 +34,21 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 	fs := flag.NewFlagSet("import-ini", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var (
-		entry      string
-		importRoot string
-		zipPath    string
-		outputPath string
-		jsonOutput bool
-		layers     stringList
-		files      stringList
-		urls       stringList
+		entry        string
+		importRoot   string
+		zipPath      string
+		outputPath   string
+		githubMirror string
+		jsonOutput   bool
+		layers       stringList
+		files        stringList
+		urls         stringList
 	)
 	fs.StringVar(&entry, "entry", "", "entry INI file")
 	fs.StringVar(&importRoot, "import-root", "", "root directory limiting local references")
 	fs.StringVar(&zipPath, "zip", "", "zip bundle")
 	fs.StringVar(&outputPath, "o", "", "output routing YAML file")
+	fs.StringVar(&githubMirror, "github-mirror", "", "GitHub file mirror prefix applied to GitHub download URLs")
 	fs.BoolVar(&jsonOutput, "json", false, "machine-readable output")
 	fs.Var(&layers, "layer", "layer INI file (repeatable)")
 	fs.Var(&files, "file", "path=localpath reference mapping (repeatable)")
@@ -59,6 +62,10 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 	if entry == "" {
 		return usageError(stderr, "import-ini", "--entry is required")
 	}
+	mirrorPrefix, mirrorErr := githubmirror.Parse(githubMirror)
+	if mirrorErr != nil {
+		return usageError(stderr, "import-ini", "--github-mirror: "+mirrorErr.Error())
+	}
 	root := importRoot
 	if root == "" {
 		root = "."
@@ -68,10 +75,11 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 		return usageError(stderr, "import-ini", "invalid --import-root: "+err.Error())
 	}
 	request := app.ImportRequest{
-		Entry:      entry,
-		ImportRoot: rootAbs,
-		URLs:       append([]string{}, urls...),
-		Files:      map[string][]byte{},
+		Entry:              entry,
+		ImportRoot:         rootAbs,
+		URLs:               append([]string{}, urls...),
+		Files:              map[string][]byte{},
+		GitHubMirrorPrefix: mirrorPrefix.String(),
 	}
 	// The entry may live only inside --zip: pre-reading it from the import root
 	// is an optimization, not a requirement. A missing local entry is left for

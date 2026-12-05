@@ -3,6 +3,7 @@ package legacyini
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"subfusion/internal/githubmirror"
 )
 
 // Fetch defaults of the import reference boundary. They match the documented
@@ -40,6 +43,28 @@ type HTTPFetcher struct {
 // NewHTTPFetcher builds a fetcher with the documented defaults.
 func NewHTTPFetcher() *HTTPFetcher {
 	return &HTTPFetcher{}
+}
+
+// mirrorFetcher rewrites GitHub file references through the configured mirror
+// before the import fetcher dials them. The import reference itself stays the
+// original URL (it remains the dedupe/tree identity); only the transport target
+// changes, and the SSRF policy validates the mirror host actually dialed. A
+// failed mirror request is returned as-is, never retried directly, and mirror
+// userinfo is scrubbed from the error text so credentials do not reach
+// diagnostics.
+type mirrorFetcher struct {
+	fetcher Fetcher
+	prefix  githubmirror.Prefix
+}
+
+// Fetch implements Fetcher.
+func (f mirrorFetcher) Fetch(ctx context.Context, ref string, allowPrivate bool) ([]byte, error) {
+	effective, applied := f.prefix.Apply(ref)
+	content, err := f.fetcher.Fetch(ctx, effective, allowPrivate)
+	if err != nil && applied {
+		return nil, errors.New(githubmirror.ScrubURL(err.Error(), effective))
+	}
+	return content, err
 }
 
 // Fetch implements Fetcher.

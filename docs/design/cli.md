@@ -63,6 +63,7 @@ subfusion import-ini \
   [--zip bundle.zip] \
   [--url https://example.com/extra.ini]... \
   [--import-root ./imports] \
+  [--github-mirror https://ghproxy.example/] \
   -o routing.yaml
 ```
 
@@ -73,6 +74,7 @@ subfusion import-ini \
 - `--entry` 可以只存在于 `--zip`：本地导入根没有入口时，由解析器在 zip 内查找入口；`--zip` 文件本身必须位于 `--import-root` 内。
 - 本地引用限制在 `--import-root`；zip 作为虚拟文件来源参与解析，zip 内的相对引用在 bundle 内解析，不出 bundle 根。
 - URL 受 SSRF 规则约束。
+- `--github-mirror` 设置 GitHub 文件镜像前缀（规则同设置项 `github_mirror_prefix`：绝对 http(s)、不允许 query/fragment、自动补结尾 `/`）；只有 GitHub 文件 URL 的实际请求变为「前缀 + 原始 URL」，导入引用、去重标识与 ImportTree 仍是原始 URL。
 
 ## admin
 

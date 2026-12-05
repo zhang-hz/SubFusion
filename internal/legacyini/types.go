@@ -5,6 +5,7 @@ import (
 	"net/url"
 
 	"subfusion/internal/domain"
+	"subfusion/internal/githubmirror"
 )
 
 // Import resource limits (docs/design/ini-parser.md "资源上限" and
@@ -64,6 +65,10 @@ type ImportRequest struct {
 	// AllowPrivate relaxes the URL fetcher SSRF policy for the documented
 	// allow_private_sources setting. It never relaxes local path boundaries.
 	AllowPrivate bool
+	// GitHubMirrorPrefix rewrites GitHub file URLs through the configured
+	// mirror prefix at the import fetch boundary. The import reference identity
+	// (dedupe, tree, diagnostics) stays the original URL.
+	GitHubMirrorPrefix string
 }
 
 // ImportPreview is the documented result of an INI import: the converted native
@@ -158,6 +163,16 @@ func (i Importer) Preview(ctx context.Context, req ImportRequest) (ImportPreview
 	}
 	if i.AllowPrivate {
 		req.AllowPrivate = true
+	}
+	mirrorPrefix, mirrorErr := githubmirror.Parse(req.GitHubMirrorPrefix)
+	if mirrorErr != nil {
+		importErr := newError(withHint(
+			errorDiag(CodeFetch, githubmirror.InvalidPrefixError(mirrorErr).Error()),
+			"fix github_mirror_prefix in settings"))
+		return ImportPreview{Diagnostics: diagnosticsOf(importErr)}, importErr
+	}
+	if mirrorPrefix.Enabled() {
+		fetcher = mirrorFetcher{fetcher: fetcher, prefix: mirrorPrefix}
 	}
 	resolved, err := newResolver(req, fetcher).resolve(ctx)
 	preview := ImportPreview{}

@@ -1413,6 +1413,12 @@ export interface components {
             fetch_max_body_bytes?: number;
             fetch_concurrency?: number;
             allow_private_sources?: boolean;
+            /**
+             * @description GitHub 文件镜像前缀；空表示关闭。保存时规范为绝对 http(s) URL 且以
+             *     "/" 结尾，不允许 query/fragment。仅对 GitHub 文件下载地址生效，实际
+             *     请求为「前缀 + 原始 URL」，其他 URL 不变。
+             */
+            github_mirror_prefix?: string;
             mihomo_binary?: string;
             mihomo_timeout_ms?: number;
             geodata_dir?: string;
@@ -1429,6 +1435,11 @@ export interface components {
             fetch_max_body_bytes?: number;
             fetch_concurrency?: number;
             allow_private_sources?: boolean;
+            /**
+             * @description GitHub 文件镜像前缀；空表示关闭。保存时规范为绝对 http(s) URL 且以
+             *     "/" 结尾，不允许 query/fragment。非法值返回 422。
+             */
+            github_mirror_prefix?: string;
             mihomo_binary?: string;
             mihomo_timeout_ms?: number;
             geodata_dir?: string;

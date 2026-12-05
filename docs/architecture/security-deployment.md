@@ -66,6 +66,7 @@ Internal: SQLite + /data, mihomo validation subprocess
   - URL userinfo → `Authorization: Basic ...`
 - 只保证 header 集合与值，不保证顺序；不承诺 TLS/JA3/H2 指纹。
 - 直连出口；不通过系统代理或上游节点抓取。
+- GitHub 文件镜像前缀只作用于 GitHub 文件地址，实际请求为「前缀 + 原始 URL」；SSRF 校验作用于实际请求的 mirror 主机，镜像失败返回真实错误且不回退直连；抓取缓存键仍是原始 URL。
 
 ### 导入文件
 
@@ -84,7 +85,7 @@ Internal: SQLite + /data, mihomo validation subprocess
 ## 秘密与日志
 
 - 代码、文档、提交、日志不出现密码、token、订阅 URL 凭证、源 headers 原值。
-- 请求日志脱敏：查询参数、Authorization、Cookie、源 URL userinfo。
+- 请求日志脱敏：查询参数、Authorization、Cookie、源 URL userinfo、GitHub 镜像前缀 userinfo。
 - SQLite 明文是已接受的部署约束；通过卷权限、磁盘加密、主机访问控制降低风险。
 - `/data` 仅服务账户可读写；容器以非 root 运行。
 - 备份由外部运维负责；备份介质同样按敏感数据处理。

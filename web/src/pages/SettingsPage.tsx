@@ -39,6 +39,7 @@ interface SettingsFormValues {
   fetch_max_body_bytes?: number
   fetch_concurrency?: number
   allow_private_sources?: boolean
+  github_mirror_prefix?: string
   mihomo_binary?: string
   mihomo_timeout_ms?: number
   geodata_dir?: string
@@ -57,6 +58,7 @@ function toFormValues(settings: SettingsPatch): SettingsFormValues {
     fetch_max_body_bytes: settings.fetch_max_body_bytes,
     fetch_concurrency: settings.fetch_concurrency,
     allow_private_sources: settings.allow_private_sources,
+    github_mirror_prefix: settings.github_mirror_prefix,
     mihomo_binary: settings.mihomo_binary,
     mihomo_timeout_ms: settings.mihomo_timeout_ms,
     geodata_dir: settings.geodata_dir,
@@ -90,6 +92,9 @@ function toSettingsPatch(values: SettingsFormValues): SettingsPatch {
   if (values.allow_private_sources !== undefined) {
     patch.allow_private_sources = values.allow_private_sources
   }
+  if (values.github_mirror_prefix !== undefined) {
+    patch.github_mirror_prefix = values.github_mirror_prefix
+  }
   if (values.mihomo_binary !== undefined) {
     patch.mihomo_binary = values.mihomo_binary
   }
@@ -103,6 +108,26 @@ function toSettingsPatch(values: SettingsFormValues): SettingsPatch {
     patch.session_ttl_seconds = values.session_ttl_seconds
   }
   return patch
+}
+
+/** GitHub 镜像前缀：绝对 http(s) URL，不允许 query/fragment；结尾 "/" 由服务端补全。 */
+function validateGitHubMirrorPrefix(_rule: unknown, value: string | undefined) {
+  if (!value) {
+    return Promise.resolve()
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return Promise.reject(new Error('请输入合法的 http/https URL'))
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return Promise.reject(new Error('镜像前缀只允许 http/https'))
+  }
+  if (parsed.search || parsed.hash) {
+    return Promise.reject(new Error('镜像前缀不能包含 query 或 fragment'))
+  }
+  return Promise.resolve()
 }
 
 /** 设置：公开基础 URL、默认请求头、抓取/校验参数、全局 token 轮换与管理员密码。 */
@@ -270,6 +295,15 @@ export function SettingsPage() {
               <InputNumber min={300} step={3600} suffix="秒" />
             </Form.Item>
           </Flex>
+          <Form.Item
+            name="github_mirror_prefix"
+            label="GitHub 镜像前缀"
+            tooltip="留空关闭镜像；仅对 GitHub 文件地址（raw.githubusercontent.com、github.com 的 raw/blob 文件路径等）生效，其他 URL 完全不变。"
+            extra="实际请求为「前缀 + 原始地址」，例如 https://ghproxy.example/https://raw.githubusercontent.com/...；保存时自动补全结尾 /，不允许 query 或 fragment。"
+            rules={[{ validator: validateGitHubMirrorPrefix }]}
+          >
+            <Input placeholder="https://ghproxy.example/" allowClear />
+          </Form.Item>
           <Flex wrap gap="middle">
             <Form.Item
               name="allow_private_sources"

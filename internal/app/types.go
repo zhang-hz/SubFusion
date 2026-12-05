@@ -461,6 +461,7 @@ type SettingsPatch struct {
 	FetchMaxBodyBytes   *int64             `json:"fetch_max_body_bytes"`
 	FetchConcurrency    *int               `json:"fetch_concurrency"`
 	AllowPrivateSources *bool              `json:"allow_private_sources"`
+	GitHubMirrorPrefix  *string            `json:"github_mirror_prefix"`
 	MihomoBinary        *string            `json:"mihomo_binary"`
 	MihomoTimeoutMS     *int               `json:"mihomo_timeout_ms"`
 	GeodataDir          *string            `json:"geodata_dir"`

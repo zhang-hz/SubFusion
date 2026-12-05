@@ -205,6 +205,7 @@ header 的“配置验证”入口跳转 `/profiles/:id/validate`；预览与验
 - 默认 User-Agent（默认 `clash-verge/v2.6.0`）、默认请求头。
 - mihomo 校验二进制路径/版本、geodata 目录。
 - SSRF 开关（是否允许私网源/导入 URL）。
+- `github_mirror_prefix`：GitHub 文件镜像前缀；留空关闭，仅作用于 GitHub 文件地址，实际请求为「前缀 + 原始地址」，保存时自动补结尾 `/`。
 - 数据目录与保留策略展示；不提供配置历史/回滚。
 
 ## 状态与数据流

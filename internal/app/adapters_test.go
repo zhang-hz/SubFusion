@@ -522,3 +522,79 @@ func TestSourceFetcherAdapterConditionalRequests(t *testing.T) {
 		t.Fatalf("blocked target diagnostics = %+v", diags)
 	}
 }
+
+// TestSourceFetcherAdapterAppliesGitHubMirror checks the production fetch
+// adapter end-to-end: the mirror prefix reaches source.HTTPFetcher and the
+// actual request path is prefix + original GitHub URL.
+func TestSourceFetcherAdapterAppliesGitHubMirror(t *testing.T) {
+	var paths []string
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/https://raw.githubusercontent.com/o/r/main/sub.yaml" {
+			_, _ = w.Write([]byte("proxies: []\n"))
+			return
+		}
+		http.Error(w, "mirror failed", http.StatusBadGateway)
+	}))
+	defer mirror.Close()
+
+	fetcher := NewSourceFetcher()
+	ctx := context.Background()
+	const original = "https://raw.githubusercontent.com/o/r/main/sub.yaml"
+	result, err := fetcher.Fetch(ctx, FetchRequest{
+		URL:                original,
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	})
+	if err != nil {
+		t.Fatalf("mirrored adapter fetch: %v", err)
+	}
+	if string(result.Content) != "proxies: []\n" {
+		t.Fatalf("content = %q", result.Content)
+	}
+	if len(paths) != 1 || paths[0] != "/https://raw.githubusercontent.com/o/r/main/sub.yaml" {
+		t.Fatalf("mirror paths = %v", paths)
+	}
+
+	// A mirror failure surfaces as a structured fetch diagnostic: no fallback,
+	// and the diagnostic target stays the original GitHub URL.
+	_, err = fetcher.Fetch(ctx, FetchRequest{
+		URL:                "https://raw.githubusercontent.com/o/r/main/missing.yaml",
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	})
+	if err == nil {
+		t.Fatalf("mirror failure = nil error")
+	}
+	diags := diagnosticsFromError(err)
+	if len(diags) == 0 || diags[0].Code != "SRC_FETCH" {
+		t.Fatalf("mirror failure diagnostics = %+v", diags)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("mirror paths = %v, want exactly one request per fetch (no fallback)", paths)
+	}
+}
+
+// TestLegacyImporterAdapterPassesGitHubMirrorPrefix checks the production
+// importer adapter maps the mirror prefix onto the legacyini import request.
+func TestLegacyImporterAdapterPassesGitHubMirrorPrefix(t *testing.T) {
+	_, err := NewLegacyINIImporter().Preview(context.Background(), ImportRequest{
+		GitHubMirrorPrefix: "ftp://mirror.example/",
+	})
+	if err == nil {
+		t.Fatalf("invalid mirror prefix = nil error")
+	}
+	diags := diagnosticsFromError(err)
+	if len(diags) == 0 {
+		t.Fatalf("invalid mirror prefix carries no diagnostics: %v", err)
+	}
+	found := false
+	for _, diag := range diags {
+		if diag.Code == "INI009" && strings.Contains(diag.Message, "github_mirror_prefix") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("diagnostics = %+v, want INI009 mentioning github_mirror_prefix", diags)
+	}
+}

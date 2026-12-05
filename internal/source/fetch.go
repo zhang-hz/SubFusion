@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"subfusion/internal/domain"
+	"subfusion/internal/githubmirror"
 )
 
 // Documented fetch defaults (docs/architecture/security-deployment.md and
@@ -47,6 +48,10 @@ type FetchRequest struct {
 	ETag               string
 	LastModified       string
 	InsecureSkipVerify bool
+	// GitHubMirrorPrefix rewrites GitHub file URLs to the configured mirror
+	// (prefix + original URL) at this transport boundary. Other URLs, the
+	// cache key and the reported target stay the original URL.
+	GitHubMirrorPrefix string
 }
 
 // FetchResult is one successful source pull.
@@ -184,8 +189,39 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, req FetchRequest) (FetchResult,
 	if ferr != nil {
 		return FetchResult{}, ferr
 	}
+	mirror, mirrorErr := githubmirror.Parse(req.GitHubMirrorPrefix)
+	if mirrorErr != nil {
+		return FetchResult{}, &FetchError{
+			Code:    CodeURL,
+			Target:  redactedURL(target),
+			Message: githubmirror.InvalidPrefixError(mirrorErr).Error(),
+			Hint:    "fix github_mirror_prefix in settings",
+		}
+	}
 	safeURL := redactedURL(target)
 	requestURL, authorization := requestURLAndAuth(target)
+	// Mirroring is a transport hop only: the GitHub URL stays the identity of
+	// the source (diagnostics target, cache key and HTTP validators), while the
+	// request goes through prefix + original URL. The SSRF check applies to the
+	// mirror host because that is the address actually dialed. A failed mirror
+	// request is reported as a normal fetch failure; it never falls back to a
+	// direct request.
+	if effective, applied := mirror.Apply(requestURL); applied {
+		effectiveTarget, effectiveErr := parseTargetURL(effective)
+		if effectiveErr != nil {
+			return FetchResult{}, &FetchError{
+				Code:    CodeURL,
+				Target:  safeURL,
+				Message: "mirrored request URL is not a valid http(s) URL",
+				Hint:    "fix github_mirror_prefix in settings",
+			}
+		}
+		mirrorAuthorization := ""
+		requestURL, mirrorAuthorization = requestURLAndAuth(effectiveTarget)
+		if authorization == "" {
+			authorization = mirrorAuthorization
+		}
+	}
 
 	limit := f.bodyLimit(req.MaxBody)
 	timeout := f.timeout

@@ -38,6 +38,9 @@ func applySettingsPatch(settings domain.Settings, patch SettingsPatch) domain.Se
 	if patch.AllowPrivateSources != nil {
 		settings.AllowPrivateSources = *patch.AllowPrivateSources
 	}
+	if patch.GitHubMirrorPrefix != nil {
+		settings.GitHubMirrorPrefix = strings.TrimSpace(*patch.GitHubMirrorPrefix)
+	}
 	if patch.MihomoBinary != nil {
 		settings.MihomoBinary = strings.TrimSpace(*patch.MihomoBinary)
 	}
@@ -84,6 +87,10 @@ func (s *Service) UpdateSettings(ctx context.Context, patch SettingsPatch) (doma
 		return domain.Settings{}, err
 	}
 	merged := applySettingsPatch(current, patch)
+	if err := merged.Normalize(); err != nil {
+		return domain.Settings{}, invalid("SETTINGS_INVALID", "settings are invalid",
+			errDiagnostic("CFG_SETTINGS", domain.ScopeRender, err.Error()))
+	}
 	if err := merged.Validate(); err != nil {
 		return domain.Settings{}, invalid("SETTINGS_INVALID", "settings are invalid",
 			errDiagnostic("CFG_SETTINGS", domain.ScopeRender, err.Error()))

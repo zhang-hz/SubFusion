@@ -116,6 +116,7 @@
   "fetch_max_body_bytes": 10485760,
   "fetch_concurrency": 4,
   "allow_private_sources": false,
+  "github_mirror_prefix": "",
   "mihomo_binary": "/app/mihomo",
   "mihomo_timeout_ms": 10000,
   "geodata_dir": "/app/geodata",
@@ -128,6 +129,7 @@
 
 - 局部更新；未提供字段保持不变。
 - `public_base_url` 必须为 http/https 或空。
+- `github_mirror_prefix` 必须为绝对 http(s) URL 或空；可带路径，不允许 query/fragment；保存时自动补全结尾 `/`（`https://ghproxy.example` 保存为 `https://ghproxy.example/`）。非法值 422，不静默忽略。它只把 GitHub 文件地址的实际请求变为「前缀 + 原始 URL」，缓存与诊断仍按原始 URL。
 - `default_headers` 值必须为字符串。
 - `mihomo_binary` 必须是已存在的文件；`geodata_dir` 必须存在且为目录，不存在时服务尝试创建。
 - 变更立即生效；进行中的生成使用各自开始时的快照。
@@ -320,7 +322,7 @@ Content-Type 二选一：
 
 `target_routing_id` 可选：非空表示重新导入，服务端读取该 routing 并把导入模型与现有模型做 diff；为空或不传为新建模式。
 
-`entry` 可省略：有 `layers` 时第一个 layer 作为入口；没有 `layers` 时第一个 `urls` 作为入口，其余 URL 按数组顺序作为入口之前的层，每个 URL 只拉取一次。纯 URL 导入不需要 `import_root`，URL 内的相对引用按 URL 所在目录解析，URL 拉取仍受 SSRF 校验；同一语义对 multipart 的 `url[]` 生效。
+`entry` 可省略：有 `layers` 时第一个 layer 作为入口；没有 `layers` 时第一个 `urls` 作为入口，其余 URL 按数组顺序作为入口之前的层，每个 URL 只拉取一次。纯 URL 导入不需要 `import_root`，URL 内的相对引用按 URL 所在目录解析，URL 拉取仍受 SSRF 校验；同一语义对 multipart 的 `url[]` 生效。URL 拉取与源拉取共用同一边界：配置 `github_mirror_prefix` 时 GitHub 文件 URL 的实际请求为「前缀 + 原始 URL」，导入引用标识与 ImportTree 仍是原始 URL。
 
 响应：
 

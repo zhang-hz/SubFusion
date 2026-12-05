@@ -26,6 +26,10 @@ type FetchRequest struct {
 	MaxBody      int64
 	ETag         string
 	LastModified string
+	// GitHubMirrorPrefix is the configured GitHub file mirror prefix. The
+	// fetch adapter rewrites GitHub file URLs through it; the request URL and
+	// the cache key stay the original URL.
+	GitHubMirrorPrefix string
 }
 
 // FetchResult is one fetch response. NotModified is set when a conditional
@@ -152,6 +156,11 @@ type ImportRequest struct {
 	// AllowPrivate relaxes the remote-fetch SSRF policy for import URLs. It is
 	// filled from the allow_private_sources setting by the use case.
 	AllowPrivate bool
+	// GitHubMirrorPrefix is the configured GitHub file mirror prefix applied to
+	// remote import URLs by the importer's fetch boundary. It is filled from the
+	// github_mirror_prefix setting (or the CLI flag) and never changes which
+	// reference is considered already imported.
+	GitHubMirrorPrefix string
 }
 
 // ImportResult is the converted native routing plus import metadata. Tree and

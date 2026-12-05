@@ -47,6 +47,7 @@ Accept-Encoding: gzip
 - 每源 headers/cookies 覆盖全局默认；覆盖按 header 名大小写不敏感。
 - 只保证 header 集合与值，不承诺字节级顺序；不承诺 TLS/JA3/H2 指纹。
 - 重定向上限 10；默认超时 20s；可选忽略证书错误。
+- 配置 `github_mirror_prefix` 时，GitHub 文件地址（`raw.githubusercontent.com`、`gist.githubusercontent.com`、`objects.githubusercontent.com`、`codeload.github.com`、`media.githubusercontent.com`、`github.com` 的 raw/blob 文件路径）的实际请求为「前缀 + 原始 URL」；其他 URL 与 `api.github.com` 不变。镜像只是传输层：缓存键、条件请求与诊断目标仍是原始 URL，镜像失败按真实错误处理且不回退直连。
 - 源内容与 ETag/Last-Modified 进入抓取缓存；订阅请求触发条件拉取。
 
 源拉取失败时：有该源缓存则使用缓存并标记 stale；无缓存则无法生成新的完整配置，继续服务当前配置；没有当前配置时返回 503。
@@ -181,6 +182,7 @@ provider 模式要求配置 `public_base_url`；provider URL 携带当前 genera
 ### 规则集与规则
 
 - 按 routing 中 rulesets 顺序拉取；规则集内容按 URL 标识，使用已确认快照。
+- 规则集 URL 与源 URL 共用抓取边界：同样的 SSRF 与 GitHub 镜像规则，缓存键仍是原始规则集 URL。
 - 解析 `.list` 与 `payload:` YAML；支持 `TYPE,value[,no-resolve]`；忽略注释/空行；容忍 CRLF 与无尾换行。
 - `[]GEOSITE` → `GEOSITE,code,group`；`[]GEOIP` → `GEOIP,code,group`；`[]FINAL` → `MATCH,group`。
 - 显式 rules 追加；base rules 在 routing 非 MATCH 规则之后、MATCH 之前插入。

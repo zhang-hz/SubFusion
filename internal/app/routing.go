@@ -402,8 +402,10 @@ func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportP
 	if err != nil {
 		return ImportPreview{}, err
 	}
-	// Remote import URLs obey the same private-network policy as source pulls.
+	// Remote import URLs obey the same private-network and GitHub mirror policy
+	// as source pulls.
 	req.AllowPrivate = settings.AllowPrivateSources
+	req.GitHubMirrorPrefix = settings.GitHubMirrorPrefix
 	result, err := s.Importer.Preview(ctx, req)
 	if err != nil {
 		diags := diagnosticsFromError(err)

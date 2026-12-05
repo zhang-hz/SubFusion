@@ -101,7 +101,7 @@ SQLite 保存元数据、设置与内容（当前配置、provider、规则集�
 
 | 表 | 内容 |
 |---|---|
-| `settings` | public base URL、默认 UA/请求头、mihomo 路径、geodata 目录、SSRF 开关、全局 token |
+| `settings` | public base URL、默认 UA/请求头、GitHub 镜像前缀、mihomo 路径、geodata 目录、SSRF 开关、全局 token |
 | `admin` | 密码哈希 |
 | `sessions` | 会话哈希、CSRF、过期时间 |
 | `sources` | 源定义、headers、前缀、过滤、fetch 状态 |

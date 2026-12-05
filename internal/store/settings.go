@@ -20,6 +20,7 @@ var settingsKeys = []string{
 	"fetch_max_body_bytes",
 	"fetch_concurrency",
 	"allow_private_sources",
+	"github_mirror_prefix",
 	"mihomo_binary",
 	"mihomo_timeout_ms",
 	"geodata_dir",
@@ -67,6 +68,7 @@ func (db *DB) GetSettings(ctx context.Context) (domain.Settings, error) {
 		decode("fetch_max_body_bytes", &settings.FetchMaxBodyBytes),
 		decode("fetch_concurrency", &settings.FetchConcurrency),
 		decode("allow_private_sources", &settings.AllowPrivateSources),
+		decode("github_mirror_prefix", &settings.GitHubMirrorPrefix),
 		decode("mihomo_binary", &settings.MihomoBinary),
 		decode("mihomo_timeout_ms", &settings.MihomoTimeoutMS),
 		decode("geodata_dir", &settings.GeodataDir),
@@ -84,6 +86,9 @@ func (db *DB) GetSettings(ctx context.Context) (domain.Settings, error) {
 // PutSettings validates and stores all managed runtime settings in one
 // transaction.
 func (db *DB) PutSettings(ctx context.Context, settings domain.Settings) error {
+	if err := settings.Normalize(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
 	if err := settings.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -98,6 +103,7 @@ func (db *DB) PutSettings(ctx context.Context, settings domain.Settings) error {
 		"fetch_max_body_bytes":  settings.FetchMaxBodyBytes,
 		"fetch_concurrency":     settings.FetchConcurrency,
 		"allow_private_sources": settings.AllowPrivateSources,
+		"github_mirror_prefix":  settings.GitHubMirrorPrefix,
 		"mihomo_binary":         settings.MihomoBinary,
 		"mihomo_timeout_ms":     settings.MihomoTimeoutMS,
 		"geodata_dir":           settings.GeodataDir,

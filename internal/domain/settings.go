@@ -3,6 +3,8 @@ package domain
 import (
 	"fmt"
 	"net/url"
+
+	"subfusion/internal/githubmirror"
 )
 
 // SubscriptionToken is the instance-wide subscription/provider credential. It
@@ -23,11 +25,15 @@ type Settings struct {
 	FetchMaxBodyBytes   int64             `json:"fetch_max_body_bytes"`
 	FetchConcurrency    int               `json:"fetch_concurrency"`
 	AllowPrivateSources bool              `json:"allow_private_sources"`
-	MihomoBinary        string            `json:"mihomo_binary"`
-	MihomoTimeoutMS     int               `json:"mihomo_timeout_ms"`
-	GeodataDir          string            `json:"geodata_dir"`
-	SessionTTLSeconds   int               `json:"session_ttl_seconds"`
-	SubscriptionToken   SubscriptionToken `json:"subscription_token"`
+	// GitHubMirrorPrefix is the mirror prefix prepended to GitHub file
+	// download URLs. Empty disables mirroring; a configured value is
+	// canonicalized to an absolute http(s) URL ending in "/".
+	GitHubMirrorPrefix string            `json:"github_mirror_prefix"`
+	MihomoBinary       string            `json:"mihomo_binary"`
+	MihomoTimeoutMS    int               `json:"mihomo_timeout_ms"`
+	GeodataDir         string            `json:"geodata_dir"`
+	SessionTTLSeconds  int               `json:"session_ttl_seconds"`
+	SubscriptionToken  SubscriptionToken `json:"subscription_token"`
 }
 
 // DefaultSettings returns the documented defaults. The subscription token and
@@ -48,6 +54,19 @@ func DefaultSettings() Settings {
 	}
 }
 
+// Normalize canonicalizes settings values that have one canonical form and
+// fails on values the canonicalizer rejects. It runs before Validate so both
+// the admin API and the storage/startup boundaries persist the canonical value
+// (for example the trailing slash of github_mirror_prefix).
+func (s *Settings) Normalize() error {
+	prefix, err := githubmirror.Parse(s.GitHubMirrorPrefix)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, githubmirror.InvalidPrefixError(err))
+	}
+	s.GitHubMirrorPrefix = prefix.String()
+	return nil
+}
+
 // Validate enforces the documented settings constraints that are checkable
 // without touching the filesystem or network.
 func (s Settings) Validate() error {
@@ -62,6 +81,11 @@ func (s Settings) Validate() error {
 		if u.Host == "" {
 			return fmt.Errorf("%w: public_base_url must include a host", ErrInvalid)
 		}
+	}
+	// A prefix that cannot be parsed would be silently dropped at fetch time,
+	// so an invalid value is a blocking settings error.
+	if _, err := githubmirror.Parse(s.GitHubMirrorPrefix); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, githubmirror.InvalidPrefixError(err))
 	}
 	if s.FetchTimeoutMS <= 0 {
 		return fmt.Errorf("%w: fetch_timeout_ms must be positive", ErrInvalid)

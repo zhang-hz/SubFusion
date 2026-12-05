@@ -90,12 +90,13 @@ func Load(args []string, env []string) (App, error)
 
 ```go
 type FetchRequest struct {
-    URL            string
-    Content        []byte
-    Headers        map[string]string
-    Timeout        time.Duration
-    AllowPrivate   bool
-    MaxBody        int64
+    URL                string
+    Content            []byte
+    Headers            map[string]string
+    Timeout            time.Duration
+    AllowPrivate       bool
+    MaxBody            int64
+    GitHubMirrorPrefix string
 }
 
 type FetchResult struct {
@@ -115,7 +116,7 @@ type Parser struct{ Links *links.Registry }
 func (p *Parser) Parse(ctx context.Context, content []byte) (domain.SourceSnapshot, error)
 ```
 
-- `Fetcher` 负责 HTTP 边界、条件请求、超时、大小限制与 SSRF 防护；不解析内容。
+- `Fetcher` 负责 HTTP 边界、条件请求、超时、大小限制、GitHub 镜像前缀与 SSRF 防护；不解析内容。镜像只改变实际请求目标（前缀 + 原始 URL），请求身份、缓存键与诊断目标仍是原始 URL。
 - `Parser` 先判定 YAML/链接；YAML 解析 `proxies`/`dns`/`hosts`，链接逐条交给 `links.Registry`。
 - 解析失败返回带位置的 `Diagnostic`；不返回半成品快照。
 

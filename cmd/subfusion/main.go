@@ -33,7 +33,7 @@ Usage:
   subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]
   subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--geodata dir] [--public-base-url url]
   subfusion validate -f config.yaml [--mihomo path] [--geodata dir]
-  subfusion import-ini --entry main.ini [--layer overrides.ini]... [--file path=local.ini]... [--zip bundle.zip] [--url URL]... [--import-root dir] [-o routing.yaml]
+  subfusion import-ini --entry main.ini [--layer overrides.ini]... [--file path=local.ini]... [--zip bundle.zip] [--url URL]... [--import-root dir] [--github-mirror url] [-o routing.yaml]
   subfusion admin set-password [--data-dir dir]
   subfusion subscription-token rotate [--data-dir dir]
   subfusion healthcheck [--json]
@@ -55,7 +55,7 @@ var commands = []command{
 	{"serve", "subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]", runServe},
 	{"build", "subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--geodata dir] [--public-base-url url] [--json]", runBuild},
 	{"validate", "subfusion validate -f config.yaml [--mihomo path] [--geodata dir] [--json]", runValidate},
-	{"import-ini", "subfusion import-ini --entry main.ini [-o routing.yaml] [--json]", runImportINI},
+	{"import-ini", "subfusion import-ini --entry main.ini [--url URL]... [--import-root dir] [--github-mirror url] [-o routing.yaml] [--json]", runImportINI},
 	{"admin", "subfusion admin set-password [--data-dir dir] [--json]", runAdmin},
 	{"subscription-token", "subfusion subscription-token rotate [--data-dir dir] [--json]", runSubscriptionToken},
 	{"healthcheck", "subfusion healthcheck [--json]  (GET SUBFUSION_HEALTH_URL, default http://127.0.0.1:8080/healthz)", runHealthcheck},
