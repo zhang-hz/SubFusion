@@ -1,0 +1,157 @@
+# 测试
+
+## 目标与边界
+
+测试验证四类契约：
+
+1. 领域语义：源、节点、DNS 作用域、路由编译、INI 导入、合并、校验。
+2. 运行时契约：HTTP API、OpenAPI、存储事务、当前配置替换、规则集确认、订阅/provider。
+3. 部署契约：Go-only 运行时、静态目录、无 Node、mihomo/geodata、非 root。
+4. 安全契约：认证/CSRF、token、SSRF、路径/zip、日志脱敏。
+
+测试策略遵循单人项目的反过度工程原则：必要的层级保留，不堆叠重复门禁、多套流水线或覆盖率表演。
+
+## 测试层级
+
+| 层级 | 范围 | 是否必需 |
+|---|---|---|
+| 单元 | 纯函数、解析器、编译器、DNS 推导、INI Lexer/Resolver、存储事务、auth | 是 |
+| 组件集成 | `app` 编排 + fake fetcher + 临时 SQLite；预览/刷新/订阅/规则集确认 | 是 |
+| 契约 | OpenAPI 与 handler/TS 类型一致；配置文件 schema 与示例 | 是 |
+| Golden | 合成源 + ACL4SSR INI → routing/最终 YAML/DNS 矩阵/诊断 | 是 |
+| 端到端 | 真实 mihomo `-t`、Docker 镜像、Go serve 静态目录、HTTP 订阅 | 是 |
+| UI | AntD 组件测试 + Playwright 冒烟 + 静态约束检查 | 是 |
+| 性能/安全扫描 | 关键路径延迟、依赖 CVE、镜像扫描 | 按发布需要 |
+
+不建立多套并行 CI；以仓库脚本与单一 CI 工作流为唯一入口。
+
+## 环境与数据
+
+- 单元/集成测试默认离线：使用 fake `Fetcher`、`httptest`、临时 SQLite，不访问公网。
+- 真实 `mihomo -t` 测试使用固定二进制与预置 geodata；不依赖运行期下载。
+- 合成 fixtures 放 `testdata/`；使用不同的假域名与假凭证，不提交真实订阅、token、节点域名或真实配置。
+- 现有 `fixtures/VPN1.yaml` 脱敏后 hosts key 重复，不能作为有效验收输入；验收使用不同假域名的合成 VPN1/VPN2。
+- 临时数据库、导出文件、脚本放 `mktemp -d` 或 `.tmp/`；测试结束清理。Docker 构建缓存按 [AGENTS.md](../AGENTS.md) 第 9 节管理。
+- 不使用真实机场订阅作为 CI 依赖；真实配置验收由本地/人工完成。
+
+## 基线命令
+
+```text
+gofmt -l .
+go vet ./...
+go test ./...
+go test -race ./...
+go test ./... -run TestAcceptance
+
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web typecheck
+pnpm --dir web lint
+pnpm --dir web test
+pnpm --dir web build
+
+mihomo -t -d testdata/geodata -f testdata/expected/inline.yaml
+```
+
+- `go test` 失败时先读完整错误与日志，定位后再改；不反复重跑碰运气。
+- Golden 更新必须显式设置 `UPDATE_GOLDEN=1` 并审查 diff；默认不允许自动接受快照。
+- 测试失败不通过重试掩盖；flaky 测试必须修复或显式隔离并记录原因。
+- 覆盖率不作为门禁；关键路径必须有测试，避免为数字补空测试。
+
+## 领域测试矩阵
+
+### mihomo 配置与源解析
+
+- 单文档/重复 key/顶层非 mapping 的拒绝。
+- 源只取 `proxies`/`dns`/`hosts`；其余段 ignored。
+- `proxies` 缺失、provider-only、节点无 server 类型、未知字段保留。
+- 源 DNS 显式字段推导；不补 mihomo 默认值；自身监听解引用；policy 前置条件。
+- Base 与内置模板合并：mapping 递归、数组/标量覆盖、生成段注入、旧式大写键拒绝。
+- 生成输出顶层顺序、block style、无旧式键、`mihomo -t` 通过。
+- 错误场景：重复节点名、组环、规则目标缺失、sub-rule 环、listener 类型未知、DNS policy 非法。
+
+### 链接解析
+
+- VLESS（REALITY/ECH/XHTTP）、AnyTLS、VMess、Trojan、Hysteria2、TUIC 常用字段。
+- SS SIP002 基础、SSR 基础；不新增字段。
+- base64 订阅识别；无效链接、缺失必填字段、未知 scheme 的诊断。
+- 链接解析结果保持原始 node mapping；不丢失未知字段。
+
+### 节点管线
+
+- 伪节点过滤；每源过滤；全局 include/exclude；remove_old_emoji；rename；emoji；前缀最后。
+- 重名追加序号；指纹去重保留首个；base 静态节点独立区段。
+- `dialer-proxy`、DNS `#组名` 引用重写；目标缺失失败并列清单。
+- `!!GROUPID`/`!!INSERT`/`!!GROUP` 按 profile 源顺序；base 为 `-1`。
+
+### DNS 作用域
+
+- `proxy-server-nameserver` → 自身监听解引用 → `nameserver-policy` → `nameserver` 的优先级。
+- 自身监听识别：回环/通配 + `dns.listen` 端口。
+- hosts 别名 BFS；循环/冲突失败。
+- 同域不同 resolver 冲突；base policy 优先；精确域名 policy 生成。
+- 前置条件：`dns.enable`、`default-nameserver` 纯 IP、`proxy-server-nameserver` 非空、`respect-rules`。
+- DNS 矩阵顺序稳定；源常规 DNS 不进入最终配置。
+
+### 路由编译
+
+- 组类型/选项合法性；成员 all/match/ref/literal/高级匹配。
+- 空组回退 DIRECT；组环、目标缺失失败。
+- provider 模式 `include-all-providers` + filter + proxies。
+- 规则集内联、`GEOSITE/GEOIP/MATCH`、no-resolve、去重、MATCH 最后。
+- base rules 在 routing 非 MATCH 后插入；`overwrite_original_rules` 生效。
+
+### INI
+
+- 单文件、条目级 `!!import:`、整文件 import、多 layer、zip、原生 YAML imports 五种形态。
+- 组语法/time 解析/成员转换；`!!INSERT` 的 `insert_group_id`。
+- ruleset URL/伪规则/clash-* 前缀/surge/quanx 基础转换。
+- 合并：组覆盖保留位置；ruleset 去重；node_ops 追加；FINAL 最后覆盖。
+- 错误：缺失引用、循环、越界、zip slip、PCRE 构造、unsupported type、非法正则。
+- 重新导入 diff；整体替换提示手工修改丢失。
+
+### 存储与 API
+
+- 发布事务：current_configs 与 provider_current 原子替换；失败保留旧配置。
+- 订阅读取当前配置；无配置 503；provider 旧 generation 404。
+- 规则集 pending/approve/reject 状态迁移；首次自动 approved。
+- 源/路由删除被 profile 引用返回 409。
+- 登录/退出/改密；CSRF；会话过期；登录限速。
+- 全局 token 轮换使旧订阅/provider URL 失效。
+- OpenAPI 与 handler/TS 类型一致；错误 envelope；ETag/304。
+- 并发单飞：同一 profile 并发预览/刷新共享一次生成。
+
+### UI
+
+- AntD 组件渲染；页面路由；表单校验；错误/空态/加载态。
+- 源测试、INI 导入向导、组编辑器、规则集 pending diff、Profile 预览、订阅复制。
+- 静态约束：无自研 CSS 文件/内联样式；无 ProComponents/Tailwind/拖拽库；CodeMirror 仅 YAML/JSON/diff。
+- 窄屏隐藏复杂编辑器；订阅轻操作可用。
+- Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
+
+### 部署与安全
+
+- 运行镜像无 Node、包管理器、构建工具；Go 二进制 + `web/` + mihomo + geodata。
+- Go `--web-dir` 静态目录 + SPA fallback；API/订阅优先。
+- 非 root、根文件系统只读、`/data` 可写；healthz。
+- SSRF：源/import URL 私网拒绝；路径穿越/symlink/zip slip 拒绝。
+- 认证/CSRF/token 轮换；日志与错误不泄露 token、headers、堆栈。
+- 依赖/镜像 CVE 与许可证检查；mihomo 校验和；geodata 预置。
+
+## 验收基线
+
+- 合成 VPN1/VPN2 + ACL4SSR INI：inline 与 provider 输出均通过 `mihomo -t`。
+- DNS 矩阵：每个机场节点域名映射到自身有效 resolver；无串用；policy 前置满足。
+- INI 五种输入形态均可导入；重新导入有 diff；错误场景有稳定诊断。
+- 订阅请求超时/失败时返回当前配置 + stale；无当前配置 503。
+- 规则集 pending 不进入生成；批准后下一次生成生效。
+- provider 与主配置同 generation；旧 URL 404。
+- UI 无自研 CSS/主题/布局；CodeMirror 仅用于 YAML/diff；移动端隐藏复杂编辑器。
+- 运行镜像内无 Node；Go serve 静态目录；`mihomo -t`、healthz、认证、订阅、provider 冒烟通过。
+
+## 不做什么
+
+- 不追求覆盖率数字或无意义断言。
+- 不用随机重跑、放宽超时或跳过测试掩盖 flaky。
+- 不把真实机场订阅、token、真实域名作为 CI 依赖或提交内容。
+- 不建立多套并行 CI/门禁；不自动更新 golden。
+- 不为测试引入长期维护的额外服务、数据库或代理。

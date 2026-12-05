@@ -1,0 +1,442 @@
+# HTTP API
+
+## 通用约定
+
+- 管理 API 前缀 `/api`；请求/响应 `application/json; charset=utf-8`。
+- 管理 API 只允许已登录管理员；变更请求要求 CSRF。
+- 订阅与 provider 端点不使用管理员会话，只校验全局 token。
+- 未知字段拒绝；未知枚举值拒绝。
+- 请求体上限由服务器配置；超限返回 413。
+- 长操作服务端超时 30s；客户端可取消。
+
+### 会话与 CSRF
+
+- 登录成功设置 Cookie `subfusion_session`：HttpOnly、Secure、SameSite=Lax。
+- 登录响应与 `GET /api/auth/me` 返回 CSRF token。
+- 变更请求带 `X-CSRF-Token`；缺失/不匹配返回 403。
+- 会话过期返回 401；前端跳登录。
+- 改密后所有会话失效。
+
+### 错误 envelope
+
+```json
+{
+  "error": {
+    "code": "SRC_PARSE",
+    "message": "源解析失败",
+    "details": [
+      {
+        "severity": "error",
+        "code": "SRC_YAML",
+        "scope": "source",
+        "location": {"file": "vpn1.yaml", "line": 42},
+        "message": "duplicate mapping key",
+        "hint": "删除重复键"
+      }
+    ]
+  }
+}
+```
+
+- `code` 稳定；`message` 可读；`details` 是 `Diagnostic` 数组。
+- 不返回堆栈、内部路径、token 或源 headers 原值。
+
+### 状态码
+
+| 状态 | 语义 |
+|---|---|
+| 200 | 成功；生成失败但返回诊断也用 200（管理预览/刷新） |
+| 201 | 创建成功 |
+| 204 | 删除/登出成功 |
+| 400 | 请求格式/字段非法 |
+| 401 | 未登录/会话过期 |
+| 403 | CSRF/token/权限失败 |
+| 404 | 资源不存在 |
+| 409 | 资源被引用，不能删除 |
+| 413 | 请求体过大 |
+| 422 | 配置语义校验失败（创建/更新/导入提交） |
+| 429 | 登录限速 |
+| 503 | 订阅请求无当前配置且生成失败 |
+
+## 认证
+
+### `POST /api/auth/login`
+
+请求：
+
+```json
+{"password": "..."}
+```
+
+响应 200：
+
+```json
+{"csrf_token": "...", "expires_at": "..."}
+```
+
+- 失败 401；连续失败 429。
+- 登录成功设置会话 Cookie。
+
+### `POST /api/auth/logout`
+
+- 204；清除会话与 Cookie。
+
+### `GET /api/auth/me`
+
+响应 200：
+
+```json
+{"authenticated": true, "csrf_token": "...", "expires_at": "..."}
+```
+
+未登录 401。
+
+### `POST /api/auth/password`
+
+```json
+{"current_password": "...", "new_password": "..."}
+```
+
+- 200；失效所有会话（包括当前），响应后需重新登录。
+- 当前密码错误 403；新密码不满足策略 422。
+
+## 设置
+
+### `GET /api/settings`
+
+返回设置对象：
+
+```json
+{
+  "public_base_url": "https://sub.example.com",
+  "default_user_agent": "clash-verge/v2.6.0",
+  "default_headers": {},
+  "fetch_timeout_ms": 20000,
+  "fetch_max_body_bytes": 10485760,
+  "fetch_concurrency": 4,
+  "allow_private_sources": false,
+  "mihomo_binary": "/usr/local/bin/mihomo",
+  "mihomo_timeout_ms": 10000,
+  "geodata_dir": "/app/geodata",
+  "session_ttl_seconds": 86400,
+  "subscription_token": "..."
+}
+```
+
+### `PUT /api/settings`
+
+- 局部更新；未提供字段保持不变。
+- `public_base_url` 必须为 http/https 或空。
+- `default_headers` 值必须为字符串。
+- `mihomo_binary`/`geodata_dir` 必须存在或可创建。
+- 变更立即生效；进行中的生成使用启动快照。
+
+### `POST /api/subscription-token/rotate`
+
+响应 200：
+
+```json
+{"subscription_token": "..."}
+```
+
+- 旧 token 立即失效；所有订阅/provider URL 需更新。
+- 不保留旧 token 宽限期。
+
+## 源
+
+### DTO
+
+```json
+{
+  "id": "vpn1",
+  "name": "VPN1",
+  "url": "https://example.com/sub",
+  "content": null,
+  "format": "auto",
+  "headers": {"User-Agent": "..."},
+  "prefix": "[VPN1] ",
+  "include": "",
+  "exclude": "",
+  "pseudo_filter": [],
+  "disable_pseudo_filter": false,
+  "hosts": "merge",
+  "enabled": true,
+  "timeout_ms": 6000,
+  "last_status": "ok",
+  "last_error": "",
+  "last_fetched_at": "..."
+}
+```
+
+- `content` 与 `url` 二选一；列表接口不返回 `content`/headers 原值，详情接口返回。
+- `last_status`: `ok` / `stale` / `error` / `never`。
+
+### 端点
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /api/sources` | 列表 |
+| `POST /api/sources` | 创建；ID 可省略由服务生成 |
+| `GET /api/sources/:id` | 详情 |
+| `PATCH /api/sources/:id` | 更新；ID 不可变 |
+| `DELETE /api/sources/:id` | 删除；被 profile 引用返回 409 |
+| `POST /api/sources/test` | 用草稿测试拉取/解析，不落库 |
+| `POST /api/sources/:id/fetch` | 刷新源缓存并返回测试摘要 |
+
+### `POST /api/sources/test`
+
+请求为 Source DTO（无需 ID）。响应：
+
+```json
+{
+  "ok": true,
+  "nodes": {"total": 141, "types": {"anytls": 141}},
+  "domains": ["node.example.com"],
+  "resolver": {
+    "servers": ["https://dns.example.com/dns-query"],
+    "origin": "nameserver",
+    "warnings": []
+  },
+  "hosts": [],
+  "ignored": ["proxy-groups", "rules", "sniffer"],
+  "diagnostics": []
+}
+```
+
+- 解析失败 `ok:false` + diagnostics，HTTP 200；请求格式错误 400。
+
+## 路由
+
+### DTO
+
+```json
+{
+  "id": "acl4ssr",
+  "name": "ACL4SSR DIY",
+  "model": "version: 1\n...",
+  "counts": {"groups": 55, "rulesets": 47, "rules": 651},
+  "created_at": "...",
+  "updated_at": "..."
+}
+```
+
+### 端点
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /api/routings` | 列表 |
+| `POST /api/routings` | 创建（model 或 import_id） |
+| `GET /api/routings/:id` | 详情 |
+| `PATCH /api/routings/:id` | 更新 model |
+| `DELETE /api/routings/:id` | 删除；被 profile 引用返回 409 |
+| `POST /api/routings/import/preview` | INI 导入预览 |
+| `POST /api/routings/:id/test-group` | 组匹配试算 |
+
+### `POST /api/routings/import/preview`
+
+Content-Type 二选一：
+
+- `multipart/form-data`：`entry`、`file[]`、`zip`、`layer[]`、`url[]`。
+- `application/json`：
+
+```json
+{
+  "entry": "main.ini",
+  "layers": [{"name": "base", "content": "..."}],
+  "files": {"snippets/groups.txt": "..."},
+  "urls": ["https://example.com/extra.ini"],
+  "import_root": "main"
+}
+```
+
+响应：
+
+```json
+{
+  "import_id": "...",
+  "routing": {"model": "version: 1\n...", "counts": {}},
+  "tree": {"ref": "main.ini", "kind": "entry", "children": []},
+  "report": {"groups": 55, "rulesets": 47, "rules": 651, "duplicates": []},
+  "diagnostics": []
+}
+```
+
+- 导入失败仍返回 200 + diagnostics + `import_id: null`；请求格式错误 400。
+- `POST /api/routings` 可带 `import_id` 提交，也可直接带 `model`。
+
+### `POST /api/routings/:id/test-group`
+
+```json
+{"profile_id": "router", "group": "🇭🇰 香港节点"}
+```
+
+响应：
+
+```json
+{
+  "group": "🇭🇰 香港节点",
+  "members": [
+    {"kind": "match", "value": "(港|HK)", "count": 12, "sample": ["[VPN1] 🇭🇰 香港 01"]}
+  ],
+  "total": 12
+}
+```
+
+- 需要 `profile_id` 以确定源顺序与节点池。
+
+## Profile
+
+### DTO
+
+```json
+{
+  "id": "router",
+  "name": "路由器",
+  "source_ids": ["vpn1", "vpn2"],
+  "routing_id": "acl4ssr",
+  "base": "mixed-port: 7890\n...",
+  "output": {
+    "mode": "inline",
+    "provider": {"interval": 3600, "health_check": false}
+  },
+  "enabled": true,
+  "subscription_url": "https://sub.example.com/sub/router.yaml?token=...",
+  "current": {
+    "generation": "...",
+    "status": "published",
+    "stale": false,
+    "updated_at": "...",
+    "diagnostics": []
+  }
+}
+```
+
+### 端点
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /api/profiles` | 列表 |
+| `POST /api/profiles` | 创建 |
+| `GET /api/profiles/:id` | 详情 |
+| `PATCH /api/profiles/:id` | 更新 |
+| `DELETE /api/profiles/:id` | 删除并清理当前配置/provider |
+| `POST /api/profiles/:id/preview` | 生成预览，不发布 |
+| `POST /api/profiles/:id/refresh` | 生成、校验、发布 |
+
+### `POST /api/profiles/:id/preview`
+
+请求可带草稿：
+
+```json
+{"profile": { /* Profile DTO 子集 */ }}
+```
+
+- 省略 body 使用已保存 profile。
+- 响应 200：
+
+```json
+{
+  "ok": true,
+  "config": "mixed-port: 7890\n...",
+  "diagnostics": [],
+  "dns_matrix": [
+    {"source": "vpn1", "domain": "node.example.com", "servers": ["..."], "origin": "self-deref", "conflicts": []}
+  ],
+  "references": [
+    {"from": "dialer-proxy", "to": "旧组", "status": "rewritten"}
+  ],
+  "providers": [],
+  "stale": false
+}
+```
+
+- 校验失败 `ok:false`，仍返回 200 + diagnostics；请求非法 400/422。
+
+### `POST /api/profiles/:id/refresh`
+
+无请求体。响应 200：
+
+```json
+{
+  "status": "published",
+  "generation": "...",
+  "current_generation": "...",
+  "stale": false,
+  "diagnostics": []
+}
+```
+
+- `status`: `published` / `failed` / `stale`。
+- 刷新失败仍返回 200 + diagnostics；订阅端点在没有当前配置时返回 503。
+- 上游超时作为诊断返回，不改变当前配置。
+
+## 规则集
+
+### `GET /api/rulesets/pending`
+
+```json
+{
+  "items": [
+    {
+      "ruleset_id": "sha256:...",
+      "url": "https://example.com/rules.list",
+      "approved_hash": "...",
+      "pending_hash": "...",
+      "approved_bytes": 1234,
+      "pending_bytes": 1300,
+      "fetched_at": "..."
+    }
+  ]
+}
+```
+
+### `GET /api/rulesets/:rulesetId/diff`
+
+```json
+{
+  "ruleset_id": "...",
+  "url": "...",
+  "unified_diff": "--- approved\n+++ pending\n..."
+}
+```
+
+- 内容过大时返回摘要与变更计数；完整 diff 由 UI 按需请求。
+
+### `POST /api/rulesets/:rulesetId/approve`
+
+- 200；pending 变为 approved，清除 pending。
+- 404：ruleset 不存在或无 pending。
+
+### `POST /api/rulesets/:rulesetId/reject`
+
+- 200；丢弃 pending，approved 不变。
+
+## 订阅与 provider
+
+### `GET /sub/{profileId}.yaml?token=...`
+
+- 200：mihomo YAML；`Content-Type: application/yaml`。
+- Header：`ETag`、`Last-Modified`、`X-SubFusion-Status: fresh|stale`、`X-SubFusion-Generation`。
+- token 无效 403；profile 不存在 404；无当前配置 503。
+- 条件请求命中返回 304。
+
+### `GET /p/{profileId}/{generationId}/{sourceId}.yaml?token=...`
+
+- 200：provider YAML（`proxies:` 列表）。
+- 只读当前 generation；旧 generation 或 source 不存在 404。
+- token 无效 403。
+
+## OpenAPI
+
+- 管理 API 的契约源：[OpenAPI 规范](../api/openapi.yaml)。
+- 构建期生成 TypeScript 类型；前端不手写重复 DTO。
+- 订阅/provider 端点与 `/healthz` 不进入管理 OpenAPI；其格式由 [架构](../architecture/fusion-pipeline.md) 与本文约束。
+- CI 校验 OpenAPI 与生成类型一致；handler 与 schema 漂移视为失败。
+
+## 并发与冲突
+
+- 同一 profile 的预览/刷新按 singleflight 合并；并发请求共享结果。
+- 更新 profile/routing/source 不阻塞进行中的生成；生成使用开始时读取的快照。
+- 删除被 profile 引用的 source/routing 返回 409；需先调整或删除 profile。
+- 规则集批准/拒绝是事务操作；与生成并发时，下一次生成看到新 approved。
+- 订阅读取当前配置不等待生成；生成提交后下一次请求看到新 generation。

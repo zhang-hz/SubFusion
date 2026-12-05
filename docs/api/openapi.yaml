@@ -1,0 +1,766 @@
+openapi: 3.1.0
+info:
+  title: SubFusion Management API
+  version: 1.0.0
+  description: |
+    管理 API 契约。订阅、provider 与健康检查端点不属于本规范：
+    /sub/{profileId}.yaml、/p/{profileId}/{generationId}/{sourceId}.yaml
+    使用全局 token 查询参数，返回 YAML；/healthz 返回最小状态。
+servers:
+  - url: /api
+security:
+  - sessionCookie: []
+paths:
+  /auth/login:
+    post:
+      summary: 管理员登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200':
+          description: 登录成功
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthSession'}
+        '401': {description: 密码错误, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '429': {description: 登录限速, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /auth/logout:
+    post:
+      summary: 退出登录
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '204': {description: 已退出}
+  /auth/me:
+    get:
+      summary: 当前会话
+      responses:
+        '200':
+          description: 会话信息
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthSession'}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /auth/password:
+    post:
+      summary: 修改管理员密码
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordChange'}
+      responses:
+        '204': {description: 已修改，所有会话失效}
+        '403': {description: 当前密码错误, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 新密码不满足策略, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /subscription-token/rotate:
+    post:
+      summary: 轮换全局订阅 token
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '200':
+          description: 新 token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TokenRotation'}
+  /settings:
+    get:
+      summary: 读取设置
+      responses:
+        '200':
+          description: 设置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+    put:
+      summary: 更新设置
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingsPatch'}
+      responses:
+        '200':
+          description: 更新后的设置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '422': {description: 设置非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /sources:
+    get:
+      summary: 源列表
+      responses:
+        '200':
+          description: 源列表
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/SourceSummary'}}
+    post:
+      summary: 创建源
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SourceInput'}
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+        '422': {description: 源定义非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /sources/test:
+    post:
+      summary: 用草稿测试源
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SourceInput'}
+      responses:
+        '200':
+          description: 测试结果；解析失败时 ok=false
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceTest'}
+  /sources/{id}:
+    parameters: [{$ref: '#/components/parameters/SourceId'}]
+    get:
+      summary: 源详情
+      responses:
+        '200':
+          description: 源详情
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+        '404': {description: 不存在, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    patch:
+      summary: 更新源
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SourceInput'}
+      responses:
+        '200':
+          description: 更新后的源
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+        '422': {description: 源定义非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      summary: 删除源
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '204': {description: 已删除}
+        '409': {description: 被 profile 引用, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /sources/{id}/fetch:
+    parameters: [{$ref: '#/components/parameters/SourceId'}]
+    post:
+      summary: 刷新源缓存
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '200':
+          description: 拉取/解析摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceTest'}
+  /routings:
+    get:
+      summary: 路由列表
+      responses:
+        '200':
+          description: 路由列表
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/RoutingSummary'}}
+    post:
+      summary: 创建路由（直接 model 或 import_id）
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RoutingCreate'}
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Routing'}
+        '422': {description: routing 非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /routings/import/preview:
+    post:
+      summary: INI 导入预览
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImportPreviewRequest'}
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                entry: {type: string}
+                file: {type: array, items: {type: string, format: binary}}
+                zip: {type: string, format: binary}
+                layer: {type: array, items: {type: string}}
+                url: {type: array, items: {type: string, format: uri}}
+      responses:
+        '200':
+          description: 预览；导入失败时 import_id 为 null 且 diagnostics 有 error
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportPreview'}
+  /routings/{id}:
+    parameters: [{$ref: '#/components/parameters/RoutingId'}]
+    get:
+      summary: 路由详情
+      responses:
+        '200':
+          description: 路由详情
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Routing'}
+        '404': {description: 不存在, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    patch:
+      summary: 更新路由 model
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RoutingPatch'}
+      responses:
+        '200':
+          description: 更新后的路由
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Routing'}
+        '422': {description: routing 非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      summary: 删除路由
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '204': {description: 已删除}
+        '409': {description: 被 profile 引用, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /routings/{id}/test-group:
+    parameters: [{$ref: '#/components/parameters/RoutingId'}]
+    post:
+      summary: 组匹配试算
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GroupTestRequest'}
+      responses:
+        '200':
+          description: 成员匹配计数
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GroupTestResult'}
+  /profiles:
+    get:
+      summary: profile 列表
+      responses:
+        '200':
+          description: profile 列表
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ProfileSummary'}}
+    post:
+      summary: 创建 profile
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProfileInput'}
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Profile'}
+        '422': {description: profile 非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /profiles/{id}:
+    parameters: [{$ref: '#/components/parameters/ProfileId'}]
+    get:
+      summary: profile 详情
+      responses:
+        '200':
+          description: profile 详情
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Profile'}
+        '404': {description: 不存在, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    patch:
+      summary: 更新 profile
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProfileInput'}
+      responses:
+        '200':
+          description: 更新后的 profile
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Profile'}
+        '422': {description: profile 非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      summary: 删除 profile
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '204': {description: 已删除并清理当前配置/provider}
+  /profiles/{id}/preview:
+    parameters: [{$ref: '#/components/parameters/ProfileId'}]
+    post:
+      summary: 生成预览，不发布
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PreviewRequest'}
+      responses:
+        '200':
+          description: 预览结果；失败时 ok=false
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PreviewResult'}
+  /profiles/{id}/refresh:
+    parameters: [{$ref: '#/components/parameters/ProfileId'}]
+    post:
+      summary: 生成、校验、发布
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '200':
+          description: 刷新结果；失败时 status=failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RefreshResult'}
+  /rulesets/pending:
+    get:
+      summary: 待确认规则集
+      responses:
+        '200':
+          description: 待确认列表
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RulesetPendingList'}
+  /rulesets/{rulesetId}/diff:
+    parameters: [{$ref: '#/components/parameters/RulesetId'}]
+    get:
+      summary: 规则集 approved/pending diff
+      responses:
+        '200':
+          description: diff
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RulesetDiff'}
+        '404': {description: 无 pending, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /rulesets/{rulesetId}/approve:
+    parameters: [{$ref: '#/components/parameters/RulesetId'}]
+    post:
+      summary: 批准 pending
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '200': {description: 已批准}
+        '404': {description: 无 pending, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /rulesets/{rulesetId}/reject:
+    parameters: [{$ref: '#/components/parameters/RulesetId'}]
+    post:
+      summary: 拒绝 pending
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      responses:
+        '200': {description: 已拒绝}
+        '404': {description: 无 pending, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: subfusion_session
+  parameters:
+    CsrfHeader:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: {type: string}
+    SourceId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    RoutingId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    ProfileId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    RulesetId:
+      name: rulesetId
+      in: path
+      required: true
+      schema: {type: string}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            details:
+              type: array
+              items: {$ref: '#/components/schemas/Diagnostic'}
+    Diagnostic:
+      type: object
+      required: [severity, code, message]
+      properties:
+        severity: {type: string, enum: [error, warning]}
+        code: {type: string}
+        scope: {type: string}
+        location:
+          type: object
+          additionalProperties: true
+        message: {type: string}
+        hint: {type: string}
+    LoginRequest:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string, format: password}
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, format: password}
+        new_password: {type: string, format: password}
+    AuthSession:
+      type: object
+      required: [authenticated, csrf_token, expires_at]
+      properties:
+        authenticated: {type: boolean}
+        csrf_token: {type: string}
+        expires_at: {type: string}
+    TokenRotation:
+      type: object
+      required: [subscription_token]
+      properties:
+        subscription_token: {type: string}
+    Settings:
+      type: object
+      properties:
+        public_base_url: {type: string}
+        default_user_agent: {type: string}
+        default_headers: {type: object, additionalProperties: {type: string}}
+        fetch_timeout_ms: {type: integer}
+        fetch_max_body_bytes: {type: integer}
+        fetch_concurrency: {type: integer}
+        allow_private_sources: {type: boolean}
+        mihomo_binary: {type: string}
+        mihomo_timeout_ms: {type: integer}
+        geodata_dir: {type: string}
+        session_ttl_seconds: {type: integer}
+        subscription_token: {type: string}
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        public_base_url: {type: string}
+        default_user_agent: {type: string}
+        default_headers: {type: object, additionalProperties: {type: string}}
+        fetch_timeout_ms: {type: integer}
+        fetch_max_body_bytes: {type: integer}
+        fetch_concurrency: {type: integer}
+        allow_private_sources: {type: boolean}
+        mihomo_binary: {type: string}
+        mihomo_timeout_ms: {type: integer}
+        geodata_dir: {type: string}
+        session_ttl_seconds: {type: integer}
+    SourceInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        url: {type: string, format: uri}
+        content: {type: string}
+        format: {type: string, enum: [auto, yaml, links]}
+        headers: {type: object, additionalProperties: {type: string}}
+        prefix: {type: string}
+        include: {type: string}
+        exclude: {type: string}
+        pseudo_filter: {type: array, items: {type: string}}
+        disable_pseudo_filter: {type: boolean}
+        hosts: {type: string, enum: [merge, ignore]}
+        enabled: {type: boolean}
+        timeout_ms: {type: integer}
+    SourceSummary:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        url: {type: string}
+        format: {type: string}
+        prefix: {type: string}
+        enabled: {type: boolean}
+        last_status: {type: string, enum: [ok, stale, error, never]}
+        last_error: {type: string}
+        last_fetched_at: {type: string}
+    Source:
+      allOf:
+        - $ref: '#/components/schemas/SourceSummary'
+        - type: object
+          properties:
+            content: {type: string}
+            headers: {type: object, additionalProperties: {type: string}}
+            include: {type: string}
+            exclude: {type: string}
+            pseudo_filter: {type: array, items: {type: string}}
+            disable_pseudo_filter: {type: boolean}
+            hosts: {type: string, enum: [merge, ignore]}
+            timeout_ms: {type: integer}
+    SourceTest:
+      type: object
+      required: [ok, diagnostics]
+      properties:
+        ok: {type: boolean}
+        nodes:
+          type: object
+          properties:
+            total: {type: integer}
+            types: {type: object, additionalProperties: {type: integer}}
+        domains: {type: array, items: {type: string}}
+        resolver:
+          type: object
+          properties:
+            servers: {type: array, items: {type: string}}
+            origin: {type: string}
+            warnings: {type: array, items: {type: string}}
+        hosts: {type: array, items: {type: object, additionalProperties: true}}
+        ignored: {type: array, items: {type: string}}
+        diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    RoutingSummary:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        counts:
+          type: object
+          properties:
+            groups: {type: integer}
+            rulesets: {type: integer}
+            rules: {type: integer}
+        created_at: {type: string}
+        updated_at: {type: string}
+    Routing:
+      allOf:
+        - $ref: '#/components/schemas/RoutingSummary'
+        - type: object
+          properties:
+            model: {type: string}
+    RoutingCreate:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        model: {type: string}
+        import_id: {type: string}
+    RoutingPatch:
+      type: object
+      required: [model]
+      properties:
+        model: {type: string}
+    GroupTestRequest:
+      type: object
+      required: [profile_id, group]
+      properties:
+        profile_id: {type: string}
+        group: {type: string}
+    GroupTestResult:
+      type: object
+      properties:
+        group: {type: string}
+        total: {type: integer}
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: {type: string}
+              value: {type: string}
+              count: {type: integer}
+              sample: {type: array, items: {type: string}}
+    ImportPreviewRequest:
+      type: object
+      properties:
+        entry: {type: string}
+        layers:
+          type: array
+          items:
+            type: object
+            required: [name, content]
+            properties:
+              name: {type: string}
+              content: {type: string}
+        files: {type: object, additionalProperties: {type: string}}
+        urls: {type: array, items: {type: string, format: uri}}
+        import_root: {type: string}
+    ImportPreview:
+      type: object
+      properties:
+        import_id: {type: [string, 'null']}
+        routing:
+          type: object
+          properties:
+            model: {type: string}
+            counts: {type: object, additionalProperties: {type: integer}}
+        tree: {type: object, additionalProperties: true}
+        report: {type: object, additionalProperties: true}
+        diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    ProfileInput:
+      type: object
+      required: [name, source_ids, routing_id, output]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        source_ids: {type: array, items: {type: string}}
+        routing_id: {type: string}
+        base: {type: string}
+        output:
+          type: object
+          required: [mode]
+          properties:
+            mode: {type: string, enum: [inline, providers]}
+            provider:
+              type: object
+              properties:
+                interval: {type: integer}
+                health_check: {type: boolean}
+        enabled: {type: boolean}
+    ProfileSummary:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        enabled: {type: boolean}
+        source_count: {type: integer}
+        routing_id: {type: string}
+        current:
+          type: object
+          properties:
+            generation: {type: string}
+            status: {type: string}
+            stale: {type: boolean}
+            updated_at: {type: string}
+    Profile:
+      allOf:
+        - $ref: '#/components/schemas/ProfileSummary'
+        - type: object
+          properties:
+            source_ids: {type: array, items: {type: string}}
+            base: {type: string}
+            output: {type: object, additionalProperties: true}
+            subscription_url: {type: string}
+            current:
+              type: object
+              properties:
+                generation: {type: string}
+                status: {type: string}
+                stale: {type: boolean}
+                updated_at: {type: string}
+                diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    PreviewRequest:
+      type: object
+      properties:
+        profile: {$ref: '#/components/schemas/ProfileInput'}
+    PreviewResult:
+      type: object
+      required: [ok, diagnostics]
+      properties:
+        ok: {type: boolean}
+        config: {type: string}
+        diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+        dns_matrix:
+          type: array
+          items:
+            type: object
+            properties:
+              source: {type: string}
+              domain: {type: string}
+              servers: {type: array, items: {type: string}}
+              origin: {type: string}
+              conflicts: {type: array, items: {type: string}}
+        references:
+          type: array
+          items:
+            type: object
+            properties:
+              from: {type: string}
+              to: {type: string}
+              status: {type: string}
+        providers:
+          type: array
+          items:
+            type: object
+            properties:
+              source_id: {type: string}
+              url: {type: string}
+              bytes: {type: integer}
+              hash: {type: string}
+              valid: {type: boolean}
+        stale: {type: boolean}
+    RefreshResult:
+      type: object
+      required: [status, diagnostics]
+      properties:
+        status: {type: string, enum: [published, failed, stale]}
+        generation: {type: string}
+        current_generation: {type: string}
+        stale: {type: boolean}
+        diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    RulesetPendingList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/RulesetPendingItem'}
+    RulesetPendingItem:
+      type: object
+      properties:
+        ruleset_id: {type: string}
+        url: {type: string}
+        approved_hash: {type: string}
+        pending_hash: {type: string}
+        approved_bytes: {type: integer}
+        pending_bytes: {type: integer}
+        fetched_at: {type: string}
+    RulesetDiff:
+      type: object
+      properties:
+        ruleset_id: {type: string}
+        url: {type: string}
+        unified_diff: {type: string}

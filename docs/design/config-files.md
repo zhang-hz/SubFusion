@@ -1,0 +1,316 @@
+# 配置文件规范
+
+## 文件类型
+
+| 文件 | 用途 | 解析严格度 |
+|---|---|---|
+| 启动配置 | 监听地址、数据目录、静态目录 | 严格；未知字段报错 |
+| 设置 | UI/API 可修改的运行参数 | 严格；字段受 schema 约束 |
+| 源定义 | 源 URL/内容、请求头、前缀、过滤 | 严格；未知字段报错 |
+| Routing | SubFusion 原生中间模型 | 严格；未知字段报错 |
+| Profile | 源子集、routing、base、输出模式 | 严格；未知字段报错 |
+| Bundle | CLI `build` 的完整输入 | 严格；未知字段报错 |
+| Base 配置 | mihomo 主配置（完整/部分） | mihomo 语义；未知字段透传 |
+| 源内容 | 机场完整 mihomo YAML 或链接列表 | mihomo/链接语义；未知字段保留或记录 |
+
+所有 YAML 使用单文档；重复 key 报错；`version` 为整数且必须受支持。
+
+## 启动配置
+
+默认路径 `/etc/subfusion/subfusion.yaml`，可通过 `--config` 覆盖。
+
+```yaml
+version: 1
+listen: 127.0.0.1:8080
+data_dir: /data
+web_dir: ./web
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `version` | int | 1 | 配置版本 |
+| `listen` | string | `127.0.0.1:8080` | HTTP 监听地址 |
+| `data_dir` | string | `/data` | SQLite、临时导入、校验临时目录的根 |
+| `web_dir` | string | `./web` | 静态 SPA 目录；缺失时管理面不可用 |
+
+优先级：CLI 参数 > 环境变量 > 配置文件 > 默认值。
+
+| 环境变量 | 对应 |
+|---|---|
+| `SUBFUSION_CONFIG` | 配置文件路径 |
+| `SUBFUSION_LISTEN` | `listen` |
+| `SUBFUSION_DATA_DIR` | `data_dir` |
+| `SUBFUSION_WEB_DIR` | `web_dir` |
+| `SUBFUSION_ADMIN_PASSWORD` | 首次启动的管理员初始密码 |
+
+管理员初始密码只用于首次创建管理员；之后由 UI/CLI 修改。密码不写入启动配置文件。
+
+## 设置
+
+设置保存在 SQLite `settings`，由管理 API 修改。启动配置不重复这些字段。
+
+| 键 | 类型 | 默认 | 约束 |
+|---|---|---|---|
+| `public_base_url` | string | 空 | provider 模式必填；订阅/provider URL 的前缀 |
+| `default_user_agent` | string | `clash-verge/v2.6.0` | 抓取默认 UA |
+| `default_headers` | object | `{}` | 抓取默认请求头；值必须为字符串 |
+| `fetch_timeout_ms` | int | `20000` | > 0 |
+| `fetch_max_body_bytes` | int | `10485760` | > 0 |
+| `fetch_concurrency` | int | `4` | 1..16 |
+| `allow_private_sources` | bool | `false` | 是否允许私网/回环源与导入 URL |
+| `mihomo_binary` | string | `/usr/local/bin/mihomo` | 校验二进制路径 |
+| `mihomo_timeout_ms` | int | `10000` | > 0 |
+| `geodata_dir` | string | `/app/geodata` | `mihomo -d` 使用；部署提供 |
+| `session_ttl_seconds` | int | `86400` | 管理员会话有效期 |
+| `subscription_token` | string | 启动时生成 | 实例级单 token；通过轮换接口更新 |
+
+设置 API 更改后立即生效；已在进行的生成使用启动时的只读快照。
+
+## 源定义
+
+```yaml
+version: 1
+id: vpn1
+name: VPN1
+url: https://example.com/sub
+format: auto
+headers:
+  User-Agent: clash-verge/v2.6.0
+prefix: "[VPN1] "
+include: ""
+exclude: ""
+pseudo_filter: []
+disable_pseudo_filter: false
+hosts: merge
+enabled: true
+timeout_ms: 6000
+```
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| `version` | int | 必须为 1 |
+| `id` | string | `[a-z0-9][a-z0-9-]{0,31}`；不可变 |
+| `name` | string | 非空；显示名 |
+| `url` | string | 与 `content` 二选一；http/https |
+| `content` | string | 与 `url` 二选一；内联内容 |
+| `format` | enum | `auto` / `yaml` / `links`；默认 `auto` |
+| `headers` | object | 每源请求头；覆盖默认头 |
+| `prefix` | string | 默认 `[{name}] ` |
+| `include` / `exclude` | string | RE2 正则；空表示不限制 |
+| `pseudo_filter` | []string | 追加伪节点正则；RE2 |
+| `disable_pseudo_filter` | bool | 关闭内置伪节点规则 |
+| `hosts` | enum | `merge` / `ignore` |
+| `enabled` | bool | 默认 true |
+| `timeout_ms` | int | > 0；默认取设置 |
+
+源内容本身是机场 mihomo YAML 或链接列表，不按源定义 schema 解析；只取其 `proxies`、`dns`、`hosts`。
+
+## Routing YAML
+
+```yaml
+version: 1
+node_ops:
+  include: []
+  exclude: []
+  rename:
+    - {match: "剩余流量|到期时间", replace: ""}
+  emoji:
+    add: true
+    remove_old: true
+    rules:
+      - {match: "(港|HK)", emoji: "🇭🇰"}
+compile_options:
+  enable_rules: true
+  overwrite_base_rules: true
+groups:
+  - name: "🚀 大流量"
+    type: select
+    members:
+      - {all: true}
+  - name: "🇭🇰 香港节点"
+    type: url-test
+    members:
+      - {match: "(港|HK|Hong Kong)"}
+    url: "https://cp.cloudflare.com/generate_204"
+    interval: 300
+    tolerance: 50
+rulesets:
+  - {group: "🎯 Direct", url: "https://example.com/direct.list", format: auto}
+  - {group: "🧬 ChatGPT", geosite: openai}
+  - {group: "🎯 Direct", geoip: CN}
+rules:
+  - "DOMAIN-SUFFIX,push.apple.com,🚀 大流量"
+  - "MATCH,🚀 大流量"
+```
+
+### 顶层
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| `version` | int | 1 |
+| `node_ops` | object | 可选；缺省为空 |
+| `compile_options` | object | 可选；默认两开关为 true |
+| `groups` | []Group | 可选；组名唯一 |
+| `rulesets` | []Ruleset | 可选 |
+| `rules` | []string | 可选；显式 mihomo 规则 |
+
+未知字段报错。
+
+### node_ops
+
+| 字段 | 类型 | 语义 |
+|---|---|---|
+| `include` | []string | RE2 正则；空表示不过滤 |
+| `exclude` | []string | RE2 正则 |
+| `rename` | []{match, replace} | 顺序应用；RE2 搜索替换 |
+| `emoji.add` | bool | 是否添加 emoji |
+| `emoji.remove_old` | bool | 是否移除旧 emoji |
+| `emoji.rules` | []{match, emoji} | 顺序应用；首个命中生效 |
+
+节点操作全局作用于 profile 选中的全部源；机场前缀最后追加。
+
+### compile_options
+
+| 字段 | 默认 | 语义 |
+|---|---|---|
+| `enable_rules` | true | false 时不输出 rulesets/rules，MATCH 不再必需 |
+| `overwrite_base_rules` | true | true 时忽略 base 的 rules；false 时 base rules 插入在 routing 非 MATCH 规则之后、MATCH 之前 |
+
+### Group
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| `name` | string | 非空；唯一 |
+| `type` | enum | `select` / `url-test` / `fallback` / `load-balance` |
+| `members` | []Member | 非空；顺序保留 |
+| `url` | string | url-test/fallback/load-balance 必填 |
+| `interval` | int | 秒；默认 300；> 0 |
+| `timeout` | int | 秒；可选 |
+| `tolerance` | int | 毫秒；url-test 可选 |
+| `strategy` | enum | `consistent-hashing` / `round-robin` / `sticky-sessions`；仅 load-balance |
+| `hash_key` | string | 仅 consistent-hashing / sticky-sessions |
+
+`select` 不接受 url/interval/timeout/tolerance/strategy/hash_key。
+
+### Member
+
+每个成员是恰好一个键的对象：
+
+| 键 | 值 | 语义 |
+|---|---|---|
+| `all` | bool | 节点池全部 |
+| `match` | string | 对最终节点名做 RE2 搜索匹配 |
+| `ref` | string | 组或 `DIRECT`/`REJECT`/`PASS` |
+| `literal` | string | 内置代理 |
+| `group_id` | string | 组号/区间；按 profile 源顺序，base 为 `-1` |
+| `insert_group_id` | string | `!!INSERT` 的组号/区间；编译器按负向语义处理 |
+| `source_group` | string | 源名称 |
+| `node_type` | string | 节点类型 |
+| `port` | string | 端口或区间 |
+| `server` | string | 节点 server 匹配 |
+
+### Ruleset
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| `group` | string | 必须存在 |
+| `url` | string | 与 geosite/geoip/inline 四选一 |
+| `geosite` | string | GEOSITE code |
+| `geoip` | string | GEOIP code |
+| `inline` | []string | 内联规则 |
+| `format` | enum | `auto` / `classical` / `domain` / `ipcidr`；仅 url |
+| `interval` | int | 秒；仅元数据，不参与调度 |
+
+规则集内容最终全部内联到 `rules`；不生成 rule-providers。
+
+### 规则
+
+- 字符串数组；类型与目标由 mihomo 语法决定。
+- `enable_rules=true` 时，最终输出必须有且仅有一个 `MATCH`，且位于最后。
+- 目标组必须存在；不支持的类型在生成期失败。
+
+## Profile
+
+```yaml
+version: 1
+id: router
+name: 路由器
+source_ids: [vpn1, vpn2]
+routing_id: acl4ssr
+base: |
+  mixed-port: 7890
+  dns:
+    enable: true
+output:
+  mode: inline
+  provider:
+    interval: 3600
+    health_check: false
+enabled: true
+```
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| `version` | int | 1 |
+| `id` | string | 不可变；创建时可省略由服务生成 |
+| `name` | string | 非空 |
+| `source_ids` | []string | 非空；唯一；按顺序决定节点/DNS/组号 |
+| `routing_id` | string | 必须存在 |
+| `base` | string | 可选；mihomo YAML 片段 |
+| `output.mode` | enum | `inline` / `providers` |
+| `output.provider.interval` | int | 秒；默认 3600；仅 provider |
+| `output.provider.health_check` | bool | 默认 false；仅 provider |
+| `enabled` | bool | 默认 true |
+
+`output.mode=providers` 需要设置 `public_base_url` 非空。
+
+## Bundle
+
+CLI `build` 的输入；包含源、routing 与 profile。
+
+```yaml
+version: 1
+kind: bundle
+sources:
+  - version: 1
+    id: vpn1
+    name: VPN1
+    url: https://example.com/sub
+routings:
+  - id: acl4ssr
+    model: |
+      version: 1
+      groups: []
+      rules: []
+profile:
+  version: 1
+  id: build
+  name: build
+  source_ids: [vpn1]
+  routing_id: acl4ssr
+  output:
+    mode: inline
+```
+
+- `sources`/`routings` 为完整定义；`profile` 引用其 ID。
+- `routings[].model` 是 Routing YAML 字符串；也可提供 `file` 路径（CLI 解析时读取）。
+- Bundle 严格解析；不包含管理员凭据。
+
+## Base 配置
+
+Base 是标准 mihomo YAML，可为完整配置或部分片段。字段语义、默认值与 mihomo 解析行为见 [mihomo 配置文件解析](mihomo-config.md)。
+
+- 内置默认模板提供可加载的 general/DNS/TUN/sniffer/profile 基线。
+- Profile 的 `base` 与模板合并：mapping 递归合并，标量/数组由 profile 覆盖；`dns`、`tun`、`sniffer`、`hosts` 等 map 按 key 合并。
+- 生成阶段再注入 `proxies`、`proxy-groups`、`rules`、`proxy-providers`、`proxy-server-nameserver` 与 policy。
+- 机场源的 general/DNS/TUN/sniffer 等不进入 Base；机场只贡献节点、DNS 解析上下文与 hosts。
+- Base 中的未知/Alpha 字段透传；YAML 重复 key 报错。
+
+## 通用规则
+
+- 标识符：`[a-z0-9][a-z0-9-]{0,31}`；profile/source/routing ID 不可变。
+- 时间：文件/API 使用毫秒整数或 Go duration 字符串；DB 统一存毫秒/秒整数。
+- 正则：Go RE2；不支持 PCRE 独有构造。
+- 字符串列表中的空字符串视为无操作。
+- 密钥/token/订阅 URL 凭证不写入示例、文档或日志。
+- 严格 schema 文件拒绝未知字段；Base/源内容中的 mihomo 字段不做严格限制。
