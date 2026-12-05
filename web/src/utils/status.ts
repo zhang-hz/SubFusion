@@ -21,6 +21,34 @@ export function sourceStatusMeta(lastStatus: string | undefined): StatusMeta {
   }
 }
 
+export type SourceLocationKind = 'url' | 'content'
+
+interface SourceKindMeta {
+  kind: SourceLocationKind
+  text: string
+  color: TagProps['color']
+}
+
+/** 源位置类型：优先使用 API kind；旧响应按 url 是否为空回退到 content。 */
+export function sourceKindMeta(kind: string | undefined, url?: string): SourceKindMeta {
+  const resolved: SourceLocationKind =
+    kind === 'url' || kind === 'content' ? kind : url ? 'url' : 'content'
+  return resolved === 'url'
+    ? { kind: 'url', text: '订阅链接', color: 'blue' }
+    : { kind: 'content', text: '固定内容', color: 'green' }
+}
+
+/** 列表拉取状态：固定内容源没有刷新概念，显示“无需刷新”而不是 never。 */
+export function sourceFetchStateMeta(
+  kind: SourceLocationKind,
+  lastStatus: string | undefined,
+): StatusMeta {
+  if (kind === 'content') {
+    return { status: 'default', text: '无需刷新' }
+  }
+  return sourceStatusMeta(lastStatus)
+}
+
 /** profile 当前生成状态：published/failed/stale，或从未生成。 */
 export function profileStatusMeta(status: string | undefined, stale: boolean): StatusMeta {
   if (stale) {

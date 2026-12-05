@@ -127,3 +127,29 @@ func TestProfileValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceKind(t *testing.T) {
+	cases := []struct {
+		name string
+		src  Source
+		want SourceKind
+	}{
+		{"url", Source{URL: "https://example.test/sub"}, SourceKindURL},
+		{"content", Source{Content: "proxies: []\n"}, SourceKindContent},
+		{"trimmed url wins", Source{URL: " https://example.test/sub "}, SourceKindURL},
+		{"empty definition behaves as content", Source{}, SourceKindContent},
+	}
+	for _, tc := range cases {
+		if got := tc.src.Kind(); got != tc.want {
+			t.Errorf("%s: Kind() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	for _, kind := range []SourceKind{SourceKindURL, SourceKindContent} {
+		if !kind.Valid() {
+			t.Errorf("Valid(%q) = false", kind)
+		}
+	}
+	if SourceKind("inline").Valid() {
+		t.Fatalf("unknown source kind reported valid")
+	}
+}

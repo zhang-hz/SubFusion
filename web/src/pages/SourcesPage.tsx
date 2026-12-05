@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -12,6 +12,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -32,17 +33,28 @@ import { queryKeys } from '../api/keys'
 import type { SourceInput, SourceSummary } from '../api/types'
 import { DiagnosticsTable, LoadingBlock } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
+import { SourceContentEditor } from '../components/SourceContentEditor'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { errorMessage } from '../utils/errors'
-import { formatDateTime, hostOfUrl } from '../utils/format'
-import { sourceFormatLabel, sourceStatusMeta } from '../utils/status'
+import { formatBytes, formatDateTime, hostOfUrl } from '../utils/format'
+import {
+  sourceFetchStateMeta,
+  sourceFormatLabel,
+  sourceKindMeta,
+  type SourceLocationKind,
+} from '../utils/status'
 
 interface SourceFormValues {
   name: string
+  location: SourceLocationKind
   format: 'auto' | 'yaml' | 'links'
   url?: string
-  content?: string
 }
+
+const locationOptions = [
+  { value: 'url', label: '订阅链接' },
+  { value: 'content', label: '固定内容' },
+]
 
 const statusFilterOptions = [
   { value: 'all', label: '全部状态' },
@@ -57,6 +69,23 @@ function CreateSourceModal({ open, onClose }: { open: boolean; onClose: () => vo
   const createSource = useCreateSource()
   const navigate = useNavigate()
   const isMobile = useIsMobile()
+  const { message } = AntdApp.useApp()
+  const contentDraft = useRef('')
+  const location = Form.useWatch('location', form) ?? 'url'
+  const isContent = location === 'content'
+
+  const resetForm = () => {
+    form.resetFields()
+    createSource.reset()
+    contentDraft.current = ''
+  }
+
+  // 每次打开都从干净的草稿开始；位置类型默认订阅链接。
+  useEffect(() => {
+    if (open) {
+      contentDraft.current = ''
+    }
+  }, [open])
 
   const handleCreate = async () => {
     let values: SourceFormValues
@@ -70,19 +99,22 @@ function CreateSourceModal({ open, onClose }: { open: boolean; onClose: () => vo
       format: values.format,
       enabled: true,
     }
-    if (values.url) {
-      input.url = values.url
-    }
-    if (values.content) {
-      input.content = values.content
+    if (isContent) {
+      const content = contentDraft.current
+      if (!content.trim()) {
+        message.error('请粘贴固定内容')
+        return
+      }
+      input.content = content
+    } else {
+      input.url = (values.url ?? '').trim()
     }
     try {
       const created = await createSource.mutateAsync(input)
       if (!created.id) {
         throw new Error('服务未返回新源 id，无法进入详情页')
       }
-      form.resetFields()
-      createSource.reset()
+      resetForm()
       onClose()
       navigate(`/sources/${created.id}`)
     } catch {
@@ -98,16 +130,14 @@ function CreateSourceModal({ open, onClose }: { open: boolean; onClose: () => vo
       destroyOnHidden
       width={isMobile ? '100%' : 720}
       onCancel={() => {
-        form.resetFields()
-        createSource.reset()
+        resetForm()
         onClose()
       }}
       footer={
         <Space>
           <Button
             onClick={() => {
-              form.resetFields()
-              createSource.reset()
+              resetForm()
               onClose()
             }}
           >
@@ -126,9 +156,22 @@ function CreateSourceModal({ open, onClose }: { open: boolean; onClose: () => vo
       }
     >
       {createSource.isError ? <ErrorAlert error={createSource.error} title="创建源失败" /> : null}
-      <Form form={form} layout="vertical" initialValues={{ format: 'auto' }}>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ format: 'auto', location: 'url' }}
+        onValuesChange={(changed: Partial<SourceFormValues>) => {
+          // 切换位置类型时丢弃未提交的内联正文，避免编辑器与草稿不一致。
+          if (changed.location !== undefined) {
+            contentDraft.current = ''
+          }
+        }}
+      >
         <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入源名称' }]}>
           <Input placeholder="例如 VPN1" />
+        </Form.Item>
+        <Form.Item name="location" label="位置类型" rules={[{ required: true }]}>
+          <Segmented options={locationOptions} />
         </Form.Item>
         <Form.Item name="format" label="格式" rules={[{ required: true }]}>
           <Select
@@ -139,12 +182,31 @@ function CreateSourceModal({ open, onClose }: { open: boolean; onClose: () => vo
             ]}
           />
         </Form.Item>
-        <Form.Item name="url" label="订阅 URL" tooltip="与粘贴内容二选一；公网实例默认拒绝私网 URL">
-          <Input placeholder="https://example.com/sub" />
-        </Form.Item>
-        <Form.Item name="content" label="粘贴内容" tooltip="本地 YAML/链接内容，与 URL 二选一">
-          <Input.TextArea rows={6} placeholder="粘贴 mihomo YAML 或分享链接" />
-        </Form.Item>
+        {isContent ? (
+          <Form.Item
+            label="固定内容"
+            required
+            tooltip="保存后直接解析内联正文；不访问网络、无需刷新，与订阅 URL 二选一"
+          >
+            <SourceContentEditor
+              initialValue=""
+              ariaLabel="固定内容"
+              height="16rem"
+              onChange={(next) => {
+                contentDraft.current = next
+              }}
+            />
+          </Form.Item>
+        ) : (
+          <Form.Item
+            name="url"
+            label="订阅 URL"
+            rules={[{ required: true, message: '请输入订阅 URL' }]}
+            tooltip="与固定内容二选一；公网实例默认拒绝私网 URL"
+          >
+            <Input placeholder="https://example.com/sub" />
+          </Form.Item>
+        )}
       </Form>
     </Modal>
   )
@@ -222,8 +284,12 @@ export function SourcesPage() {
       (source.name ?? '').toLowerCase().includes(keyword) ||
       (source.id ?? '').toLowerCase().includes(keyword) ||
       (source.url ?? '').toLowerCase().includes(keyword)
+    const kind = sourceKindMeta(source.kind, source.url).kind
     const matchesStatus =
-      statusFilter === 'all' || (source.last_status ?? 'never') === statusFilter
+      statusFilter === 'all' ||
+      (kind === 'content'
+        ? statusFilter === 'never'
+        : (source.last_status ?? 'never') === statusFilter)
     return matchesKeyword && matchesStatus
   })
 
@@ -242,9 +308,28 @@ export function SourcesPage() {
       ),
     },
     {
+      title: '类型',
+      dataIndex: 'kind',
+      render: (_value, record) => {
+        const meta = sourceKindMeta(record.kind, record.url)
+        return <Tag color={meta.color}>{meta.text}</Tag>
+      },
+    },
+    {
       title: '位置',
       dataIndex: 'url',
-      render: (value: string | undefined) => hostOfUrl(value),
+      render: (_value, record) => {
+        const meta = sourceKindMeta(record.kind, record.url)
+        if (meta.kind === 'content') {
+          return (
+            <Typography.Text type="secondary">
+              固定内容
+              {record.content_bytes ? ` · ${formatBytes(record.content_bytes)}` : ''}
+            </Typography.Text>
+          )
+        }
+        return hostOfUrl(record.url)
+      },
     },
     {
       title: '格式',
@@ -274,47 +359,58 @@ export function SourcesPage() {
     {
       title: '拉取状态',
       dataIndex: 'last_status',
-      render: (value: string | undefined) => {
-        const meta = sourceStatusMeta(value)
+      render: (_value, record) => {
+        const kind = sourceKindMeta(record.kind, record.url).kind
+        const meta = sourceFetchStateMeta(kind, record.last_status)
         return <Badge status={meta.status} text={meta.text} />
       },
     },
     {
       title: '最近拉取',
       dataIndex: 'last_fetched_at',
-      render: (value: string | undefined) => formatDateTime(value),
+      render: (value: string | undefined, record) =>
+        sourceKindMeta(record.kind, record.url).kind === 'content'
+          ? '—'
+          : formatDateTime(value),
     },
     {
       title: '操作',
       key: 'actions',
-      render: (_value, record) => (
-        <Space size="small">
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            disabled={!record.id}
-            loading={fetchSource.isPending}
-            onClick={() => {
-              void handleFetch(record)
-            }}
-          >
-            拉取
-          </Button>
-          <Popconfirm
-            title="删除源"
-            description="被 Profile 引用时服务端会拒绝删除（409）。"
-            okText="删除"
-            cancelText="取消"
-            onConfirm={() => {
-              void handleDelete(record)
-            }}
-          >
-            <Button size="small" danger disabled={!record.id}>
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
+      render: (_value, record) => {
+        const kind = sourceKindMeta(record.kind, record.url).kind
+        return (
+          <Space size="small">
+            {kind === 'url' ? (
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                disabled={!record.id}
+                loading={fetchSource.isPending}
+                onClick={() => {
+                  void handleFetch(record)
+                }}
+              >
+                拉取
+              </Button>
+            ) : (
+              <Typography.Text type="secondary">固定内容无需刷新</Typography.Text>
+            )}
+            <Popconfirm
+              title="删除源"
+              description="被 Profile 引用时服务端会拒绝删除（409）。"
+              okText="删除"
+              cancelText="取消"
+              onConfirm={() => {
+                void handleDelete(record)
+              }}
+            >
+              <Button size="small" danger disabled={!record.id}>
+                删除
+              </Button>
+            </Popconfirm>
+          </Space>
+        )
+      },
     },
   ]
 

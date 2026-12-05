@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // SourceFormat selects how upstream content is interpreted. "auto" lets the
 // parser decide between a mihomo YAML document and a list of share links.
@@ -37,6 +40,35 @@ func (p HostsPolicy) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// SourceKind identifies where a source definition's body comes from. The two
+// locations are mutually exclusive: a URL source revalidates against its
+// upstream, an inline source parses the stored content directly.
+type SourceKind string
+
+const (
+	SourceKindURL     SourceKind = "url"
+	SourceKindContent SourceKind = "content"
+)
+
+// Valid reports whether the kind is one of the documented values.
+func (k SourceKind) Valid() bool {
+	switch k {
+	case SourceKindURL, SourceKindContent:
+		return true
+	}
+	return false
+}
+
+// Kind is the effective location kind of a source definition. A stored
+// definition always sets exactly one of URL/content; an empty URL therefore
+// means inline content, including for rows written by older definitions.
+func (s Source) Kind() SourceKind {
+	if strings.TrimSpace(s.URL) != "" {
+		return SourceKindURL
+	}
+	return SourceKindContent
 }
 
 // FetchStatus is the last observed pull state of a source.

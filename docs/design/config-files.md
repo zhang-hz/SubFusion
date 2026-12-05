@@ -68,6 +68,10 @@ web_dir: ./web
 
 ## 源定义
 
+源有两种互斥的位置：订阅链接（`url`）或固定内容（`content`）。固定内容源不需要网络、没有刷新与缓存语义，测试/预览/订阅直接解析保存的正文。
+
+订阅链接源：
+
 ```yaml
 version: 1
 id: vpn1
@@ -86,22 +90,37 @@ enabled: true
 timeout_ms: 6000
 ```
 
+固定内容源（无 `url`，正文内联保存）：
+
+```yaml
+version: 1
+id: fixed
+name: 固定内容
+content: |
+  proxies: []
+format: yaml
+prefix: "[固定内容] "
+hosts: merge
+enabled: true
+timeout_ms: 6000
+```
+
 | 字段 | 类型 | 约束 |
 |---|---|---|
 | `version` | int | 必须为 1 |
 | `id` | string | `[a-z0-9][a-z0-9-]{0,31}`；不可变 |
 | `name` | string | 非空；显示名 |
-| `url` | string | 与 `content` 二选一；http/https |
-| `content` | string | 与 `url` 二选一；内联内容 |
+| `url` | string | 与 `content` 二选一且互斥；http/https |
+| `content` | string | 与 `url` 二选一且互斥；内联正文，上限 `fetch_max_body_bytes` |
 | `format` | enum | `auto` / `yaml` / `links`；默认 `auto` |
-| `headers` | object | 每源请求头；覆盖默认头 |
+| `headers` | object | 每源请求头；覆盖默认头；仅 URL 源使用 |
 | `prefix` | string | 默认 `[{name}] ` |
 | `include` / `exclude` | string | RE2 正则；空表示不限制 |
 | `pseudo_filter` | []string | 追加伪节点正则；RE2 |
 | `disable_pseudo_filter` | bool | 关闭内置伪节点规则 |
 | `hosts` | enum | `merge` / `ignore` |
 | `enabled` | bool | 默认 true |
-| `timeout_ms` | int | > 0；默认取设置 |
+| `timeout_ms` | int | > 0；默认取设置；仅 URL 源使用 |
 
 源内容本身是机场 mihomo YAML 或链接列表，不按源定义 schema 解析；只取其 `proxies`、`dns`、`hosts`。
 

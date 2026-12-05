@@ -168,11 +168,11 @@ paths:
   /sources/{id}/fetch:
     parameters: [{$ref: '#/components/parameters/SourceId'}]
     post:
-      summary: 刷新源缓存
+      summary: 刷新源缓存（固定内容源只解析保存内容，不访问网络、不写 fetch cache，返回 refreshed=false）
       parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
       responses:
         '200':
-          description: 拉取/解析摘要
+          description: 拉取/解析摘要；固定内容源解析保存正文，refreshed=false
           content:
             application/json:
               schema: {$ref: '#/components/schemas/SourceTest'}
@@ -546,10 +546,14 @@ components:
         timeout_ms: {type: integer}
     SourceSummary:
       type: object
+      description: 源列表摘要。位置类型 `kind` 为 `url`（订阅链接）或 `content`（固定内容），二者互斥；固定内容源的 `url` 为空、只报告 `content_bytes`，不返回内容正文。
+      required: [id, name]
       properties:
         id: {type: string}
         name: {type: string}
-        url: {type: string}
+        kind: {type: string, enum: [url, content], description: 位置类型：订阅链接或固定内容}
+        url: {type: string, description: 仅 URL 源返回；固定内容源为空}
+        content_bytes: {type: integer, description: 固定内容源的内联正文字节数；URL 源不返回}
         format: {type: string}
         prefix: {type: string}
         enabled: {type: boolean}
@@ -561,7 +565,7 @@ components:
         - $ref: '#/components/schemas/SourceSummary'
         - type: object
           properties:
-            content: {type: string}
+            content: {type: string, description: 固定内容源的内联正文；URL 源为空}
             headers: {type: object, additionalProperties: {type: string}}
             include: {type: string}
             exclude: {type: string}
@@ -571,9 +575,11 @@ components:
             timeout_ms: {type: integer}
     SourceTest:
       type: object
-      required: [ok, diagnostics]
+      required: [ok, kind, refreshed, diagnostics]
       properties:
         ok: {type: boolean}
+        kind: {type: string, enum: [url, content], description: 被测源的位置类型}
+        refreshed: {type: boolean, description: 本次调用是否访问上游；固定内容源恒为 false（无需刷新）}
         nodes:
           type: object
           properties:

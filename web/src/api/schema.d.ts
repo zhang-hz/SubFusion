@@ -552,7 +552,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 刷新源缓存 */
+        /** 刷新源缓存（固定内容源只解析保存内容，不访问网络、不写 fetch cache，返回 refreshed=false） */
         post: {
             parameters: {
                 query?: never;
@@ -566,7 +566,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description 拉取/解析摘要 */
+                /** @description 拉取/解析摘要；固定内容源解析保存正文，refreshed=false */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1454,10 +1454,19 @@ export interface components {
             enabled?: boolean;
             timeout_ms?: number;
         };
+        /** @description 源列表摘要。位置类型 `kind` 为 `url`（订阅链接）或 `content`（固定内容），二者互斥；固定内容源的 `url` 为空、只报告 `content_bytes`，不返回内容正文。 */
         SourceSummary: {
-            id?: string;
-            name?: string;
+            id: string;
+            name: string;
+            /**
+             * @description 位置类型：订阅链接或固定内容
+             * @enum {string}
+             */
+            kind?: "url" | "content";
+            /** @description 仅 URL 源返回；固定内容源为空 */
             url?: string;
+            /** @description 固定内容源的内联正文字节数；URL 源不返回 */
+            content_bytes?: number;
             format?: string;
             prefix?: string;
             enabled?: boolean;
@@ -1467,6 +1476,7 @@ export interface components {
             last_fetched_at?: string;
         };
         Source: components["schemas"]["SourceSummary"] & {
+            /** @description 固定内容源的内联正文；URL 源为空 */
             content?: string;
             headers?: {
                 [key: string]: string;
@@ -1481,6 +1491,13 @@ export interface components {
         };
         SourceTest: {
             ok: boolean;
+            /**
+             * @description 被测源的位置类型
+             * @enum {string}
+             */
+            kind: "url" | "content";
+            /** @description 本次调用是否访问上游；固定内容源恒为 false（无需刷新） */
+            refreshed: boolean;
             nodes?: {
                 total?: number;
                 types?: {

@@ -72,11 +72,15 @@ Layout
 
 ## 源管理
 
-**列表**：`Table` 展示名称、位置 host、启用开关、节点数、类型分布、DNS 解析器摘要、拉取状态、前缀。工具栏使用 `Input.Search`、`Select`、`Button`。
+**列表**：`Table` 展示名称、类型 Tag（订阅链接/固定内容）、位置（URL 源显示 host，固定内容显示“固定内容”与正文大小）、格式、前缀、启用开关、拉取状态、最近拉取与操作。固定内容源不显示刷新按钮，状态列标注“无需刷新”；工具栏使用 `Input.Search`、`Select`、`Button`。
 
 **详情/编辑**：
 
-- Basic：`Form` 编辑名称、URL 或粘贴内容、headers/cookies、prefix、include/exclude、伪节点规则、hosts 策略、超时、启用。
+- Basic：`Form` 顶部用 `Segmented` 选择位置类型“订阅链接 / 固定内容”。
+  - 订阅链接：编辑 URL、请求头、超时与刷新按钮；保存只提交 `url`（并清空 `content`）。
+  - 固定内容：隐藏 URL、请求头、超时与刷新；用 CodeMirror 编辑正文，保存只提交 `content`（并清空 `url`）。
+  - 切换位置类型只改变提交字段，保存时由服务端校验二选一互斥。
+- 正文编辑使用 CodeMirror 本地状态 + ref 同步提交值，每次按键不进入 AntD Form 状态、不触发整页重渲染；粘贴 300KB 级正文仍可编辑。
 - Preview：`Descriptions` 展示节点统计、节点域名、解析器推导链、hosts、ignored sections、告警。
 - Raw：CodeMirror 只读查看源内容。
 

@@ -93,12 +93,32 @@ func TestSourceCRUD(t *testing.T) {
 	if err := db.CreateSource(ctx, sampleSource("vpn2")); err != nil {
 		t.Fatalf("CreateSource vpn2: %v", err)
 	}
-	all, err := db.ListSources(ctx)
+	all, err := db.ListSourceMetadata(ctx)
 	if err != nil {
-		t.Fatalf("ListSources: %v", err)
+		t.Fatalf("ListSourceMetadata: %v", err)
 	}
-	if len(all) != 2 || all[0].ID != "vpn1" || all[1].ID != "vpn2" {
-		t.Fatalf("ListSources ordering = %+v", all)
+	if len(all) != 2 || all[0].Source.ID != "vpn1" || all[1].Source.ID != "vpn2" {
+		t.Fatalf("ListSourceMetadata ordering = %+v", all)
+	}
+	// The list read never loads inline bodies; content_bytes reports the size.
+	contentOnly := sampleSource("vpn3")
+	contentOnly.URL = ""
+	contentOnly.Content = "# 固定内容\nproxies: []\n"
+	if err := db.CreateSource(ctx, contentOnly); err != nil {
+		t.Fatalf("CreateSource vpn3: %v", err)
+	}
+	all, err = db.ListSourceMetadata(ctx)
+	if err != nil {
+		t.Fatalf("ListSourceMetadata after content source: %v", err)
+	}
+	var metadata SourceMetadata
+	for _, candidate := range all {
+		if candidate.Source.ID == "vpn3" {
+			metadata = candidate
+		}
+	}
+	if metadata.Source.Content != "" || metadata.ContentBytes != len(contentOnly.Content) {
+		t.Fatalf("content metadata = %+v, want empty body and %d bytes", metadata, len(contentOnly.Content))
 	}
 
 	got.Name = "VPN1 updated"

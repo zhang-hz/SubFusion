@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"sort"
 	"strings"
@@ -164,12 +165,30 @@ func validateSource(src domain.Source) error {
 	return nil
 }
 
-// sourceSummary converts a stored source to its list representation.
-func sourceSummary(src domain.Source) SourceSummary {
-	return SourceSummary{
+// validateSourceContentSize checks the inline body against the documented
+// fetch_max_body_bytes limit. The limit applies to fetched responses and to
+// stored fixed content alike (docs/design/storage.md "内容大小").
+func validateSourceContentSize(src domain.Source, settings domain.Settings) error {
+	if src.Kind() != domain.SourceKindContent {
+		return nil
+	}
+	limit := settings.FetchMaxBodyBytes
+	if limit <= 0 {
+		return nil
+	}
+	if size := int64(len(src.Content)); size > limit {
+		return invalidSource("SOURCE_CONTENT_SIZE", fmt.Sprintf("source content is %d bytes, above the %d byte fetch_max_body_bytes limit", size, limit))
+	}
+	return nil
+}
+
+// sourceSummary converts a stored source to its list representation. contentBytes
+// is the stored inline body length; the body itself never enters a summary.
+func sourceSummary(src domain.Source, contentBytes int) SourceSummary {
+	summary := SourceSummary{
 		ID:            src.ID,
 		Name:          src.Name,
-		URL:           src.URL,
+		Kind:          src.Kind(),
 		Format:        src.Format,
 		Prefix:        src.Prefix,
 		Enabled:       src.Enabled,
@@ -177,6 +196,12 @@ func sourceSummary(src domain.Source) SourceSummary {
 		LastError:     src.LastError,
 		LastFetchedAt: src.LastFetchedAt,
 	}
+	if summary.Kind == domain.SourceKindURL {
+		summary.URL = src.URL
+	} else {
+		summary.ContentBytes = contentBytes
+	}
+	return summary
 }
 
 // sourceDetail converts a stored source to its detail representation.
@@ -187,7 +212,7 @@ func sourceDetail(src domain.Source) SourceDetail {
 	}
 	pseudo := append([]string{}, src.PseudoFilter...)
 	return SourceDetail{
-		SourceSummary:       sourceSummary(src),
+		SourceSummary:       sourceSummary(src, len(src.Content)),
 		Content:             src.Content,
 		Headers:             headers,
 		Include:             src.Include,
@@ -200,15 +225,15 @@ func sourceDetail(src domain.Source) SourceDetail {
 }
 
 // Sources returns every source as a summary: content and header values stay
-// out of the list response.
+// out of the list response, and the stored bodies are never read from storage.
 func (s *Service) Sources(ctx context.Context) ([]SourceSummary, error) {
-	sources, err := s.Store.ListSources(ctx)
+	metadatas, err := s.Store.ListSourceMetadata(ctx)
 	if err != nil {
 		return nil, err
 	}
-	summaries := make([]SourceSummary, 0, len(sources))
-	for _, src := range sources {
-		summaries = append(summaries, sourceSummary(src))
+	summaries := make([]SourceSummary, 0, len(metadatas))
+	for _, metadata := range metadatas {
+		summaries = append(summaries, sourceSummary(metadata.Source, metadata.ContentBytes))
 	}
 	return summaries, nil
 }
@@ -243,6 +268,9 @@ func (s *Service) CreateSource(ctx context.Context, in SourceInput) (SourceDetai
 	if err := validateSource(src); err != nil {
 		return SourceDetail{}, err
 	}
+	if err := validateSourceContentSize(src, settings); err != nil {
+		return SourceDetail{}, err
+	}
 	if _, err := s.Store.GetSource(ctx, src.ID); err == nil {
 		return SourceDetail{}, invalid("SOURCE_EXISTS", "source "+src.ID+" already exists")
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -266,6 +294,13 @@ func (s *Service) UpdateSource(ctx context.Context, id string, in SourceInput) (
 	}
 	updated := applySourcePatch(existing, in)
 	if err := validateSource(updated); err != nil {
+		return SourceDetail{}, err
+	}
+	settings, err := s.settingsSnapshot(ctx)
+	if err != nil {
+		return SourceDetail{}, err
+	}
+	if err := validateSourceContentSize(updated, settings); err != nil {
 		return SourceDetail{}, err
 	}
 	if err := s.Store.UpdateSource(ctx, updated); err != nil {
@@ -295,19 +330,26 @@ func (s *Service) TestSource(ctx context.Context, in SourceInput) (SourceTest, e
 	if err := validateSource(draft); err != nil {
 		return SourceTest{}, err
 	}
+	if err := validateSourceContentSize(draft, settings); err != nil {
+		return SourceTest{}, err
+	}
 	ctx, cancel := s.operationContext(ctx)
 	defer cancel()
 	parsed, _, diags, err := s.loadSource(ctx, draft, settings, false)
 	if err != nil {
 		return SourceTest{}, err
 	}
-	return buildSourceTest(parsed, diags), nil
+	return buildSourceTest(draft.Kind(), draft.Kind() == domain.SourceKindURL, parsed, diags), nil
 }
 
 // buildSourceTest renders a source test response with stable, non-nil arrays.
-func buildSourceTest(parsed *ParsedSource, diags domain.Diagnostics) SourceTest {
+// kind/refreshed describe the tested definition: fixed content is parsed in
+// place and never reported as refreshed.
+func buildSourceTest(kind domain.SourceKind, refreshed bool, parsed *ParsedSource, diags domain.Diagnostics) SourceTest {
 	test := SourceTest{
 		OK:          !diags.HasErrors(),
+		Kind:        kind,
+		Refreshed:   refreshed,
 		Nodes:       NodeSummary{Types: map[string]int{}},
 		Domains:     []string{},
 		Resolver:    ResolverSummary{Servers: []string{}, Warnings: []string{}},
@@ -356,6 +398,9 @@ func buildSourceTest(parsed *ParsedSource, diags domain.Diagnostics) SourceTest 
 }
 
 // FetchSource refreshes one source's fetch cache and reports the parse summary.
+// A fixed-content source needs no refresh: its stored body is parsed directly
+// and the call performs no network access, writes no fetch cache entry and
+// reports refreshed=false.
 func (s *Service) FetchSource(ctx context.Context, id string) (SourceTest, error) {
 	src, err := s.Store.GetSource(ctx, id)
 	if err != nil {
@@ -365,13 +410,15 @@ func (s *Service) FetchSource(ctx context.Context, id string) (SourceTest, error
 	if err != nil {
 		return SourceTest{}, err
 	}
+	kind := src.Kind()
+	refreshed := kind == domain.SourceKindURL
 	ctx, cancel := s.operationContext(ctx)
 	defer cancel()
-	parsed, _, diags, err := s.loadSource(ctx, src, settings, true)
+	parsed, _, diags, err := s.loadSource(ctx, src, settings, refreshed)
 	if err != nil {
 		return SourceTest{}, err
 	}
-	return buildSourceTest(parsed, diags), nil
+	return buildSourceTest(kind, refreshed, parsed, diags), nil
 }
 
 // loadSource resolves one source body: inline content is parsed directly, a URL
@@ -397,6 +444,16 @@ func (s *Service) loadSource(ctx context.Context, src domain.Source, settings do
 		src.LastFetchedAt = fetchedAt
 		if err := s.Store.UpdateSource(ctx, src); err != nil {
 			diags = append(diags, warnDiagnostic("SRC_STATUS", domain.ScopeSource, "source fetch status could not be stored: "+err.Error()))
+		}
+	}
+	// Inline bodies are bounded by the same limit as fetched responses, so a
+	// legacy or externally seeded oversized definition fails with a blocking,
+	// diagnosable error instead of being parsed unconditionally.
+	if kind := src.Kind(); kind == domain.SourceKindContent {
+		if limit := settings.FetchMaxBodyBytes; limit > 0 && int64(len(content)) > limit {
+			diags = append(diags, errDiagnostic("SRC_CONTENT_SIZE", domain.ScopeSource,
+				fmt.Sprintf("source %s inline content is %d bytes, above the %d byte fetch_max_body_bytes limit", src.ID, len(content), limit)))
+			return nil, false, diags, nil
 		}
 	}
 	if strings.TrimSpace(src.Content) == "" {

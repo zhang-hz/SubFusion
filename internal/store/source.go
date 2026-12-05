@@ -16,34 +16,58 @@ const sourceColumns = `id, name, url, content, format, headers, prefix, include,
 	pseudo_filter, disable_pseudo_filter, hosts_policy, enabled, timeout_ms,
 	last_status, last_error, last_fetched_at, etag, last_modified, created_at, updated_at`
 
+// sourceMetadataColumns replaces the inline content body with its byte length.
+// SQLite length() counts characters for TEXT, so the body is cast to BLOB first.
+// List endpoints need metadata only; selecting the body would load every stored
+// source content into memory just to discard it.
+const sourceMetadataColumns = `id, name, url, length(CAST(content AS BLOB)), format, headers, prefix, include, exclude,
+	pseudo_filter, disable_pseudo_filter, hosts_policy, enabled, timeout_ms,
+	last_status, last_error, last_fetched_at, etag, last_modified, created_at, updated_at`
+
 // rowScanner is implemented by *sql.Row and *sql.Rows.
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanSource(row rowScanner) (domain.Source, error) {
-	var (
-		src         domain.Source
-		headersJSON string
-		pseudoJSON  string
-		enabled     int
-		lastFetched sql.NullString
-		createdAt   string
-		updatedAt   string
-	)
-	if err := row.Scan(
-		&src.ID, &src.Name, &src.URL, &src.Content, &src.Format, &headersJSON,
-		&src.Prefix, &src.Include, &src.Exclude, &pseudoJSON, &src.DisablePseudoFilter,
-		&src.HostsPolicy, &enabled, &src.TimeoutMS, &src.LastStatus, &src.LastError,
-		&lastFetched, &src.ETag, &src.LastModified, &createdAt, &updatedAt,
-	); err != nil {
-		return domain.Source{}, err
+// sourceRow decodes one source row. withContent selects whether the inline body
+// itself or its byte length is scanned, so detail and list reads share the same
+// decode logic.
+type sourceRow struct {
+	src          domain.Source
+	headersJSON  string
+	pseudoJSON   string
+	enabled      int
+	lastFetched  sql.NullString
+	createdAt    string
+	updatedAt    string
+	contentBytes int64
+	withContent  bool
+}
+
+func (r *sourceRow) targets() []any {
+	if r.withContent {
+		return []any{
+			&r.src.ID, &r.src.Name, &r.src.URL, &r.src.Content, &r.src.Format, &r.headersJSON,
+			&r.src.Prefix, &r.src.Include, &r.src.Exclude, &r.pseudoJSON, &r.src.DisablePseudoFilter,
+			&r.src.HostsPolicy, &r.enabled, &r.src.TimeoutMS, &r.src.LastStatus, &r.src.LastError,
+			&r.lastFetched, &r.src.ETag, &r.src.LastModified, &r.createdAt, &r.updatedAt,
+		}
 	}
-	var err error
-	if err := json.Unmarshal([]byte(headersJSON), &src.Headers); err != nil {
+	return []any{
+		&r.src.ID, &r.src.Name, &r.src.URL, &r.contentBytes, &r.src.Format, &r.headersJSON,
+		&r.src.Prefix, &r.src.Include, &r.src.Exclude, &r.pseudoJSON, &r.src.DisablePseudoFilter,
+		&r.src.HostsPolicy, &r.enabled, &r.src.TimeoutMS, &r.src.LastStatus, &r.src.LastError,
+		&r.lastFetched, &r.src.ETag, &r.src.LastModified, &r.createdAt, &r.updatedAt,
+	}
+}
+
+// decode applies the shared column decoding to the scanned values.
+func (r *sourceRow) decode() (domain.Source, error) {
+	src := r.src
+	if err := json.Unmarshal([]byte(r.headersJSON), &src.Headers); err != nil {
 		return domain.Source{}, fmt.Errorf("store: decode source %q headers: %w", src.ID, err)
 	}
-	if err := json.Unmarshal([]byte(pseudoJSON), &src.PseudoFilter); err != nil {
+	if err := json.Unmarshal([]byte(r.pseudoJSON), &src.PseudoFilter); err != nil {
 		return domain.Source{}, fmt.Errorf("store: decode source %q pseudo_filter: %w", src.ID, err)
 	}
 	if src.Headers == nil {
@@ -52,21 +76,50 @@ func scanSource(row rowScanner) (domain.Source, error) {
 	if src.PseudoFilter == nil {
 		src.PseudoFilter = []string{}
 	}
-	src.Enabled = enabled != 0
-	if lastFetched.Valid {
-		t, err := parseTime(lastFetched.String)
+	src.Enabled = r.enabled != 0
+	if r.lastFetched.Valid {
+		t, err := parseTime(r.lastFetched.String)
 		if err != nil {
 			return domain.Source{}, err
 		}
 		src.LastFetchedAt = &t
 	}
-	if src.CreatedAt, err = parseTime(createdAt); err != nil {
+	var err error
+	if src.CreatedAt, err = parseTime(r.createdAt); err != nil {
 		return domain.Source{}, err
 	}
-	if src.UpdatedAt, err = parseTime(updatedAt); err != nil {
+	if src.UpdatedAt, err = parseTime(r.updatedAt); err != nil {
 		return domain.Source{}, err
 	}
 	return src, nil
+}
+
+func scanSource(row rowScanner) (domain.Source, error) {
+	r := sourceRow{withContent: true}
+	if err := row.Scan(r.targets()...); err != nil {
+		return domain.Source{}, err
+	}
+	return r.decode()
+}
+
+// SourceMetadata is one source definition without its inline content body:
+// list and selection views need the definition and the body size, never the
+// body itself.
+type SourceMetadata struct {
+	Source       domain.Source
+	ContentBytes int
+}
+
+func scanSourceMetadata(row rowScanner) (SourceMetadata, error) {
+	r := sourceRow{}
+	if err := row.Scan(r.targets()...); err != nil {
+		return SourceMetadata{}, err
+	}
+	src, err := r.decode()
+	if err != nil {
+		return SourceMetadata{}, err
+	}
+	return SourceMetadata{Source: src, ContentBytes: int(r.contentBytes)}, nil
 }
 
 func validSource(src domain.Source) error {
@@ -152,16 +205,18 @@ func (db *DB) GetSource(ctx context.Context, id string) (domain.Source, error) {
 	return src, nil
 }
 
-// ListSources returns every source ordered by display name.
-func (db *DB) ListSources(ctx context.Context) ([]domain.Source, error) {
-	rows, err := db.db.QueryContext(ctx, `SELECT `+sourceColumns+` FROM sources ORDER BY name, id`)
+// ListSourceMetadata returns every source ordered by display name. The inline
+// content body is never read: only the metadata and the body byte length are
+// selected, so a large fixed-content source cannot slow down or bloat listing.
+func (db *DB) ListSourceMetadata(ctx context.Context) ([]SourceMetadata, error) {
+	rows, err := db.db.QueryContext(ctx, `SELECT `+sourceMetadataColumns+` FROM sources ORDER BY name, id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list sources: %w", err)
 	}
 	defer rows.Close()
-	sources := []domain.Source{}
+	sources := []SourceMetadata{}
 	for rows.Next() {
-		src, err := scanSource(rows)
+		src, err := scanSourceMetadata(rows)
 		if err != nil {
 			return nil, fmt.Errorf("store: scan source: %w", err)
 		}

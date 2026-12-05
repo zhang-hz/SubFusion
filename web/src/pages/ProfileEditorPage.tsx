@@ -45,7 +45,12 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatDateTime } from '../utils/format'
-import { outputModeLabel, profileStatusMeta, sourceStatusMeta } from '../utils/status'
+import {
+  outputModeLabel,
+  profileStatusMeta,
+  sourceFetchStateMeta,
+  sourceKindMeta,
+} from '../utils/status'
 
 interface ProfileDraft {
   name: string
@@ -133,8 +138,9 @@ function SourcesTab({ draft, updateDraft }: DraftTabProps) {
     {
       title: '拉取状态',
       dataIndex: 'last_status',
-      render: (value: string | undefined) => {
-        const meta = sourceStatusMeta(value)
+      render: (_value, record) => {
+        const kind = sourceKindMeta(record.kind, record.url).kind
+        const meta = sourceFetchStateMeta(kind, record.last_status)
         return <Badge status={meta.status} text={meta.text} />
       },
     },
@@ -178,7 +184,10 @@ function SourcesTab({ draft, updateDraft }: DraftTabProps) {
     {
       title: '位置',
       dataIndex: 'url',
-      render: (value: string | undefined) => value || '本地内容',
+      render: (_value, record) =>
+        sourceKindMeta(record.kind, record.url).kind === 'content'
+          ? '固定内容'
+          : (record.url ?? '—'),
     },
     {
       title: '已启用',

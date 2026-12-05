@@ -15,6 +15,8 @@ interface CodeEditorProps {
   readOnly?: boolean
   onChange?: (value: string) => void
   ariaLabel?: string
+  /** 固定高度；大文档必须使用它，否则编辑器会撑满整页且滚动不可用。 */
+  height?: string
 }
 
 /** CodeMirror 仅用于 YAML/JSON 编辑与只读查看；主题使用官方默认与 oneDark。 */
@@ -24,6 +26,7 @@ export function CodeEditor({
   readOnly = false,
   onChange,
   ariaLabel,
+  height,
 }: CodeEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -65,6 +68,15 @@ export function CodeEditor({
         }
       }),
     ]
+    if (height) {
+      // CodeMirror 官方推荐做法：固定高度由主题扩展声明，滚动交给 cm-scroller。
+      extensions.push(
+        EditorView.theme({
+          '&': { height },
+          '.cm-scroller': { overflow: 'auto' },
+        }),
+      )
+    }
     if (dark) {
       extensions.push(oneDark)
     }
@@ -80,7 +92,7 @@ export function CodeEditor({
       view.destroy()
       viewRef.current = null
     }
-  }, [language, readOnly, dark, ariaLabel])
+  }, [language, readOnly, dark, ariaLabel, height])
 
   return <div ref={containerRef} />
 }

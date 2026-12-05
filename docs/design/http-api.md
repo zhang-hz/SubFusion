@@ -147,12 +147,14 @@
 
 ### DTO
 
+源有两种互斥的位置类型：`url`（订阅链接）或 `content`（固定内容），由只读字段 `kind` 标识。
+
 ```json
 {
   "id": "vpn1",
   "name": "VPN1",
+  "kind": "url",
   "url": "https://example.com/sub",
-  "content": null,
   "format": "auto",
   "headers": {"User-Agent": "..."},
   "prefix": "[VPN1] ",
@@ -169,20 +171,43 @@
 }
 ```
 
-- `content` 与 `url` 二选一；列表接口不返回 `content`/headers 原值，详情接口返回。
-- `last_status`: `ok` / `stale` / `error` / `never`。
+固定内容源没有 URL，列表摘要只报告正文大小，详情返回正文：
+
+```json
+{
+  "id": "fixed",
+  "name": "固定内容",
+  "kind": "content",
+  "content_bytes": 2872,
+  "format": "yaml",
+  "prefix": "[固定内容] ",
+  "enabled": true,
+  "last_status": "never"
+}
+```
+
+- `content` 与 `url` 二选一且互斥：同时提交返回 422 `SOURCE_LOCATION`；更新时提交 `url: ""` 与 `content` 可把位置类型从订阅链接切换为固定内容（反向同理）。
+- 列表接口不返回 `content`/headers 原值；固定内容源只返回 `kind: "content"` 与 `content_bytes`，详情接口返回 `content`。
+- `last_status`: `ok` / `stale` / `error` / `never`；固定内容源没有拉取概念，保持 `never`，列表按 `kind` 展示“无需刷新”。
 
 ### 端点
 
 | 方法/路径 | 说明 |
 |---|---|
-| `GET /api/sources` | 列表 |
+| `GET /api/sources` | 列表（元数据摘要，不读也不返回正文） |
 | `POST /api/sources` | 创建；ID 可省略由服务生成 |
-| `GET /api/sources/:id` | 详情 |
+| `GET /api/sources/:id` | 详情（含正文与 headers） |
 | `PATCH /api/sources/:id` | 更新；ID 不可变 |
 | `DELETE /api/sources/:id` | 删除；被 profile 引用返回 409 |
 | `POST /api/sources/test` | 用草稿测试拉取/解析，不落库 |
-| `POST /api/sources/:id/fetch` | 刷新源缓存并返回测试摘要 |
+| `POST /api/sources/:id/fetch` | 刷新源缓存并返回测试摘要；固定内容源只解析保存正文 |
+
+### 固定内容源语义
+
+- **无网络**：`source test`、`fetch`、预览/刷新/订阅生成都直接解析保存的 `content`，不访问任何 URL，也不读写 fetch cache。
+- **无缓存/过期状态**：没有 ETag/Last-Modified 条件请求与 stale 回退；不会产生 `SRC_FETCH_CACHE`、`SRC_FETCH` 诊断。
+- **fetch 响应**：成功时返回解析摘要，`kind: "content"`、`refreshed: false`、`ok` 与解析结果一致；不修改源的 `last_status`/`last_fetched_at`。
+- **大小限制**：正文上限沿用 `fetch_max_body_bytes`（默认 10MiB）。创建/更新/测试超限返回 422 `SOURCE_CONTENT_SIZE`；已存定义被调低设置后超限时，测试/拉取/生成返回 error 诊断 `SRC_CONTENT_SIZE`，不截断内容。
 
 ### `POST /api/sources/test`
 
@@ -191,6 +216,8 @@
 ```json
 {
   "ok": true,
+  "kind": "content",
+  "refreshed": false,
   "nodes": {"total": 141, "types": {"anytls": 141}},
   "domains": ["node.example.com"],
   "resolver": {

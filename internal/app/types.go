@@ -43,7 +43,13 @@ type ParsedSource struct {
 // SourceTest is the documented response of POST /api/sources/test and
 // POST /api/sources/{id}/fetch.
 type SourceTest struct {
-	OK          bool               `json:"ok"`
+	OK bool `json:"ok"`
+	// Kind is the location kind of the tested definition: "url" revalidates
+	// against the upstream, "content" parses the inline body without network.
+	Kind domain.SourceKind `json:"kind"`
+	// Refreshed reports whether this call attempted an upstream pull. It is
+	// always false for a fixed-content source, which needs no refresh.
+	Refreshed   bool               `json:"refreshed"`
 	Nodes       NodeSummary        `json:"nodes"`
 	Domains     []string           `json:"domains"`
 	Resolver    ResolverSummary    `json:"resolver"`
@@ -150,9 +156,14 @@ type ProviderContent struct {
 // SourceSummary is the list representation of a source: it never includes
 // content or header values.
 type SourceSummary struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	URL           string              `json:"url,omitempty"`
+	ID   string            `json:"id"`
+	Name string            `json:"name"`
+	Kind domain.SourceKind `json:"kind"`
+	// URL is set for URL sources only; a fixed-content source has no URL.
+	URL string `json:"url,omitempty"`
+	// ContentBytes is the inline body size of a fixed-content source. The body
+	// itself stays out of the list response.
+	ContentBytes  int                 `json:"content_bytes,omitempty"`
 	Format        domain.SourceFormat `json:"format"`
 	Prefix        string              `json:"prefix"`
 	Enabled       bool                `json:"enabled"`

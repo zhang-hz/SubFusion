@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -275,5 +276,203 @@ func TestSourceTestReportsExplicitWiringErrors(t *testing.T) {
 	failure := assertKind(t, err, KindUnavailable)
 	if failure.Code != "PARSER_UNAVAILABLE" {
 		t.Fatalf("code = %q", failure.Code)
+	}
+}
+
+func TestSourceContentOnlyLocationIsExclusive(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	content := "# 固定内容\nproxies: []\n"
+
+	created, err := env.service.CreateSource(ctx, SourceInput{
+		Name:    ptr("fixed"),
+		Content: ptr(content),
+		Format:  ptr("yaml"),
+	})
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if created.Kind != domain.SourceKindContent || created.ContentBytes != len(content) || created.URL != "" {
+		t.Fatalf("content source summary = %+v", created.SourceSummary)
+	}
+	if created.Content != content {
+		t.Fatalf("detail content = %q", created.Content)
+	}
+
+	summaries, err := env.service.Sources(ctx)
+	if err != nil {
+		t.Fatalf("Sources: %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].Kind != domain.SourceKindContent ||
+		summaries[0].ContentBytes != len(content) || summaries[0].URL != "" {
+		t.Fatalf("list summary = %+v", summaries)
+	}
+
+	// Switching an existing source to a URL clears the inline body, and back.
+	updated, err := env.service.UpdateSource(ctx, created.ID, SourceInput{
+		URL:     ptr("https://example.test/sub"),
+		Content: ptr(""),
+	})
+	if err != nil {
+		t.Fatalf("UpdateSource to url: %v", err)
+	}
+	if updated.Kind != domain.SourceKindURL || updated.URL != "https://example.test/sub" ||
+		updated.Content != "" || updated.ContentBytes != 0 {
+		t.Fatalf("url source = %+v", updated)
+	}
+
+	updated, err = env.service.UpdateSource(ctx, created.ID, SourceInput{
+		URL:     ptr(""),
+		Content: ptr(content),
+	})
+	if err != nil {
+		t.Fatalf("UpdateSource back to content: %v", err)
+	}
+	if updated.Kind != domain.SourceKindContent || updated.URL != "" ||
+		updated.Content != content || updated.ContentBytes != len(content) {
+		t.Fatalf("content source after switch = %+v", updated)
+	}
+}
+
+func TestFetchContentOnlySourceStaysOffline(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.seedSource(t, testSource("fixed"))
+
+	result, err := env.service.FetchSource(ctx, "fixed")
+	if err != nil {
+		t.Fatalf("FetchSource: %v", err)
+	}
+	if !result.OK || result.Kind != domain.SourceKindContent || result.Refreshed {
+		t.Fatalf("content fetch result = %+v", result)
+	}
+	if calls := env.fetcher.callCount(); calls != 0 {
+		t.Fatalf("content-only fetch made %d network calls", calls)
+	}
+	if _, err := env.store.GetFetchCache(ctx, domain.FetchKindSource, "fixed"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("content-only fetch wrote a fetch cache entry: %v", err)
+	}
+	for _, diag := range result.Diagnostics {
+		if diag.Code == "SRC_FETCH_CACHE" || diag.Code == "SRC_FETCH" {
+			t.Fatalf("content-only fetch produced a fetch diagnostic: %+v", diag)
+		}
+	}
+	stored, err := env.store.GetSource(ctx, "fixed")
+	if err != nil {
+		t.Fatalf("GetSource: %v", err)
+	}
+	if stored.LastStatus != domain.FetchStatusNever || stored.LastFetchedAt != nil {
+		t.Fatalf("content-only fetch changed fetch metadata: %+v", stored)
+	}
+}
+
+func TestTestSourceContentOnlyStaysOffline(t *testing.T) {
+	env := newTestEnv(t)
+	result, err := env.service.TestSource(context.Background(), SourceInput{
+		Name:    ptr("draft"),
+		Content: ptr("proxies: []\n"),
+	})
+	if err != nil {
+		t.Fatalf("TestSource: %v", err)
+	}
+	if result.Kind != domain.SourceKindContent || result.Refreshed || !result.OK {
+		t.Fatalf("content-only source test = %+v", result)
+	}
+	if calls := env.fetcher.callCount(); calls != 0 {
+		t.Fatalf("content-only source test made %d network calls", calls)
+	}
+	if sources, err := env.service.Sources(context.Background()); err != nil || len(sources) != 0 {
+		t.Fatalf("draft source persisted: %v %v", sources, err)
+	}
+}
+
+func TestSourceContentSizeLimit(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.seedSettings(t, func(settings *domain.Settings) {
+		settings.FetchMaxBodyBytes = 32
+	})
+	big := strings.Repeat("x", 33)
+
+	_, err := env.service.CreateSource(ctx, SourceInput{Name: ptr("big"), Content: ptr(big)})
+	failure := assertKind(t, err, KindInvalid)
+	if failure.Code != "SOURCE_CONTENT_SIZE" {
+		t.Fatalf("create size code = %q", failure.Code)
+	}
+
+	_, err = env.service.TestSource(ctx, SourceInput{Name: ptr("big"), Content: ptr(big)})
+	failure = assertKind(t, err, KindInvalid)
+	if failure.Code != "SOURCE_CONTENT_SIZE" {
+		t.Fatalf("test size code = %q", failure.Code)
+	}
+
+	created, err := env.service.CreateSource(ctx, SourceInput{Name: ptr("ok"), Content: ptr("proxies: []\n")})
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	_, err = env.service.UpdateSource(ctx, created.ID, SourceInput{Content: ptr(big)})
+	failure = assertKind(t, err, KindInvalid)
+	if failure.Code != "SOURCE_CONTENT_SIZE" {
+		t.Fatalf("update size code = %q", failure.Code)
+	}
+
+	// A URL source is not bounded by the inline content limit.
+	if _, err := env.service.CreateSource(ctx, SourceInput{Name: ptr("url"), URL: ptr("https://example.test/sub")}); err != nil {
+		t.Fatalf("CreateSource url: %v", err)
+	}
+}
+
+func TestOversizedStoredContentIsDiagnosed(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.seedSource(t, testSource("fixed"))
+	env.seedSettings(t, func(settings *domain.Settings) {
+		settings.FetchMaxBodyBytes = 4
+	})
+
+	result, err := env.service.FetchSource(ctx, "fixed")
+	if err != nil {
+		t.Fatalf("FetchSource: %v", err)
+	}
+	if result.OK || result.Kind != domain.SourceKindContent || result.Refreshed {
+		t.Fatalf("oversized content result = %+v", result)
+	}
+	found := false
+	for _, diag := range result.Diagnostics {
+		if diag.Code == "SRC_CONTENT_SIZE" && diag.Severity == domain.SeverityError {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing SRC_CONTENT_SIZE diagnostic: %+v", result.Diagnostics)
+	}
+	if calls := env.fetcher.callCount(); calls != 0 {
+		t.Fatalf("oversized inline content made %d network calls", calls)
+	}
+}
+
+func TestContentOnlyGenerationAndSubscriptionSkipNetwork(t *testing.T) {
+	env := newTestEnv(t)
+	token := "test-subscription-token"
+	env.seedSettings(t, func(settings *domain.Settings) {
+		settings.SubscriptionToken = domain.SubscriptionToken(token)
+	})
+	seedBasicProfile(t, env, domain.OutputModeInline)
+	ctx := context.Background()
+
+	if _, err := env.service.PreviewProfile(ctx, "router", nil); err != nil {
+		t.Fatalf("PreviewProfile: %v", err)
+	}
+	if calls := env.fetcher.callCount(); calls != 0 {
+		t.Fatalf("content-only preview made %d network calls", calls)
+	}
+	if _, err := env.service.Subscription(ctx, "router", token); err != nil {
+		t.Fatalf("Subscription: %v", err)
+	}
+	if calls := env.fetcher.callCount(); calls != 0 {
+		t.Fatalf("content-only subscription made %d network calls", calls)
+	}
+	if _, err := env.store.GetFetchCache(ctx, domain.FetchKindSource, "vpn1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("content-only generation wrote a fetch cache entry: %v", err)
 	}
 }

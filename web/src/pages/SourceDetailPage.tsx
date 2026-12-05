@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import {
   Alert,
@@ -13,6 +13,7 @@ import {
   Input,
   InputNumber,
   Result,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -26,11 +27,17 @@ import type { Source, SourceInput, SourceTest } from '../api/types'
 import { CodeEditor } from '../components/CodeEditor'
 import { DiagnosticsTable } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
+import { SourceContentEditor } from '../components/SourceContentEditor'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard'
 import { isApiError } from '../utils/errors'
-import { formatDateTime } from '../utils/format'
-import { sourceFormatLabel, sourceStatusMeta } from '../utils/status'
+import { formatBytes, formatDateTime } from '../utils/format'
+import {
+  sourceFetchStateMeta,
+  sourceFormatLabel,
+  sourceKindMeta,
+  type SourceLocationKind,
+} from '../utils/status'
 
 interface HeaderRow {
   key?: string
@@ -39,9 +46,9 @@ interface HeaderRow {
 
 interface SourceFormValues {
   name: string
+  location: SourceLocationKind
   format: 'auto' | 'yaml' | 'links'
   url?: string
-  content?: string
   headers: HeaderRow[]
   prefix?: string
   include?: string
@@ -53,12 +60,17 @@ interface SourceFormValues {
   enabled: boolean
 }
 
+const locationOptions = [
+  { value: 'url', label: '订阅链接' },
+  { value: 'content', label: '固定内容' },
+]
+
 function toFormValues(source: Source): SourceFormValues {
   return {
     name: source.name ?? '',
+    location: sourceKindMeta(source.kind, source.url).kind,
     format: (source.format as SourceFormValues['format'] | undefined) ?? 'auto',
     url: source.url,
-    content: source.content,
     headers: Object.entries(source.headers ?? {}).map(([key, value]) => ({ key, value })),
     prefix: source.prefix,
     include: source.include,
@@ -71,7 +83,15 @@ function toFormValues(source: Source): SourceFormValues {
   }
 }
 
-function toSourceInput(values: SourceFormValues): SourceInput {
+/**
+ * 构造保存/测试请求：位置类型决定提交哪一侧，并显式清空另一侧以保持
+ * url/content 互斥（切换订阅链接与固定内容时服务端不会残留旧值）。
+ */
+function toSourceInput(
+  values: SourceFormValues,
+  locationKind: SourceLocationKind,
+  content: string,
+): SourceInput {
   const headers: Record<string, string> = {}
   for (const row of values.headers ?? []) {
     if (row.key) {
@@ -82,16 +102,9 @@ function toSourceInput(values: SourceFormValues): SourceInput {
     name: values.name,
     format: values.format,
     enabled: values.enabled,
-    headers,
     pseudo_filter: values.pseudo_filter ?? [],
     disable_pseudo_filter: values.disable_pseudo_filter,
     hosts: values.hosts,
-  }
-  if (values.url) {
-    input.url = values.url
-  }
-  if (values.content) {
-    input.content = values.content
   }
   if (values.prefix) {
     input.prefix = values.prefix
@@ -102,6 +115,14 @@ function toSourceInput(values: SourceFormValues): SourceInput {
   if (values.exclude) {
     input.exclude = values.exclude
   }
+  if (locationKind === 'content') {
+    input.url = ''
+    input.content = content
+    return input
+  }
+  input.content = ''
+  input.url = (values.url ?? '').trim()
+  input.headers = headers
   if (values.timeout_ms !== undefined && values.timeout_ms !== null) {
     input.timeout_ms = values.timeout_ms
   }
@@ -128,18 +149,35 @@ function resolverText(test: SourceTest): string {
 
 function SourceTestPanel({ test }: { test: SourceTest }) {
   const nodeTypes = Object.entries(test.nodes?.types ?? {})
+  const isContent = test.kind === 'content'
   return (
     <Flex vertical gap="middle">
       <Alert
         type={test.ok ? 'success' : 'error'}
         showIcon
-        title={test.ok ? '拉取与解析成功' : '拉取或解析失败'}
+        title={
+          test.ok
+            ? isContent
+              ? '固定内容解析成功（无网络请求，无需刷新）'
+              : '拉取与解析成功'
+            : '拉取或解析失败'
+        }
       />
       <Descriptions
         bordered
         size="small"
         column={2}
         items={[
+          {
+            key: 'kind',
+            label: '源类型',
+            children: isContent ? '固定内容' : '订阅链接',
+          },
+          {
+            key: 'refreshed',
+            label: '本次拉取',
+            children: test.refreshed ? '已访问上游' : '无需刷新',
+          },
           {
             key: 'nodes',
             label: '节点总数',
@@ -213,24 +251,58 @@ export function SourceDetailPage() {
   const [form] = Form.useForm<SourceFormValues>()
   const [activeTab, setActiveTab] = useState('basic')
   const [dirty, setDirty] = useState(false)
+  const contentDraft = useRef('')
 
   useUnsavedGuard(dirty)
 
   useEffect(() => {
     if (source.data && !dirty) {
+      contentDraft.current = source.data.content ?? ''
       form.setFieldsValue(toFormValues(source.data))
     }
   }, [source.data, dirty, form])
 
-  const handleSave = async () => {
+  const persistedKind = source.data
+    ? sourceKindMeta(source.data.kind, source.data.url).kind
+    : 'url'
+  const watchedLocation = Form.useWatch('location', form) as SourceLocationKind | undefined
+  const locationKind = watchedLocation ?? persistedKind
+
+  const currentTest = testSource.data ?? fetchSource.data
+
+  const savedKind = source.data
+    ? sourceKindMeta(source.data.kind, source.data.url).kind
+    : 'url'
+  const savedKindMeta = sourceKindMeta(source.data?.kind, source.data?.url)
+
+  /** 校验表单并返回构造好的请求；内容为空等草稿校验失败时返回 null。 */
+  const buildInput = async (): Promise<SourceInput | null> => {
     let values: SourceFormValues
     try {
       values = await form.validateFields()
     } catch {
+      return null
+    }
+    const kind = values.location ?? locationKind
+    const content = contentDraft.current
+    if (kind === 'content' && !content.trim()) {
+      message.error('请输入固定内容')
+      return null
+    }
+    if (kind === 'url' && !(values.url ?? '').trim()) {
+      message.error('请输入订阅 URL')
+      return null
+    }
+    return toSourceInput(values, kind, content)
+  }
+
+  const handleSave = async () => {
+    const input = await buildInput()
+    if (!input) {
       return
     }
     try {
-      await updateSource.mutateAsync(toSourceInput(values))
+      await updateSource.mutateAsync(input)
       setDirty(false)
       message.success('源已保存')
       testSource.reset()
@@ -240,17 +312,13 @@ export function SourceDetailPage() {
     }
   }
 
-  const currentTest = testSource.data ?? fetchSource.data
-
   const handleTest = async () => {
-    let values: SourceFormValues
-    try {
-      values = await form.validateFields()
-    } catch {
+    const input = await buildInput()
+    if (!input) {
       return
     }
     try {
-      await testSource.mutateAsync(toSourceInput(values))
+      await testSource.mutateAsync(input)
       setActiveTab('preview')
     } catch {
       setActiveTab('preview')
@@ -313,27 +381,30 @@ export function SourceDetailPage() {
     return <Card loading />
   }
 
-  const statusMeta = sourceStatusMeta(source.data.last_status)
+  const statusMeta = sourceFetchStateMeta(savedKind, source.data.last_status)
 
   return (
     <Flex vertical gap="middle">
       <Flex align="center" justify="space-between" wrap gap="small">
         <Space align="center">
           <Typography.Title level={4}>{source.data.name ?? source.data.id ?? '源详情'}</Typography.Title>
+          <Tag color={savedKindMeta.color}>{savedKindMeta.text}</Tag>
           <Badge status={statusMeta.status} text={statusMeta.text} />
           <Tag>{sourceFormatLabel(source.data.format)}</Tag>
         </Space>
         <Space>
           <Button onClick={() => navigate('/sources')}>返回列表</Button>
-          <Button
-            icon={<ReloadOutlined />}
-            loading={fetchSource.isPending}
-            onClick={() => {
-              void handleFetch()
-            }}
-          >
-            刷新缓存
-          </Button>
+          {savedKind === 'url' ? (
+            <Button
+              icon={<ReloadOutlined />}
+              loading={fetchSource.isPending}
+              onClick={() => {
+                void handleFetch()
+              }}
+            >
+              刷新缓存
+            </Button>
+          ) : null}
         </Space>
       </Flex>
 
@@ -342,7 +413,17 @@ export function SourceDetailPage() {
         column={{ xs: 1, sm: 2, md: 3 }}
         items={[
           { key: 'status', label: '拉取状态', children: statusMeta.text },
-          { key: 'fetched', label: '最近拉取', children: formatDateTime(source.data.last_fetched_at) },
+          {
+            key: 'fetched',
+            label: '最近拉取',
+            children: savedKind === 'content' ? '—' : formatDateTime(source.data.last_fetched_at),
+          },
+          {
+            key: 'bytes',
+            label: '正文大小',
+            children:
+              savedKind === 'content' ? formatBytes(source.data.content_bytes) : '—',
+          },
           { key: 'error', label: '最近错误', children: source.data.last_error || '—' },
         ]}
       />
@@ -365,7 +446,11 @@ export function SourceDetailPage() {
                 <Form
                   form={form}
                   layout="vertical"
-                  onValuesChange={() => {
+                  onValuesChange={(changed: Partial<SourceFormValues>) => {
+                    // 切换位置类型时丢弃未保存的内联正文，避免编辑器与草稿不一致。
+                    if (changed.location !== undefined) {
+                      contentDraft.current = source.data?.content ?? ''
+                    }
                     setDirty(true)
                   }}
                 >
@@ -386,58 +471,96 @@ export function SourceDetailPage() {
                         ]}
                       />
                     </Form.Item>
-                    <Form.Item name="timeout_ms" label="拉取超时">
-                      <InputNumber min={1000} step={500} suffix="ms" />
+                    <Form.Item name="location" label="位置类型" rules={[{ required: true }]}>
+                      <Segmented options={locationOptions} />
                     </Form.Item>
+                    {locationKind === 'url' ? (
+                      <Form.Item name="timeout_ms" label="拉取超时">
+                        <InputNumber min={1000} step={500} suffix="ms" />
+                      </Form.Item>
+                    ) : null}
                     <Form.Item name="enabled" label="启用" valuePropName="checked">
                       <Switch />
                     </Form.Item>
                   </Flex>
-                  <Form.Item name="url" label="订阅 URL" tooltip="与粘贴内容二选一；公网实例默认拒绝私网 URL">
-                    <Input placeholder="https://example.com/sub" />
-                  </Form.Item>
-                  <Form.Item name="content" label="粘贴内容" tooltip="本地 YAML/链接内容，与 URL 二选一">
-                    <Input.TextArea rows={6} placeholder="粘贴 mihomo YAML 或分享链接" />
-                  </Form.Item>
-                  <Form.Item label="请求头">
-                    <Form.List name="headers">
-                      {(fields, { add, remove }) => (
-                        <Flex vertical gap="small">
-                          {fields.map((field) => (
-                            <Space key={field.key} align="baseline" wrap>
-                              <Form.Item
-                                name={[field.name, 'key']}
-                                rules={[{ required: true, message: '请输入 Header 名' }]}
-                              >
-                                <Input placeholder="Header 名" />
-                              </Form.Item>
-                              <Form.Item name={[field.name, 'value']}>
-                                <Input placeholder="Header 值" />
-                              </Form.Item>
-                              <Button
-                                type="text"
-                                danger
-                                icon={<DeleteOutlined />}
-                                aria-label="删除请求头"
-                                onClick={() => {
-                                  remove(field.name)
-                                }}
-                              />
-                            </Space>
-                          ))}
-                          <Button
-                            type="dashed"
-                            icon={<PlusOutlined />}
-                            onClick={() => {
-                              add({ key: '', value: '' })
-                            }}
-                          >
-                            添加请求头
-                          </Button>
-                        </Flex>
+                  {locationKind === 'content' ? (
+                    <Form.Item
+                      label="固定内容"
+                      required
+                      tooltip="保存后直接解析内联正文；不访问网络、无需刷新，与订阅 URL 二选一"
+                    >
+                      {isMobile ? (
+                        <Alert
+                          type="info"
+                          showIcon
+                          title="窄屏不展示内容编辑器"
+                          description="固定内容正文在桌面端编辑；移动端保存不会修改已保存正文。"
+                        />
+                      ) : (
+                        <SourceContentEditor
+                          key={`${source.data.id}:${locationKind}`}
+                          initialValue={source.data.content ?? ''}
+                          ariaLabel="固定内容"
+                          onChange={(next) => {
+                            contentDraft.current = next
+                          }}
+                          onDirty={() => {
+                            setDirty(true)
+                          }}
+                        />
                       )}
-                    </Form.List>
-                  </Form.Item>
+                    </Form.Item>
+                  ) : (
+                    <>
+                      <Form.Item
+                        name="url"
+                        label="订阅 URL"
+                        rules={[{ required: true, message: '请输入订阅 URL' }]}
+                        tooltip="与固定内容二选一；公网实例默认拒绝私网 URL"
+                      >
+                        <Input placeholder="https://example.com/sub" />
+                      </Form.Item>
+                      <Form.Item label="请求头">
+                        <Form.List name="headers">
+                          {(fields, { add, remove }) => (
+                            <Flex vertical gap="small">
+                              {fields.map((field) => (
+                                <Space key={field.key} align="baseline" wrap>
+                                  <Form.Item
+                                    name={[field.name, 'key']}
+                                    rules={[{ required: true, message: '请输入 Header 名' }]}
+                                  >
+                                    <Input placeholder="Header 名" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'value']}>
+                                    <Input placeholder="Header 值" />
+                                  </Form.Item>
+                                  <Button
+                                    type="text"
+                                    danger
+                                    icon={<DeleteOutlined />}
+                                    aria-label="删除请求头"
+                                    onClick={() => {
+                                      remove(field.name)
+                                    }}
+                                  />
+                                </Space>
+                              ))}
+                              <Button
+                                type="dashed"
+                                icon={<PlusOutlined />}
+                                onClick={() => {
+                                  add({ key: '', value: '' })
+                                }}
+                              >
+                                添加请求头
+                              </Button>
+                            </Flex>
+                          )}
+                        </Form.List>
+                      </Form.Item>
+                    </>
+                  )}
                   <Flex wrap gap="middle">
                     <Form.Item name="prefix" label="节点前缀">
                       <Input placeholder="[VPN1] " />
@@ -502,7 +625,7 @@ export function SourceDetailPage() {
                   <Alert
                     type="info"
                     showIcon
-                    title="点击“测试当前草稿”后用未保存配置拉取并解析，或点击“刷新缓存”拉取已保存源。"
+                    title="点击“测试当前草稿”后用未保存配置解析，或点击“刷新缓存”拉取已保存订阅源。"
                   />
                 </Empty>
               ),
@@ -510,18 +633,27 @@ export function SourceDetailPage() {
             {
               key: 'raw',
               label: '原始内容',
-              children: isMobile ? (
-                <Alert
-                  type="info"
-                  showIcon
-                  title="窄屏不展示源码编辑器"
-                  description="请在桌面端查看或编辑源内容。"
-                />
-              ) : source.data.content ? (
-                <CodeEditor value={source.data.content} language="yaml" readOnly ariaLabel="源原始内容" />
-              ) : (
-                <Empty description="该源未保存原始内容（URL 源需服务端缓存后才有内容）" />
-              ),
+              children:
+                savedKind === 'content' ? (
+                  isMobile ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      title="窄屏不展示源码编辑器"
+                      description="请在桌面端查看固定内容正文。"
+                    />
+                  ) : (
+                    <CodeEditor
+                      value={source.data.content ?? ''}
+                      language="yaml"
+                      readOnly
+                      ariaLabel="源原始内容"
+                      height="22rem"
+                    />
+                  )
+                ) : (
+                  <Empty description="订阅链接源没有内联正文；固定内容源才保存正文" />
+                ),
             },
           ]}
         />

@@ -53,6 +53,23 @@ async function mockApi(page: Page, routes: Record<string, ApiResult>): Promise<v
 }
 
 async function expectHorizontallyCentered(page: Page, locator: Locator): Promise<void> {
+  // Modal 有入场缩放动画；测量前等尺寸稳定，否则读到的是动画中间帧。
+  let previousWidth = -1
+  await expect
+    .poll(
+      async () => {
+        const current = await locator.boundingBox()
+        if (!current) {
+          return false
+        }
+        const width = Math.round(current.width)
+        const stable = previousWidth === width
+        previousWidth = width
+        return stable
+      },
+      { timeout: 5000, intervals: [100] },
+    )
+    .toBe(true)
   const box = await locator.boundingBox()
   const viewport = page.viewportSize()
   if (!box || !viewport) {
