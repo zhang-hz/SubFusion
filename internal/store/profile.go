@@ -47,6 +47,8 @@ func (db *DB) CreateProfile(ctx context.Context, profile domain.Profile) error {
 		profile.CreatedAt = now
 	}
 	profile.UpdatedAt = now
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx,
 		`INSERT INTO profiles(id, name, source_ids, routing_id, base_yaml, output_mode,
 			provider_interval, provider_health_check, enabled, created_at, updated_at)
@@ -107,6 +109,8 @@ func (db *DB) UpdateProfile(ctx context.Context, profile domain.Profile) error {
 	if err != nil {
 		return fmt.Errorf("store: encode profile %q source_ids: %w", profile.ID, err)
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx,
 		`UPDATE profiles SET name=?, source_ids=?, routing_id=?, base_yaml=?, output_mode=?,
 			provider_interval=?, provider_health_check=?, enabled=?, updated_at=? WHERE id=?`,
@@ -128,6 +132,8 @@ func (db *DB) UpdateProfile(ctx context.Context, profile domain.Profile) error {
 // DeleteProfile deletes the profile; current_configs and provider_current rows
 // are removed by the documented cascades.
 func (db *DB) DeleteProfile(ctx context.Context, id string) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("store: delete profile %q: %w", id, err)

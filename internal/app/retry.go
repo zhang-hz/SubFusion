@@ -6,10 +6,12 @@ import (
 	"time"
 )
 
-// sqliteBusy reports whether err is a transient SQLite writer conflict. Deferred
-// transactions that read before writing can fail with SQLITE_BUSY_SNAPSHOT when
-// another write commits in between; the SQLite busy handler cannot resolve that
-// case, so the transaction must be restarted with a fresh snapshot.
+// sqliteBusy reports whether err is a transient SQLite writer conflict. The
+// store serializes this process's writes, so a write transaction here cannot
+// fail because a local writer committed between its read and its write. A
+// conflict can still surface when another process shares the database file or
+// busy_timeout expires under an extreme lock wait; the bounded retry below keeps
+// that transient case from failing one publish.
 func sqliteBusy(err error) bool {
 	if err == nil {
 		return false

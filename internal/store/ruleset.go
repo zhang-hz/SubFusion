@@ -80,6 +80,11 @@ func (db *DB) SaveRulesetFetch(ctx context.Context, rulesetID, rawURL string, co
 		return fmt.Errorf("%w: ruleset %q content hash does not match its content", ErrInvalid, rulesetID)
 	}
 
+	// The approved-hash read and the write below form one transaction; the
+	// process write lock keeps another writer from invalidating the read
+	// snapshot before this transaction writes.
+	unlock := db.lockWriter()
+	defer unlock()
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin ruleset fetch: %w", err)
@@ -123,6 +128,11 @@ func (db *DB) SaveRulesetFetch(ctx context.Context, rulesetID, rawURL string, co
 
 // ApproveRuleset promotes the pending content to approved and clears pending.
 func (db *DB) ApproveRuleset(ctx context.Context, rulesetID string) error {
+	// The pending read and the promotion below are one transaction, held under
+	// the process write lock so a concurrent write cannot invalidate the read
+	// snapshot before the promote.
+	unlock := db.lockWriter()
+	defer unlock()
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin ruleset approve: %w", err)
@@ -159,6 +169,8 @@ func (db *DB) ApproveRuleset(ctx context.Context, rulesetID string) error {
 
 // RejectRuleset discards pending content; approved content is unchanged.
 func (db *DB) RejectRuleset(ctx context.Context, rulesetID string) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx, `DELETE FROM ruleset_pending WHERE ruleset_id = ?`, rulesetID)
 	if err != nil {
 		return fmt.Errorf("store: reject pending ruleset %q: %w", rulesetID, err)

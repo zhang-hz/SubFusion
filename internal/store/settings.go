@@ -119,6 +119,8 @@ func (db *DB) PutSettings(ctx context.Context, settings domain.Settings) error {
 		"session_ttl_seconds":   settings.SessionTTLSeconds,
 		"subscription_token":    settings.SubscriptionToken,
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin settings update: %w", err)

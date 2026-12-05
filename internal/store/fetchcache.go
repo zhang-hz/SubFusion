@@ -59,6 +59,8 @@ func (db *DB) PutFetchCache(ctx context.Context, cache domain.FetchCache) error 
 	if cache.FetchedAt.IsZero() {
 		cache.FetchedAt = db.nowUTC()
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx,
 		`INSERT INTO fetch_cache(kind, cache_key, content, content_hash, etag, last_modified, fetched_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?)
@@ -82,6 +84,8 @@ func (db *DB) TouchFetchCache(ctx context.Context, kind domain.FetchKind, cacheK
 	if fetchedAt.IsZero() {
 		fetchedAt = db.nowUTC()
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx,
 		`UPDATE fetch_cache SET fetched_at = ? WHERE kind = ? AND cache_key = ?`,
 		formatTime(fetchedAt), string(kind), cacheKey,

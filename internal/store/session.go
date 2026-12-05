@@ -23,6 +23,8 @@ func (db *DB) CreateSession(ctx context.Context, session domain.Session) error {
 	if session.CreatedAt.IsZero() {
 		session.CreatedAt = db.nowUTC()
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx,
 		`INSERT INTO sessions(id, token_hash, csrf_token, created_at, expires_at) VALUES(?, ?, ?, ?, ?)`,
 		session.ID, session.TokenHash, session.CSRFToken,
@@ -63,6 +65,8 @@ func (db *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (doma
 // DeleteSession removes one session by public ID. Deleting an absent session is
 // not an error: logout is idempotent.
 func (db *DB) DeleteSession(ctx context.Context, id string) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("store: delete session %q: %w", id, err)
 	}
@@ -71,6 +75,8 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 
 // DeleteSessionByTokenHash removes the session owning tokenHash.
 func (db *DB) DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash); err != nil {
 		return fmt.Errorf("store: delete session by token: %w", err)
 	}
@@ -80,6 +86,8 @@ func (db *DB) DeleteSessionByTokenHash(ctx context.Context, tokenHash string) er
 // DeleteAllSessions invalidates every session, as required after a password
 // change.
 func (db *DB) DeleteAllSessions(ctx context.Context) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
 		return fmt.Errorf("store: delete all sessions: %w", err)
 	}
@@ -90,6 +98,8 @@ func (db *DB) DeleteAllSessions(ctx context.Context) error {
 // rows are cleaned during login and session verification; no background task
 // runs.
 func (db *DB) DeleteExpiredSessions(ctx context.Context, now time.Time) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, formatTime(now)); err != nil {
 		return fmt.Errorf("store: delete expired sessions: %w", err)
 	}

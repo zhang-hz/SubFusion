@@ -4,7 +4,10 @@
 // network I/O, subprocess validation and generation never run inside a
 // transaction. Content that must be replaced atomically (current configuration
 // plus provider documents) is written through ReplaceCurrentConfig in one
-// transaction, so readers only ever observe complete generations.
+// transaction, so readers only ever observe complete generations. This process
+// serializes every write under one lock (see DB.lockWriter), so a read-then-write
+// transaction never races another writer's SQLite lock upgrade; reads keep using
+// the connection pool concurrently.
 package store
 
 import (
@@ -20,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -56,6 +60,9 @@ type DB struct {
 	db   *sql.DB
 	path string
 	now  func() time.Time
+
+	// writeMu serializes this process's database writes; see lockWriter.
+	writeMu sync.Mutex
 }
 
 // Open opens (creating if necessary) the SQLite database at path and applies
@@ -113,6 +120,24 @@ func (db *DB) Close() error {
 // Path returns the absolute database path (useful for diagnostics).
 func (db *DB) Path() string { return db.path }
 
+// lockWriter takes the process-wide write lock and returns its release.
+//
+// SQLite admits one writer at a time. A deferred transaction that reads and then
+// writes cannot be promoted while another write is in flight or has committed
+// since its read snapshot: the promotion fails immediately with
+// SQLITE_BUSY/SQLITE_BUSY_SNAPSHOT, and the busy handler cannot wait that case
+// out without deadlocking two snapshots. Holding one process-wide lock across
+// every write makes that overlap impossible: write transactions take it before
+// BEGIN and release it after COMMIT/ROLLBACK, single-statement writes take it
+// for their one statement. Every write path must use this lock; reads must not,
+// so readers keep using the connection pool concurrently. The lock does not
+// replace SQLite's locking: an external process sharing the file can still
+// report SQLITE_BUSY, which busy_timeout bounds.
+func (db *DB) lockWriter() func() {
+	db.writeMu.Lock()
+	return db.writeMu.Unlock
+}
+
 // migration is one embedded, forward-only schema migration.
 type migration struct {
 	version int
@@ -124,6 +149,8 @@ type migration struct {
 // migration that is not applied yet, each in its own transaction. A database
 // migrated by a newer binary is rejected instead of being modified.
 func (db *DB) Migrate(ctx context.Context) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
 		applied_at TEXT NOT NULL

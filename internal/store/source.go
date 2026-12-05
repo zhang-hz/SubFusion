@@ -176,6 +176,8 @@ func (db *DB) CreateSource(ctx context.Context, src domain.Source) error {
 		src.CreatedAt = now
 	}
 	src.UpdatedAt = now
+	unlock := db.lockWriter()
+	defer unlock()
 	_, err = db.db.ExecContext(ctx,
 		`INSERT INTO sources(id, name, url, content, format, headers, prefix, include, exclude,
 			pseudo_filter, disable_pseudo_filter, hosts_policy, enabled, timeout_ms,
@@ -252,6 +254,8 @@ func (db *DB) UpdateSource(ctx context.Context, src domain.Source) error {
 	if err != nil {
 		return fmt.Errorf("store: encode source %q pseudo_filter: %w", src.ID, err)
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx,
 		`UPDATE sources SET name=?, url=?, content=?, format=?, headers=?, prefix=?, include=?, exclude=?,
 			pseudo_filter=?, disable_pseudo_filter=?, hosts_policy=?, enabled=?, timeout_ms=?,
@@ -277,6 +281,11 @@ func (db *DB) UpdateSource(ctx context.Context, src domain.Source) error {
 // Profiles referencing the source cannot be silently broken, so deletion is
 // refused while any profile selects it.
 func (db *DB) DeleteSource(ctx context.Context, id string) error {
+	// The reference check and the delete form one write decision: the process
+	// write lock keeps a concurrent profile write from adding a reference between
+	// the check and the transaction below.
+	unlock := db.lockWriter()
+	defer unlock()
 	using, err := db.ProfilesUsingSource(ctx, id)
 	if err != nil {
 		return err

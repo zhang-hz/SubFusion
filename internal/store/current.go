@@ -112,6 +112,11 @@ func (db *DB) ReplaceCurrentConfig(ctx context.Context, current domain.CurrentCo
 	}
 
 	now := formatTime(db.nowUTC())
+	// The bounded read (profile existence) and the write below form one
+	// transaction; holding the process write lock across it keeps a concurrent
+	// writer from invalidating the read snapshot between the two steps.
+	unlock := db.lockWriter()
+	defer unlock()
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin current config replace: %w", err)
@@ -173,6 +178,8 @@ func (db *DB) ReplaceCurrentConfig(ctx context.Context, current domain.CurrentCo
 // generation no longer matches the latest upstream state; profiles without a
 // current configuration report ErrNotFound and are left untouched.
 func (db *DB) SetCurrentConfigStale(ctx context.Context, profileID string, stale bool) error {
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx,
 		`UPDATE current_configs SET stale = ? WHERE profile_id = ?`, boolInt(stale), profileID,
 	)

@@ -29,6 +29,8 @@ func (db *DB) SetAdminPasswordHash(ctx context.Context, hash string) error {
 	if hash == "" {
 		return fmt.Errorf("%w: admin password hash must not be empty", ErrInvalid)
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx,
 		`INSERT INTO admin(id, password_hash, updated_at) VALUES(1, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash, updated_at=excluded.updated_at`,

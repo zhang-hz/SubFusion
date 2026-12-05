@@ -81,6 +81,8 @@ func (db *DB) CreateRouting(ctx context.Context, routing domain.RoutingRecord) e
 		routing.CreatedAt = now
 	}
 	routing.UpdatedAt = now
+	unlock := db.lockWriter()
+	defer unlock()
 	if _, err := db.db.ExecContext(ctx,
 		`INSERT INTO routings(id, name, model_yaml, import_meta, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)`,
 		routing.ID, routing.Name, routing.ModelYAML, routing.ImportMeta,
@@ -130,6 +132,8 @@ func (db *DB) UpdateRouting(ctx context.Context, routing domain.RoutingRecord) e
 	if err := validRouting(routing); err != nil {
 		return err
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx,
 		`UPDATE routings SET name=?, model_yaml=?, import_meta=?, updated_at=? WHERE id=?`,
 		routing.Name, routing.ModelYAML, routing.ImportMeta, formatTime(db.nowUTC()), routing.ID,
@@ -159,6 +163,8 @@ func (db *DB) ReplaceRoutingModel(ctx context.Context, id, modelYAML, importMeta
 	if err := validRoutingImportMeta(id, importMeta); err != nil {
 		return err
 	}
+	unlock := db.lockWriter()
+	defer unlock()
 	result, err := db.db.ExecContext(ctx,
 		`UPDATE routings SET model_yaml=?, import_meta=?, updated_at=? WHERE id=?`,
 		modelYAML, importMeta, formatTime(db.nowUTC()), id,
@@ -177,6 +183,11 @@ func (db *DB) ReplaceRoutingModel(ctx context.Context, id, modelYAML, importMeta
 // DeleteRouting deletes a routing and its import rows. Profiles referencing the
 // routing block the deletion.
 func (db *DB) DeleteRouting(ctx context.Context, id string) error {
+	// The reference check and the delete form one write decision: the process
+	// write lock keeps a concurrent profile write from adding a reference between
+	// the check and the delete.
+	unlock := db.lockWriter()
+	defer unlock()
 	using, err := db.ProfilesUsingRouting(ctx, id)
 	if err != nil {
 		return err
