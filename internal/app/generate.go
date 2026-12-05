@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"subfusion/internal/domain"
 	"subfusion/internal/store"
@@ -13,21 +14,25 @@ import (
 // diagnostics is a semantic failure (HTTP 200 for preview/refresh); a non-nil
 // error is an infrastructure or wiring failure.
 type generationOutcome struct {
-	ok                bool
-	generation        domain.Generation
-	config            []byte
-	providers         []domain.ProviderFile
-	diagnostics       domain.Diagnostics
-	dnsMatrix         []DNSMatrixEntry
-	references        []Reference
-	providerSummaries []ProviderSummary
-	staleInputs       bool
+	ok                 bool
+	generation         domain.Generation
+	config             []byte
+	providers          []domain.ProviderFile
+	diagnostics        domain.Diagnostics
+	dnsMatrix          []DNSMatrixEntry
+	references         []Reference
+	providerSummaries  []ProviderSummary
+	staleInputs        bool
+	generationDuration time.Duration
+	// validation is nil when generation failed before the validator ran.
+	validation *Validation
 }
 
 // generate runs the full generation pipeline for one profile snapshot. It
 // never publishes; callers decide whether the candidate is served, returned as
 // a preview or written to current_configs.
 func (s *Service) generate(ctx context.Context, profile domain.Profile) (generationOutcome, error) {
+	started := time.Now()
 	if err := disabledProfileFailure(profile); err != nil {
 		return generationOutcome{}, err
 	}
@@ -110,6 +115,9 @@ func (s *Service) generate(ctx context.Context, profile domain.Profile) (generat
 	if s.Validator == nil {
 		return generationOutcome{}, unavailable("VALIDATOR_UNAVAILABLE", "configuration validator is not wired")
 	}
+	// 生成候选 elapsed covers settings, source/ruleset pulls and the generator;
+	// it excludes the validator stages, which report their own durations.
+	generationDuration := time.Since(started)
 	validation, validateErr := s.validateCandidate(ctx, Candidate{
 		Config:     result.Config,
 		Providers:  result.Providers,
@@ -122,20 +130,27 @@ func (s *Service) generate(ctx context.Context, profile domain.Profile) (generat
 		validateDiags := diagnosticsFromError(validateErr)
 		if len(validateDiags) > 0 {
 			diags = append(diags, validateDiags...)
-			return generationOutcome{generation: generation, diagnostics: diags, staleInputs: staleSources}, nil
+			return generationOutcome{
+				generation:         generation,
+				generationDuration: generationDuration,
+				diagnostics:        diags,
+				staleInputs:        staleSources,
+			}, nil
 		}
 		return generationOutcome{}, Classify(validateErr)
 	}
 	diags = append(diags, validation.Diags...)
 	outcome := generationOutcome{
-		ok:          validation.OK && !diags.HasErrors(),
-		generation:  generation,
-		config:      result.Config,
-		providers:   result.Providers,
-		diagnostics: diags,
-		dnsMatrix:   result.DNSMatrix,
-		references:  result.References,
-		staleInputs: staleSources,
+		ok:                 validation.OK && !diags.HasErrors(),
+		generation:         generation,
+		generationDuration: generationDuration,
+		config:             result.Config,
+		providers:          result.Providers,
+		diagnostics:        diags,
+		dnsMatrix:          result.DNSMatrix,
+		references:         result.References,
+		staleInputs:        staleSources,
+		validation:         validationReport(validation, profile.OutputMode, generationDuration),
 	}
 	for _, provider := range result.Providers {
 		outcome.providerSummaries = append(outcome.providerSummaries, ProviderSummary{
@@ -194,11 +209,13 @@ func (s *Service) PreviewProfile(ctx context.Context, id string, draft *ProfileI
 func previewFromOutcome(outcome generationOutcome) Preview {
 	preview := Preview{
 		OK:          outcome.ok,
+		Generation:  outcome.generation,
 		Diagnostics: outcome.diagnostics,
 		DNSMatrix:   outcome.dnsMatrix,
 		References:  outcome.references,
 		Providers:   outcome.providerSummaries,
 		Stale:       outcome.staleInputs,
+		Validation:  outcome.validation,
 	}
 	if preview.Diagnostics == nil {
 		preview.Diagnostics = domain.Diagnostics{}
@@ -223,6 +240,38 @@ func previewFromOutcome(outcome generationOutcome) Preview {
 		preview.Config = string(outcome.config)
 	}
 	return preview
+}
+
+// validationReport renders the stage-by-stage validation report the UI shows.
+// It preserves the validator's per-layer outcomes: a layer that did not run is
+// reported through its Ran flag instead of a fabricated pass/failure.
+func validationReport(result ValidationResult, mode domain.OutputMode, generationDuration time.Duration) *Validation {
+	report := &Validation{
+		OutputMode:   mode,
+		InternalOK:   result.InternalOK,
+		MihomoOK:     result.MihomoOK,
+		Mihomo:       mihomoCheck(result.Mihomo),
+		CheckedAt:    result.CheckedAt,
+		GenerationMS: generationDuration.Milliseconds(),
+		InternalMS:   result.InternalDuration.Milliseconds(),
+		Diagnostics:  ensureDiagnostics(result.Diags),
+	}
+	if result.ProviderMihomoRan {
+		check := mihomoCheck(result.ProviderMihomo)
+		report.ProviderMihomo = &check
+	}
+	return report
+}
+
+// mihomoCheck renders one external check outcome as the API value.
+func mihomoCheck(result MihomoRun) MihomoCheck {
+	return MihomoCheck{
+		Version:    result.Version,
+		ExitCode:   result.ExitCode,
+		TimedOut:   result.TimedOut,
+		Output:     result.Output,
+		DurationMS: result.Duration.Milliseconds(),
+	}
 }
 
 // RefreshProfile generates, validates and publishes a candidate. Semantic
@@ -256,6 +305,7 @@ func (s *Service) RefreshProfile(ctx context.Context, id string) (RefreshResult,
 			CurrentGeneration: current.Generation,
 			Stale:             hasCurrent,
 			Diagnostics:       ensureDiagnostics(outcome.diagnostics),
+			Validation:        outcome.validation,
 		}, nil
 	}
 	stale, err := s.publishOutcome(ctx, profile.ID, outcome)
@@ -272,6 +322,7 @@ func (s *Service) RefreshProfile(ctx context.Context, id string) (RefreshResult,
 		CurrentGeneration: outcome.generation,
 		Stale:             stale,
 		Diagnostics:       ensureDiagnostics(outcome.diagnostics),
+		Validation:        outcome.validation,
 	}, nil
 }
 

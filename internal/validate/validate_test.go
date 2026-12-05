@@ -303,6 +303,36 @@ func TestInternalValidationAcceptsValidCandidate(t *testing.T) {
 	if !result.OK {
 		t.Fatalf("valid configuration rejected: %+v", result.Diags)
 	}
+	if !result.InternalOK {
+		t.Fatal("InternalOK not set for an accepted configuration")
+	}
+}
+
+// TestInternalFailureSkipsExternalPhase verifies the stage flags: an internal
+// failure leaves OK/InternalOK false and marks the external phase as not run.
+func TestInternalFailureSkipsExternalPhase(t *testing.T) {
+	cfg := mihomoConfig(t)
+	validator := New(cfg)
+	result, err := validator.Validate(context.Background(), Candidate{
+		Config:     []byte(strings.Replace(validConfig, `  - "MATCH,GROUP"`, "  - \"MATCH,MissingGroup\"", 1)),
+		OutputMode: domain.OutputModeInline,
+	})
+	if err != nil {
+		t.Fatalf("Validate error: %v", err)
+	}
+	if result.OK || result.InternalOK {
+		t.Fatalf("internal failure not reported: %+v", result)
+	}
+	if result.MihomoRan {
+		t.Fatal("external phase ran although the internal phase failed")
+	}
+	if result.CheckedAt.IsZero() {
+		t.Fatal("CheckedAt was not set for an internal failure")
+	}
+	if result.InternalDuration <= 0 {
+		t.Fatalf("internal duration = %s", result.InternalDuration)
+	}
+	requireDiagCode(t, result.Diags, "REF_RULE_TARGET")
 }
 
 // TestProviderContentStructure covers provider-mode internal checks.
@@ -432,14 +462,23 @@ func TestValidateAcceptsLoadableConfig(t *testing.T) {
 	if !result.OK {
 		t.Fatalf("candidate rejected: %+v", result.Diags)
 	}
+	if !result.InternalOK || !result.MihomoOK || !result.MihomoRan {
+		t.Fatalf("stage flags not reported: %+v", result)
+	}
 	if result.Mihomo.Version == "" {
 		t.Fatal("mihomo version was not reported")
 	}
 	if result.CheckedAt.IsZero() {
 		t.Fatal("CheckedAt was not set")
 	}
+	if result.InternalDuration <= 0 || result.Mihomo.Duration <= 0 {
+		t.Fatalf("durations not measured: internal=%s mihomo=%s", result.InternalDuration, result.Mihomo.Duration)
+	}
 	if result.Mihomo.ExitCode != 0 || result.Mihomo.TimedOut {
 		t.Fatalf("unexpected mihomo result: %+v", result.Mihomo)
+	}
+	if result.ProviderMihomoRan {
+		t.Fatalf("inline mode ran the provider synthesis check: %+v", result.ProviderMihomo)
 	}
 }
 
@@ -497,6 +536,12 @@ rules:
 	}
 	if !result.ProviderMihomo.OK() {
 		t.Fatalf("provider synthesis was not checked: %+v", result.ProviderMihomo)
+	}
+	if !result.ProviderMihomoRan || !result.ProviderMihomoOK || !result.MihomoOK || !result.InternalOK {
+		t.Fatalf("provider stage flags not reported: %+v", result)
+	}
+	if result.ProviderMihomo.Duration <= 0 {
+		t.Fatalf("provider duration not measured: %s", result.ProviderMihomo.Duration)
 	}
 
 	// A provider node that only the synthesis check can reject: the main config
@@ -693,5 +738,37 @@ func TestValidateCleansTempFiles(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("validation left %d temporary file(s) behind", len(entries))
+	}
+}
+
+// TestProviderSynthesisSkippedOnInternalFailure verifies a provider-mode
+// internal failure marks both external stages as not run.
+func TestProviderSynthesisSkippedOnInternalFailure(t *testing.T) {
+	cfg := mihomoConfig(t)
+	validator := New(cfg)
+	mainConfig := `mixed-port: 7890
+mode: rule
+proxies: []
+proxy-providers:
+  vpn1: {type: http, url: "https://subfusion.example.test/p/router/g1/vpn1.yaml", interval: 3600}
+proxy-groups:
+  - {name: "GROUP", type: select, include-all-providers: true}
+rules:
+  - "MATCH,GROUP"
+`
+	providers := []domain.ProviderFile{{SourceID: "vpn1", YAML: []byte("- not-a-mapping\n")}}
+	result, err := validator.Validate(context.Background(), Candidate{
+		Config:     []byte(mainConfig),
+		Providers:  providers,
+		OutputMode: domain.OutputModeProviders,
+	})
+	if err != nil {
+		t.Fatalf("Validate error: %v", err)
+	}
+	if result.OK || result.InternalOK {
+		t.Fatalf("internal failure not reported: %+v", result)
+	}
+	if result.MihomoRan || result.ProviderMihomoRan {
+		t.Fatalf("external stages ran after an internal failure: %+v", result)
 	}
 }

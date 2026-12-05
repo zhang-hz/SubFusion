@@ -2,12 +2,14 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { installApiMock } from './apiMock'
-import { renderRoute } from './render'
+import { renderApp, renderRoute } from './render'
 
 vi.mock('../hooks/useIsMobile', () => ({
   useIsMobile: () => true,
 }))
 
+import { ProfilePreviewPage } from '../pages/ProfilePreviewPage'
+import { ProfileValidatePage } from '../pages/ProfileValidatePage'
 import { RoutingImportPage } from '../pages/RoutingImportPage'
 import { SourceDetailPage } from '../pages/SourceDetailPage'
 
@@ -43,5 +45,106 @@ describe('窄屏隐藏复杂编辑器', () => {
 
     expect(await screen.findByText('窄屏不展示 INI 导入向导')).toBeInTheDocument()
     expect(screen.queryByText('导入输入')).not.toBeInTheDocument()
+  })
+
+  it('配置验证页在窄屏保留结果摘要与步骤、隐藏 mihomo 原始输出', async () => {
+    installApiMock([
+      {
+        match: '/api/profiles/router',
+        body: { id: 'router', name: 'Router', source_ids: ['vpn1'], routing_id: 'rt' },
+      },
+      {
+        match: '/api/profiles/router/preview',
+        method: 'POST',
+        body: {
+          ok: true,
+          generation: 'g-mobile',
+          config: 'mixed-port: 7890\n',
+          diagnostics: [],
+          dns_matrix: [],
+          references: [],
+          providers: [],
+          stale: false,
+          validation: {
+            output_mode: 'inline',
+            internal_ok: true,
+            mihomo_ok: true,
+            mihomo: {
+              version: '1.19.34',
+              exit_code: 0,
+              timed_out: false,
+              output: 'configuration file test is successful',
+              duration_ms: 118,
+            },
+            checked_at: '2026-01-02T03:04:05Z',
+            generation_ms: 42,
+            internal_ms: 6,
+            diagnostics: [],
+          },
+        },
+      },
+    ])
+
+    renderRoute(<ProfileValidatePage />, {
+      path: '/profiles/:id/validate',
+      route: '/profiles/router/validate',
+    })
+
+    expect(await screen.findByText('验证通过（未发布）')).toBeInTheDocument()
+    expect(screen.getByText('内部语义校验')).toBeInTheDocument()
+    expect(screen.getByText('窄屏隐藏 mihomo 原始输出')).toBeInTheDocument()
+    expect(screen.queryByText('原始输出')).not.toBeInTheDocument()
+    expect(screen.queryByText(/mihomo -t 输出（退出码/)).not.toBeInTheDocument()
+  })
+
+  it('合并预览页的“配置验证”按钮在窄屏导航到验证页', async () => {
+    const user = userEvent.setup()
+    installApiMock([
+      {
+        match: '/api/profiles/router',
+        body: { id: 'router', name: 'Router', source_ids: ['vpn1'], routing_id: 'rt' },
+      },
+      {
+        match: '/api/profiles/router/preview',
+        method: 'POST',
+        body: {
+          ok: true,
+          generation: 'g-mobile',
+          config: 'mixed-port: 7890\n',
+          diagnostics: [],
+          dns_matrix: [],
+          references: [],
+          providers: [],
+          stale: false,
+          validation: {
+            output_mode: 'inline',
+            internal_ok: true,
+            mihomo_ok: true,
+            mihomo: {
+              version: '1.19.34',
+              exit_code: 0,
+              timed_out: false,
+              output: 'configuration file test is successful',
+              duration_ms: 118,
+            },
+            checked_at: '2026-01-02T03:04:05Z',
+            generation_ms: 42,
+            internal_ms: 6,
+            diagnostics: [],
+          },
+        },
+      },
+    ])
+
+    renderApp(
+      [
+        { path: '/profiles/:id/preview', element: <ProfilePreviewPage /> },
+        { path: '/profiles/:id/validate', element: <ProfileValidatePage /> },
+      ],
+      { route: '/profiles/router/preview' },
+    )
+
+    await user.click(await screen.findByRole('button', { name: /配置验证/ }))
+    expect(await screen.findByRole('heading', { name: /配置验证/ })).toBeInTheDocument()
   })
 })

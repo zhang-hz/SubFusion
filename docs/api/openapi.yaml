@@ -905,8 +905,10 @@ components:
       required: [ok, diagnostics]
       properties:
         ok: {type: boolean}
+        generation: {type: string}
         config: {type: string}
         diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+        validation: {$ref: '#/components/schemas/Validation'}
         dns_matrix:
           type: array
           items:
@@ -945,6 +947,33 @@ components:
         current_generation: {type: string}
         stale: {type: boolean}
         diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+        validation: {$ref: '#/components/schemas/Validation'}
+    Validation:
+      type: object
+      description: |
+        一次候选校验的分阶段报告。生成失败而校验未运行时整个对象缺席；
+        阶段未执行时对应 `*_ok` 为 false 且不携带结果，客户端不得把未执行阶段渲染为通过。
+      required: [output_mode, internal_ok, mihomo_ok, mihomo, checked_at, internal_ms, generation_ms, diagnostics]
+      properties:
+        output_mode: {type: string, enum: [inline, providers]}
+        internal_ok: {type: boolean}
+        mihomo_ok: {type: boolean}
+        mihomo: {$ref: '#/components/schemas/MihomoCheck'}
+        provider_mihomo: {$ref: '#/components/schemas/MihomoCheck'}
+        checked_at: {type: string, format: date-time}
+        generation_ms: {type: integer}
+        internal_ms: {type: integer}
+        diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    MihomoCheck:
+      type: object
+      description: 一次外部 `mihomo -t` 运行的观测结果；output 已由服务端截断。
+      required: [version, exit_code, output, timed_out, duration_ms]
+      properties:
+        version: {type: string}
+        exit_code: {type: integer}
+        timed_out: {type: boolean}
+        output: {type: string}
+        duration_ms: {type: integer}
     RulesetPendingList:
       type: object
       properties:

@@ -262,13 +262,32 @@ func (g *fakeGenerator) lastRequest() GenerateRequest {
 
 // fakeValidator reports a canned validation result.
 type fakeValidator struct {
-	mu       sync.Mutex
-	calls    int
-	ok       bool
-	diags    domain.Diagnostics
-	err      error
-	last     Candidate
-	executed bool
+	mu    sync.Mutex
+	calls int
+	ok    bool
+	diags domain.Diagnostics
+	err   error
+	// validation, when set, is returned verbatim for stage-specific tests.
+	validation *ValidationResult
+	last       Candidate
+	executed   bool
+}
+
+// cannedValidatedAt is the fixed CheckedAt of canned validation results.
+var cannedValidatedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// passingValidationResult is the canned result of a fully successful run.
+func passingValidationResult() ValidationResult {
+	return ValidationResult{
+		OK:               true,
+		InternalOK:       true,
+		MihomoOK:         true,
+		Diags:            domain.Diagnostics{},
+		Mihomo:           MihomoRun{Version: "1.19.34", ExitCode: 0, Output: "configuration file test is successful", Duration: 20 * time.Millisecond},
+		MihomoRan:        true,
+		CheckedAt:        cannedValidatedAt,
+		InternalDuration: 5 * time.Millisecond,
+	}
 }
 
 func (v *fakeValidator) Validate(_ context.Context, candidate Candidate) (ValidationResult, error) {
@@ -280,7 +299,22 @@ func (v *fakeValidator) Validate(_ context.Context, candidate Candidate) (Valida
 	if v.err != nil {
 		return ValidationResult{}, v.err
 	}
-	return ValidationResult{OK: v.ok, Diags: v.diags}, nil
+	if v.validation != nil {
+		return *v.validation, nil
+	}
+	result := ValidationResult{
+		OK:        v.ok,
+		Diags:     v.diags,
+		CheckedAt: cannedValidatedAt,
+	}
+	if v.ok {
+		result.InternalOK = true
+		result.MihomoOK = true
+		result.MihomoRan = true
+		result.Mihomo = MihomoRun{Version: "1.19.34", ExitCode: 0, Output: "configuration file test is successful", Duration: 20 * time.Millisecond}
+		result.InternalDuration = 5 * time.Millisecond
+	}
+	return result, nil
 }
 
 // fakeImporter converts a canned routing.

@@ -55,6 +55,7 @@ Layout
 | `/profiles` | Profile 列表 | Card / List / Table / Badge / Button / Modal |
 | `/profiles/:id` | Profile 编辑器 | Splitter / Tabs / Form / Table / Select / Switch / CodeMirror |
 | `/profiles/:id/preview` | 合并预览 | Tabs / Table / Alert / Descriptions / CodeMirror |
+| `/profiles/:id/validate` | 配置验证 | Steps / Descriptions / Table / Alert / Collapse / Button |
 | `/subscriptions` | 订阅 | List / Card / QRCode / Typography.Text copyable / Badge / Button |
 | `/settings` | 设置 | Card / Form / Input / Switch / Alert |
 
@@ -162,7 +163,25 @@ Layout
 | References | `Table`：from → to → rewritten/missing |
 | Providers | provider 内容列表、URL、大小、校验状态；仅 provider 模式 |
 
-操作：重新校验、刷新发布、下载。长操作显示 loading，允许取消；服务端超时返回诊断。
+操作：配置验证、重新校验、刷新发布、下载。长操作显示 loading，允许取消；服务端超时返回诊断。
+
+header 的“配置验证”入口跳转 `/profiles/:id/validate`；预览与验证都只生成候选，发布只发生在“刷新发布”或订阅请求。
+
+## 配置验证页
+
+路由 `/profiles/:id/validate`，与 Profile 编辑器、合并预览的“配置验证”入口对应。页面只调用 `POST /api/profiles/:id/preview`，不调用 refresh、不写 `current_configs`。
+
+- 进入页面自动运行一次预览；`Spin`/`LoadingBlock` 展示加载中，请求失败显示 `ErrorAlert` 与重试；“重新验证”复用同一 preview mutation。
+- `Steps`（`orientation="vertical"`，固定四步）按服务端 `validation` 渲染真实阶段：
+  1. **生成候选**：完成时显示 generation 与配置字节数；校验未运行（`validation` 缺席）时该步显示失败或未运行，后续步骤显示“未运行”。
+  2. **内部语义校验**：`validation.internal_ok`；耗时 `internal_ms`。
+  3. **mihomo -t**：`validation.mihomo_ok`；说明展示版本、退出码、耗时与超时标记；未执行时显示“未运行（内部校验未通过）”，不显示通过。
+  4. **provider 合成校验**：仅 `output_mode=providers` 适用；`provider_mihomo` 存在时按其退出码判定，缺席但前序阶段通过时判定为合成校验失败；inline 模式标注“不适用”。
+- 汇总 `Descriptions`：profile、generation、config 字节数、`checked_at`、mihomo 版本/退出码、stale。
+- 诊断用 `DiagnosticsTable`；`mihomo.output` 与 provider 输出用 `Collapse` 折叠展示，已由服务端截断。
+- 失败时 `Alert` 明确“未发布，当前配置保持不变”；成功时说明“未发布，发布仍在预览/刷新”。
+- 操作：重新验证、查看配置预览、返回 Profile；不提供发布按钮。
+- 窄屏用 `Grid.useBreakpoint` 隐藏 mihomo 原始输出与折叠输出，保留 Steps、汇总与失败说明。
 
 ## 订阅页
 
@@ -191,7 +210,7 @@ Layout
 - **全局 UI 状态**：Zustand 5，只存主题、当前 profile、少量布局状态。
 - **表单**：AntD Form；校验规则与后端校验共用语义；不使用 RHF/Zod。
 - **草稿**：编辑页拥有本地草稿；显式保存；离开时拦截未保存修改。
-- **预览**：预览请求携带草稿或已保存实体；返回 YAML、诊断、DNS 矩阵、引用与 provider 信息。
+- **预览/验证**：预览请求携带草稿或已保存实体；返回 YAML、generation、诊断、DNS 矩阵、引用、provider 信息与 `validation` 分阶段报告。验证页只读该报告，不发布。
 - **长操作**：按钮 loading + AbortController；服务端 30s 超时；失败返回可展示诊断。
 - **认证**：会话 cookie；401 跳登录；变更请求带 CSRF token。
 - **错误**：字段级错误、`Alert`、`Result`；YAML 错误带行号。
@@ -208,7 +227,7 @@ Layout
 | INI 预览/提交 | `POST /api/routings/import/preview`、`POST /api/routings` |
 | 组试算 | `POST /api/routings/:id/test-group` |
 | Profile CRUD | `GET/POST /api/profiles`、`GET/PATCH/DELETE /api/profiles/:id` |
-| 预览/刷新 | `POST /api/profiles/:id/preview`、`POST /api/profiles/:id/refresh` |
+| 预览/验证/刷新 | `POST /api/profiles/:id/preview`（含 `validation`）、`POST /api/profiles/:id/refresh` |
 | token 轮换 | `POST /api/subscription-token/rotate`（设置页） |
 | 规则集 pending | `GET /api/rulesets/pending`、`POST /api/rulesets/:rulesetId/approve`、`POST /api/rulesets/:rulesetId/reject` |
 | 订阅/provider | `GET /sub/{profileId}.yaml?token=...`、`GET /p/{profileId}/{generationId}/{sourceId}.yaml?token=...` |
@@ -232,6 +251,6 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 ## 测试
 
-- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、订阅复制、移动端隐藏编辑器。
+- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、订阅复制、配置验证页成功/失败/未运行/provider 模式、入口导航、移动端隐藏编辑器。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
 - 静态约束检查：无自研 CSS 文件、无内联样式、无 `Drawer`、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。

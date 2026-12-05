@@ -30,6 +30,7 @@ import {
   DeleteOutlined,
   EyeOutlined,
   ReloadOutlined,
+  SafetyCertificateOutlined,
   SaveOutlined,
 } from '@ant-design/icons'
 import { usePendingRulesets } from '../api/rulesets'
@@ -654,6 +655,12 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
           <Button onClick={() => navigate('/profiles')}>返回列表</Button>
           <Button icon={<EyeOutlined />} onClick={() => navigate(`/profiles/${profileId}/preview`)}>
             完整预览
+          </Button>
+          <Button
+            icon={<SafetyCertificateOutlined />}
+            onClick={() => navigate(`/profiles/${profileId}/validate`)}
+          >
+            配置验证
           </Button>
           <Button
             icon={<ReloadOutlined />}

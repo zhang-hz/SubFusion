@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"subfusion/internal/app"
 	"subfusion/internal/domain"
 )
 
@@ -136,10 +139,22 @@ func TestProfilePreviewAndRefreshAPI(t *testing.T) {
 		CurrentGeneration string `json:"current_generation"`
 		Stale             bool   `json:"stale"`
 		Diagnostics       []any  `json:"diagnostics"`
+		Validation        *struct {
+			OutputMode string `json:"output_mode"`
+			InternalOK bool   `json:"internal_ok"`
+			MihomoOK   bool   `json:"mihomo_ok"`
+			Mihomo     struct {
+				Version  string `json:"version"`
+				ExitCode int    `json:"exit_code"`
+			} `json:"mihomo"`
+		} `json:"validation"`
 	}
 	decodeJSON(t, recorder, &refresh)
 	if refresh.Status != "published" || refresh.Generation == "" || refresh.CurrentGeneration != refresh.Generation || refresh.Stale {
 		t.Fatalf("refresh = %+v", refresh)
+	}
+	if refresh.Validation == nil || refresh.Validation.OutputMode != "inline" || !refresh.Validation.InternalOK || !refresh.Validation.MihomoOK {
+		t.Fatalf("refresh validation = %+v", refresh.Validation)
 	}
 
 	// The profile detail now reports the current generation.
@@ -237,3 +252,185 @@ func TestRefreshMissingProfile(t *testing.T) {
 }
 
 var _ = context.Background
+
+// previewValidation decodes the documented validation block of a preview.
+type previewValidation struct {
+	OK           bool   `json:"ok"`
+	Generation   string `json:"generation"`
+	GenerationMS int64  `json:"generation_ms"`
+	Validation   *struct {
+		OutputMode string `json:"output_mode"`
+		InternalOK bool   `json:"internal_ok"`
+		MihomoOK   bool   `json:"mihomo_ok"`
+		Mihomo     struct {
+			Version    string `json:"version"`
+			ExitCode   int    `json:"exit_code"`
+			TimedOut   bool   `json:"timed_out"`
+			Output     string `json:"output"`
+			DurationMS int64  `json:"duration_ms"`
+		} `json:"mihomo"`
+		ProviderMihomo *struct {
+			Version  string `json:"version"`
+			ExitCode int    `json:"exit_code"`
+			Output   string `json:"output"`
+		} `json:"provider_mihomo"`
+		CheckedAt   string `json:"checked_at"`
+		InternalMS  int64  `json:"internal_ms"`
+		Diagnostics []struct {
+			Code string `json:"code"`
+		} `json:"diagnostics"`
+	} `json:"validation"`
+}
+
+// previewValidationReport runs one preview and decodes the validation block.
+func previewValidationReport(t *testing.T, env *testServer) previewValidation {
+	t.Helper()
+	recorder := env.authRequest(t, http.MethodPost, "/api/profiles/router/preview", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("preview = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var preview previewValidation
+	decodeJSON(t, recorder, &preview)
+	return preview
+}
+
+// TestPreviewValidationInlinePass verifies the full inline success report.
+func TestPreviewValidationInlinePass(t *testing.T) {
+	env := newTestServer(t)
+	env.seedBasicProfile(t, domain.OutputModeInline)
+
+	preview := previewValidationReport(t, env)
+	if !preview.OK || preview.Generation == "" {
+		t.Fatalf("preview ok=%v generation=%q", preview.OK, preview.Generation)
+	}
+	validation := preview.Validation
+	if validation == nil {
+		t.Fatal("preview omitted the validation report")
+	}
+	if validation.OutputMode != "inline" || !validation.InternalOK || !validation.MihomoOK {
+		t.Fatalf("validation = %+v", validation)
+	}
+	if validation.Mihomo.Version != "1.19.34" || validation.Mihomo.ExitCode != 0 || validation.Mihomo.TimedOut {
+		t.Fatalf("mihomo = %+v", validation.Mihomo)
+	}
+	if validation.Mihomo.Output == "" || validation.CheckedAt == "" {
+		t.Fatalf("mihomo output or checked_at missing: %+v", validation)
+	}
+	if validation.ProviderMihomo != nil {
+		t.Fatalf("inline preview reported provider_mihomo: %+v", validation.ProviderMihomo)
+	}
+}
+
+// TestPreviewValidationMihomoFailure verifies a rejected candidate exposes the
+// failed external stage instead of a fabricated pass.
+func TestPreviewValidationMihomoFailure(t *testing.T) {
+	env := newTestServer(t)
+	env.seedBasicProfile(t, domain.OutputModeInline)
+	env.validator.validation = &app.ValidationResult{
+		OK:               false,
+		InternalOK:       true,
+		MihomoOK:         false,
+		MihomoRan:        true,
+		Mihomo:           app.MihomoRun{Version: "1.19.34", ExitCode: 1, Output: "error: invalid rule", Duration: 30 * time.Millisecond},
+		Diags:            domain.Diagnostics{{Severity: domain.SeverityError, Code: "MIMO_EXIT", Message: "mihomo -t rejected"}},
+		CheckedAt:        cannedValidatedAt,
+		InternalDuration: 4 * time.Millisecond,
+	}
+
+	preview := previewValidationReport(t, env)
+	if preview.OK {
+		t.Fatal("preview reported ok despite a mihomo rejection")
+	}
+	validation := preview.Validation
+	if validation == nil {
+		t.Fatal("preview omitted the validation report")
+	}
+	if !validation.InternalOK || validation.MihomoOK {
+		t.Fatalf("validation = %+v", validation)
+	}
+	if validation.Mihomo.ExitCode != 1 || !strings.Contains(validation.Mihomo.Output, "invalid rule") {
+		t.Fatalf("mihomo = %+v", validation.Mihomo)
+	}
+	if len(validation.Diagnostics) != 1 || validation.Diagnostics[0].Code != "MIMO_EXIT" {
+		t.Fatalf("validation diagnostics = %+v", validation.Diagnostics)
+	}
+}
+
+// TestPreviewValidationProviderSynthesisFailure verifies provider mode reports
+// the fourth stage with its real exit code.
+func TestPreviewValidationProviderSynthesisFailure(t *testing.T) {
+	env := newTestServer(t)
+	env.seedBasicProfile(t, domain.OutputModeProviders)
+	env.validator.validation = &app.ValidationResult{
+		OK:                false,
+		InternalOK:        true,
+		MihomoOK:          true,
+		MihomoRan:         true,
+		Mihomo:            app.MihomoRun{Version: "1.19.34", ExitCode: 0, Output: "configuration file test is successful"},
+		ProviderMihomoRan: true,
+		ProviderMihomo:    app.MihomoRun{Version: "1.19.34", ExitCode: 1, Output: "error: proxy 0: server not found", Duration: 25 * time.Millisecond},
+		Diags:             domain.Diagnostics{{Severity: domain.SeverityError, Code: "MIMO_EXIT", Message: "provider synthesis rejected"}},
+		CheckedAt:         cannedValidatedAt,
+	}
+
+	preview := previewValidationReport(t, env)
+	validation := preview.Validation
+	if validation == nil {
+		t.Fatal("preview omitted the validation report")
+	}
+	if validation.OutputMode != "providers" || !validation.MihomoOK {
+		t.Fatalf("validation = %+v", validation)
+	}
+	provider := validation.ProviderMihomo
+	if provider == nil {
+		t.Fatal("provider_mihomo missing")
+	}
+	if provider.ExitCode != 1 || !strings.Contains(provider.Output, "server not found") {
+		t.Fatalf("provider_mihomo = %+v", provider)
+	}
+}
+
+// TestPreviewValidationInternalFailure verifies an internal failure reports the
+// external stages as not run.
+func TestPreviewValidationInternalFailure(t *testing.T) {
+	env := newTestServer(t)
+	env.seedBasicProfile(t, domain.OutputModeInline)
+	env.validator.validation = &app.ValidationResult{
+		OK:               false,
+		InternalOK:       false,
+		Diags:            domain.Diagnostics{{Severity: domain.SeverityError, Code: "REF_RULE_TARGET", Message: "rule target missing"}},
+		CheckedAt:        cannedValidatedAt,
+		InternalDuration: 3 * time.Millisecond,
+	}
+
+	preview := previewValidationReport(t, env)
+	validation := preview.Validation
+	if validation == nil {
+		t.Fatal("preview omitted the validation report")
+	}
+	if validation.InternalOK || validation.MihomoOK {
+		t.Fatalf("validation = %+v", validation)
+	}
+	if validation.Mihomo.Version != "" || validation.Mihomo.Output != "" || validation.Mihomo.DurationMS != 0 {
+		t.Fatalf("unrun mihomo stage carries a result: %+v", validation.Mihomo)
+	}
+}
+
+// TestPreviewValidationNotRun verifies a generation failure before validation
+// omits the validation object entirely.
+func TestPreviewValidationNotRun(t *testing.T) {
+	env := newTestServer(t)
+	env.seedBasicProfile(t, domain.OutputModeInline)
+	env.generator.err = &app.DiagnosticError{
+		Diagnostics: domain.Diagnostics{{Severity: domain.SeverityError, Code: "GEN_FAIL", Message: "generation failed"}},
+		Err:         errors.New("generation failed"),
+	}
+
+	preview := previewValidationReport(t, env)
+	if preview.OK {
+		t.Fatal("preview reported ok despite a generation failure")
+	}
+	if preview.Validation != nil {
+		t.Fatalf("generation failure fabricated a validation report: %+v", preview.Validation)
+	}
+}

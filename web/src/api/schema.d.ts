@@ -1763,8 +1763,10 @@ export interface components {
         };
         PreviewResult: {
             ok: boolean;
+            generation?: string;
             config?: string;
             diagnostics: components["schemas"]["Diagnostic"][];
+            validation?: components["schemas"]["Validation"];
             dns_matrix?: {
                 source?: string;
                 domain?: string;
@@ -1793,6 +1795,32 @@ export interface components {
             current_generation?: string;
             stale?: boolean;
             diagnostics: components["schemas"]["Diagnostic"][];
+            validation?: components["schemas"]["Validation"];
+        };
+        /**
+         * @description 一次候选校验的分阶段报告。生成失败而校验未运行时整个对象缺席；
+         *     阶段未执行时对应 `*_ok` 为 false 且不携带结果，客户端不得把未执行阶段渲染为通过。
+         */
+        Validation: {
+            /** @enum {string} */
+            output_mode: "inline" | "providers";
+            internal_ok: boolean;
+            mihomo_ok: boolean;
+            mihomo: components["schemas"]["MihomoCheck"];
+            provider_mihomo?: components["schemas"]["MihomoCheck"];
+            /** Format: date-time */
+            checked_at: string;
+            generation_ms: number;
+            internal_ms: number;
+            diagnostics: components["schemas"]["Diagnostic"][];
+        };
+        /** @description 一次外部 `mihomo -t` 运行的观测结果；output 已由服务端截断。 */
+        MihomoCheck: {
+            version: string;
+            exit_code: number;
+            timed_out: boolean;
+            output: string;
+            duration_ms: number;
         };
         RulesetPendingList: {
             items?: components["schemas"]["RulesetPendingItem"][];

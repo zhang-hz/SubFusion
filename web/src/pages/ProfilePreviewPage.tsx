@@ -13,7 +13,13 @@ import {
   Typography,
   type TableProps,
 } from 'antd'
-import { CopyOutlined, DownloadOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons'
+import {
+  CopyOutlined,
+  DownloadOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+  SyncOutlined,
+} from '@ant-design/icons'
 import { useProfile, usePreviewProfile, useRefreshProfile } from '../api/profiles'
 import type {
   DnsMatrixEntry,
@@ -346,6 +352,12 @@ export function ProfilePreviewPage() {
         </Space>
         <Space wrap>
           <Button onClick={() => navigate(`/profiles/${id}`)}>返回编辑器</Button>
+          <Button
+            icon={<SafetyCertificateOutlined />}
+            onClick={() => navigate(`/profiles/${id}/validate`)}
+          >
+            配置验证
+          </Button>
           <Button
             icon={<CopyOutlined />}
             onClick={() => {

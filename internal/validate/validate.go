@@ -110,6 +110,8 @@ type MihomoResult struct {
 	ExitCode int
 	Stderr   string
 	TimedOut bool
+	// Duration is the wall-clock time spent in this external run.
+	Duration time.Duration
 }
 
 // OK reports whether the binary accepted the configuration.
@@ -117,14 +119,31 @@ func (r MihomoResult) OK() bool { return !r.TimedOut && r.ExitCode == 0 }
 
 // Result is the validator output. OK=true means both layers passed. Warnings do
 // not block publication; error diagnostics always do.
+//
+// The per-layer fields exist so callers can report which stage actually failed
+// instead of inferring it from the aggregate OK flag: InternalOK is the internal
+// semantic phase, MihomoOK the external `mihomo -t` phase and ProviderMihomoOK
+// the provider synthesis phase. A phase that did not run is reported by its
+// matching Ran flag plus a false OK.
 type Result struct {
-	OK        bool
-	Diags     domain.Diagnostics
-	Mihomo    MihomoResult
+	OK         bool
+	InternalOK bool
+	MihomoOK   bool
+	Diags      domain.Diagnostics
+	Mihomo     MihomoResult
+	// MihomoRan reports whether the external binary phase executed. It is false
+	// when the internal phase already failed.
+	MihomoRan bool
 	CheckedAt time.Time
 	// ProviderMihomo is the outcome of the provider synthesis check. It is the
-	// zero value in inline mode.
+	// zero value in inline mode and when the synthesis itself failed.
 	ProviderMihomo MihomoResult
+	// ProviderMihomoRan reports whether the provider synthesis check executed.
+	ProviderMihomoRan bool
+	// ProviderMihomoOK reports whether the provider synthesis check passed.
+	ProviderMihomoOK bool
+	// InternalDuration is the wall-clock time spent in the internal phase.
+	InternalDuration time.Duration
 }
 
 // Config wires the validator to one mihomo binary and geodata directory. The
@@ -163,10 +182,12 @@ func (v *Validator) Validate(ctx context.Context, candidate Candidate) (Result, 
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	internalStart := time.Now()
 	result, err := ValidateInternal(candidate)
 	if err != nil {
 		return Result{}, err
 	}
+	result.InternalDuration = time.Since(internalStart)
 	if v.now != nil {
 		result.CheckedAt = v.now()
 	} else {
@@ -179,13 +200,17 @@ func (v *Validator) Validate(ctx context.Context, candidate Candidate) (Result, 
 		return Result{}, errors.New("validate: mihomo runner is not configured")
 	}
 
+	mihomoStart := time.Now()
 	mihomo, mihomoDiags := v.runner.Check(ctx, candidate.Config)
+	result.Mihomo = mihomo
+	result.Mihomo.Duration = time.Since(mihomoStart)
+	result.MihomoRan = true
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	result.Mihomo = mihomo
 	result.Diags = append(result.Diags, mihomoDiags...)
-	if mihomoDiags.HasErrors() {
+	result.MihomoOK = !mihomoDiags.HasErrors()
+	if !result.MihomoOK {
 		result.OK = false
 		return result, nil
 	}
@@ -196,13 +221,17 @@ func (v *Validator) Validate(ctx context.Context, candidate Candidate) (Result, 
 			result.OK = false
 			return result, nil
 		}
+		providerStart := time.Now()
 		providerMihomo, providerDiags := v.runner.Check(ctx, synthConfig)
+		result.ProviderMihomo = providerMihomo
+		result.ProviderMihomo.Duration = time.Since(providerStart)
+		result.ProviderMihomoRan = true
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		result.ProviderMihomo = providerMihomo
 		result.Diags = append(result.Diags, providerDiags...)
-		if providerDiags.HasErrors() {
+		result.ProviderMihomoOK = !providerDiags.HasErrors()
+		if !result.ProviderMihomoOK {
 			result.OK = false
 			return result, nil
 		}
@@ -228,6 +257,7 @@ func ValidateInternal(candidate Candidate) (Result, error) {
 	}
 	result.Diags = diags
 	result.OK = !diags.HasErrors()
+	result.InternalOK = result.OK
 	return result, nil
 }
 

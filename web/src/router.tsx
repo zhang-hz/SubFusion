@@ -6,6 +6,7 @@ import { NotFoundPage } from './pages/NotFoundPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ProfileEditorPage } from './pages/ProfileEditorPage'
 import { ProfilePreviewPage } from './pages/ProfilePreviewPage'
+import { ProfileValidatePage } from './pages/ProfileValidatePage'
 import { ProfilesPage } from './pages/ProfilesPage'
 import { RoutingEditorPage } from './pages/RoutingEditorPage'
 import { RoutingImportPage } from './pages/RoutingImportPage'
@@ -33,6 +34,7 @@ export const appRoutes: RouteObject[] = [
           { path: 'profiles', element: <ProfilesPage /> },
           { path: 'profiles/:id', element: <ProfileEditorPage /> },
           { path: 'profiles/:id/preview', element: <ProfilePreviewPage /> },
+          { path: 'profiles/:id/validate', element: <ProfileValidatePage /> },
           { path: 'subscriptions', element: <SubscriptionsPage /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: '*', element: <NotFoundPage /> },

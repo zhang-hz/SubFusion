@@ -77,15 +77,46 @@ type ProviderSummary struct {
 	Valid    bool   `json:"valid"`
 }
 
+// MihomoCheck is the observed outcome of one external `mihomo -t` run. Output
+// is the captured combined output, already truncated by the validator runner.
+type MihomoCheck struct {
+	Version    string `json:"version"`
+	ExitCode   int    `json:"exit_code"`
+	TimedOut   bool   `json:"timed_out"`
+	Output     string `json:"output"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+// Validation is the stage-by-stage report of one candidate validation run.
+// InternalOK, MihomoOK and ProviderMihomoOK mirror the validator layers. A layer
+// that could not run reports a false OK and carries no result (ProviderMihomo
+// is absent outside provider mode and when the synthesis check did not run), so
+// clients never render a skipped stage as a pass. ProviderMihomo is present only
+// when the provider synthesis check executed.
+type Validation struct {
+	OutputMode     domain.OutputMode  `json:"output_mode"`
+	InternalOK     bool               `json:"internal_ok"`
+	MihomoOK       bool               `json:"mihomo_ok"`
+	Mihomo         MihomoCheck        `json:"mihomo"`
+	ProviderMihomo *MihomoCheck       `json:"provider_mihomo,omitempty"`
+	CheckedAt      time.Time          `json:"checked_at"`
+	GenerationMS   int64              `json:"generation_ms"`
+	InternalMS     int64              `json:"internal_ms"`
+	Diagnostics    domain.Diagnostics `json:"diagnostics"`
+}
+
 // Preview is the documented response of POST /api/profiles/{id}/preview.
 type Preview struct {
 	OK          bool               `json:"ok"`
+	Generation  domain.Generation  `json:"generation,omitempty"`
 	Config      string             `json:"config,omitempty"`
 	Diagnostics domain.Diagnostics `json:"diagnostics"`
 	DNSMatrix   []DNSMatrixEntry   `json:"dns_matrix"`
 	References  []Reference        `json:"references"`
 	Providers   []ProviderSummary  `json:"providers"`
 	Stale       bool               `json:"stale"`
+	// Validation is nil when generation failed before the validator ran.
+	Validation *Validation `json:"validation,omitempty"`
 }
 
 // RefreshResult is the documented response of POST /api/profiles/{id}/refresh.
@@ -95,6 +126,8 @@ type RefreshResult struct {
 	CurrentGeneration domain.Generation  `json:"current_generation,omitempty"`
 	Stale             bool               `json:"stale"`
 	Diagnostics       domain.Diagnostics `json:"diagnostics"`
+	// Validation is nil when generation failed before the validator ran.
+	Validation *Validation `json:"validation,omitempty"`
 }
 
 // Subscription is one served subscription document.

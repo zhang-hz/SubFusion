@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -163,6 +164,28 @@ func TestPreviewProfile(t *testing.T) {
 	if preview.Diagnostics == nil {
 		t.Fatalf("diagnostics should serialize as an array")
 	}
+	if preview.Generation == "" {
+		t.Fatal("preview did not report the generation")
+	}
+	validation := preview.Validation
+	if validation == nil {
+		t.Fatal("preview did not report the validation stages")
+	}
+	if validation.OutputMode != domain.OutputModeInline || !validation.InternalOK || !validation.MihomoOK {
+		t.Fatalf("validation = %+v", validation)
+	}
+	if validation.Mihomo.Version != "1.19.34" || validation.Mihomo.ExitCode != 0 || validation.Mihomo.TimedOut {
+		t.Fatalf("mihomo check = %+v", validation.Mihomo)
+	}
+	if validation.ProviderMihomo != nil {
+		t.Fatalf("inline mode reported a provider synthesis check: %+v", validation.ProviderMihomo)
+	}
+	if validation.CheckedAt.IsZero() {
+		t.Fatal("validation checked_at was not reported")
+	}
+	if validation.InternalMS < 0 || validation.Mihomo.DurationMS < 0 {
+		t.Fatalf("validation durations = %+v", validation)
+	}
 	request := env.generator.lastRequest()
 	if request.SourceDefinitions["vpn1"].ID != "vpn1" || request.SourceDefinitions["vpn1"].Prefix != "[vpn1] " {
 		t.Fatalf("source definitions not passed to the generator: %+v", request.SourceDefinitions)
@@ -200,6 +223,129 @@ func TestPreviewGenerationFailureReturnsDiagnostics(t *testing.T) {
 	if len(preview.Diagnostics) != 1 || preview.Diagnostics[0].Code != "REF_RULE_TARGET" {
 		t.Fatalf("diagnostics = %+v", preview.Diagnostics)
 	}
+	// The validator ran and failed at the internal layer; the external stage is
+	// reported as not run instead of a pass.
+	validation := preview.Validation
+	if validation == nil {
+		t.Fatal("failed validation was not reported")
+	}
+	if validation.InternalOK || validation.MihomoOK || validation.Mihomo.ExitCode != 0 {
+		t.Fatalf("validation = %+v", validation)
+	}
+	if validation.Mihomo.Version != "" || validation.Mihomo.Output != "" {
+		t.Fatalf("unrun mihomo stage carries output: %+v", validation.Mihomo)
+	}
+}
+
+func TestPreviewValidationStageReporting(t *testing.T) {
+	tests := []struct {
+		name             string
+		mode             domain.OutputMode
+		result           ValidationResult
+		wantInternal     bool
+		wantMihomoOK     bool
+		wantProviderOK   bool
+		wantProviderRan  bool
+		wantMihomoExit   int
+		wantMihomoOutput string
+	}{
+		{
+			name: "mihomo rejects the candidate",
+			mode: domain.OutputModeInline,
+			result: ValidationResult{
+				OK:               false,
+				InternalOK:       true,
+				MihomoOK:         false,
+				MihomoRan:        true,
+				Mihomo:           MihomoRun{Version: "1.19.34", ExitCode: 1, Output: "error: invalid rule", Duration: 30 * time.Millisecond},
+				Diags:            domain.Diagnostics{errDiagnostic("MIMO_EXIT", domain.ScopeRender, "mihomo -t rejected")},
+				CheckedAt:        cannedValidatedAt,
+				InternalDuration: 4 * time.Millisecond,
+			},
+			wantInternal:     true,
+			wantMihomoOK:     false,
+			wantMihomoExit:   1,
+			wantMihomoOutput: "error: invalid rule",
+		},
+		{
+			name: "provider synthesis rejects the candidate",
+			mode: domain.OutputModeProviders,
+			result: ValidationResult{
+				OK:                false,
+				InternalOK:        true,
+				MihomoOK:          true,
+				MihomoRan:         true,
+				Mihomo:            MihomoRun{Version: "1.19.34", ExitCode: 0, Output: "configuration file test is successful"},
+				ProviderMihomoRan: true,
+				ProviderMihomo:    MihomoRun{Version: "1.19.34", ExitCode: 1, Output: "error: proxy 0: server not found", Duration: 25 * time.Millisecond},
+				Diags:             domain.Diagnostics{errDiagnostic("MIMO_EXIT", domain.ScopeRender, "provider synthesis rejected")},
+				CheckedAt:         cannedValidatedAt,
+			},
+			wantInternal:    true,
+			wantMihomoOK:    true,
+			wantProviderRan: true,
+			wantProviderOK:  false,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			env := newTestEnv(t)
+			seedBasicProfile(t, env, test.mode)
+			result := test.result
+			env.validator.validation = &result
+
+			preview, err := env.service.PreviewProfile(context.Background(), "router", nil)
+			if err != nil {
+				t.Fatalf("PreviewProfile: %v", err)
+			}
+			validation := preview.Validation
+			if validation == nil {
+				t.Fatal("validation report missing")
+			}
+			if validation.OutputMode != test.mode || validation.InternalOK != test.wantInternal || validation.MihomoOK != test.wantMihomoOK {
+				t.Fatalf("validation = %+v", validation)
+			}
+			if test.wantMihomoExit != 0 && validation.Mihomo.ExitCode != test.wantMihomoExit {
+				t.Fatalf("mihomo exit = %d, want %d", validation.Mihomo.ExitCode, test.wantMihomoExit)
+			}
+			if !strings.Contains(validation.Mihomo.Output, test.wantMihomoOutput) {
+				t.Fatalf("mihomo output = %q", validation.Mihomo.Output)
+			}
+			providerRan := validation.ProviderMihomo != nil
+			if providerRan != test.wantProviderRan {
+				t.Fatalf("provider_mihomo present = %v, want %v", providerRan, test.wantProviderRan)
+			}
+			if providerRan {
+				check := validation.ProviderMihomo
+				if check == nil {
+					t.Fatal("provider_mihomo missing")
+				}
+				if got := check.ExitCode == 0 && !check.TimedOut; got != test.wantProviderOK {
+					t.Fatalf("provider check ok = %v, want %v: %+v", got, test.wantProviderOK, check)
+				}
+			}
+		})
+	}
+}
+
+func TestPreviewFailureBeforeValidationHasNoReport(t *testing.T) {
+	env := newTestEnv(t)
+	seedBasicProfile(t, env, domain.OutputModeInline)
+	env.generator.err = errorFromDiagnostics(domain.Diagnostics{errDiagnostic("GEN_FAIL", domain.ScopeRender, "generation failed")})
+
+	preview, err := env.service.PreviewProfile(context.Background(), "router", nil)
+	if err != nil {
+		t.Fatalf("PreviewProfile: %v", err)
+	}
+	if preview.OK {
+		t.Fatal("preview reported ok despite a generation failure")
+	}
+	if preview.Validation != nil {
+		t.Fatalf("generation failure reported a validation run: %+v", preview.Validation)
+	}
+	if env.validator.executed {
+		t.Fatal("validator ran although generation failed")
+	}
 }
 
 func TestRefreshProfilePublishesAndServesCurrent(t *testing.T) {
@@ -212,6 +358,9 @@ func TestRefreshProfilePublishesAndServesCurrent(t *testing.T) {
 	}
 	if result.Status != "published" || result.Generation == "" || result.CurrentGeneration != result.Generation {
 		t.Fatalf("refresh result = %+v", result)
+	}
+	if result.Validation == nil || !result.Validation.InternalOK || !result.Validation.MihomoOK {
+		t.Fatalf("refresh did not report the validation stages: %+v", result.Validation)
 	}
 	current, err := env.store.GetCurrentConfig(context.Background(), "router")
 	if err != nil {

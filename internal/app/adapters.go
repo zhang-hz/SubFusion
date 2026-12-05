@@ -222,7 +222,36 @@ func (v fixedValidator) Validate(ctx context.Context, candidate Candidate) (Vali
 	if err != nil {
 		return ValidationResult{}, err
 	}
-	return ValidationResult{OK: result.OK, Diags: result.Diags}, nil
+	return validationResultFrom(result), nil
+}
+
+// validationResultFrom maps one validate.Result onto the app seam, preserving
+// every per-layer outcome so the HTTP layer can report the real stages.
+func validationResultFrom(result validate.Result) ValidationResult {
+	return ValidationResult{
+		OK:                result.OK,
+		InternalOK:        result.InternalOK,
+		MihomoOK:          result.MihomoOK,
+		ProviderMihomoOK:  result.ProviderMihomoOK,
+		Diags:             result.Diags,
+		Mihomo:            mihomoCheckFrom(result.Mihomo),
+		MihomoRan:         result.MihomoRan,
+		ProviderMihomo:    mihomoCheckFrom(result.ProviderMihomo),
+		ProviderMihomoRan: result.ProviderMihomoRan,
+		CheckedAt:         result.CheckedAt,
+		InternalDuration:  result.InternalDuration,
+	}
+}
+
+// mihomoCheckFrom converts one external check result to the app seam.
+func mihomoCheckFrom(result validate.MihomoResult) MihomoRun {
+	return MihomoRun{
+		Version:  result.Version,
+		ExitCode: result.ExitCode,
+		TimedOut: result.TimedOut,
+		Output:   result.Stderr,
+		Duration: result.Duration,
+	}
 }
 
 // maxCachedValidators bounds the settings-driven validator cache. Settings
@@ -270,7 +299,7 @@ func (v *settingsValidator) Validate(ctx context.Context, candidate Candidate) (
 	if err != nil {
 		return ValidationResult{}, err
 	}
-	return ValidationResult{OK: result.OK, Diags: result.Diags}, nil
+	return validationResultFrom(result), nil
 }
 
 // validatorFor returns the cached validator of one settings snapshot.

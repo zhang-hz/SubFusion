@@ -428,6 +428,7 @@ Content-Type 二选一：
 ```json
 {
   "ok": true,
+  "generation": "g-...",
   "config": "mixed-port: 7890\n...",
   "diagnostics": [],
   "dns_matrix": [
@@ -439,11 +440,37 @@ Content-Type 二选一：
   "providers": [
     {"source_id": "vpn1", "url": "", "bytes": 1234, "hash": "...", "valid": true}
   ],
-  "stale": false
+  "stale": false,
+  "validation": {
+    "output_mode": "inline",
+    "internal_ok": true,
+    "mihomo_ok": true,
+    "mihomo": {
+      "version": "1.19.34",
+      "exit_code": 0,
+      "timed_out": false,
+      "output": "configuration file test is successful",
+      "duration_ms": 118
+    },
+    "checked_at": "2026-01-02T03:04:05Z",
+    "generation_ms": 42,
+    "internal_ms": 6,
+    "diagnostics": []
+  }
 }
 ```
 
 - 校验失败 `ok:false`，仍返回 200 + diagnostics；请求非法 400/422。
+- `validation` 是候选校验的分阶段报告，字段与语义：
+  - `output_mode`：`inline` 或 `providers`，决定是否存在第 4 阶段。
+  - `internal_ok`：内部语义校验（YAML/结构/引用/DNS/provider 结构）是否通过；失败时 mihomo 阶段不运行。
+  - `mihomo`：一次 `mihomo -t` 的观测结果（`version`/`exit_code`/`timed_out`/`output`/`duration_ms`）；`output` 已截断。
+  - `mihomo_ok`：mihomo 阶段是否通过；未运行时为 `false` 且 `mihomo` 不带版本/输出。
+  - `provider_mihomo`：provider 模式的第 4 阶段（provider 合成校验）结果；inline 模式缺席，未运行也缺席。
+  - `checked_at`、`generation_ms`、`internal_ms`：校验时间与各阶段耗时（毫秒）。
+  - `diagnostics`：校验阶段产生的诊断；失败时从这里与顶层 `diagnostics` 都能看到真实原因。
+  - 生成在进入校验前失败时整个 `validation` 缺席，客户端据此显示“未运行验证”，不把它当作通过或失败。
+- 预览只读：不写 `current_configs`、不触发发布；页面不得用预览结果推断已发布。
 - 预览候选不是已发布 generation：`providers[].url` 恒为空，`source_id`/`bytes`/`hash`/`valid` 元数据保留；可访问的 provider URL 只在刷新或订阅发布后由 provider 端点提供。
 
 ### `POST /api/profiles/:id/refresh`
@@ -456,11 +483,13 @@ Content-Type 二选一：
   "generation": "...",
   "current_generation": "...",
   "stale": false,
-  "diagnostics": []
+  "diagnostics": [],
+  "validation": { "output_mode": "inline", "internal_ok": true, "mihomo_ok": true, "mihomo": {"version": "1.19.34", "exit_code": 0, "timed_out": false, "output": "configuration file test is successful", "duration_ms": 118}, "checked_at": "...", "generation_ms": 42, "internal_ms": 6, "diagnostics": [] }
 }
 ```
 
 - `status`: `published` / `failed` / `stale`。
+- `validation` 与预览响应同构；生成失败未进入校验时缺席。发布门语义不变：`internal_ok` 与 `mihomo_ok`（provider 模式再加 `provider_mihomo`）都通过才写 `current_configs`。
 - 停用 profile 的刷新返回 409 `PROFILE_DISABLED`。
 - 刷新失败仍返回 200 + diagnostics；有当前配置时保留并标记 stale，没有当前配置时订阅端点返回 503。
 - 上游超时作为诊断返回，不改变当前配置。

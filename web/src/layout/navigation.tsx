@@ -84,6 +84,15 @@ export function breadcrumbItems(pathname: string): BreadcrumbProps['items'] {
       { title: '合并预览' },
     ]
   }
+  if (/^\/profiles\/[^/]+\/validate$/.test(pathname)) {
+    const profileId = pathname.split('/')[2] ?? ''
+    return [
+      overviewCrumb,
+      linkedCrumb('Profiles', '/profiles'),
+      linkedCrumb(profileId, `/profiles/${profileId}`),
+      { title: '配置验证' },
+    ]
+  }
   if (pathname.startsWith('/profiles/')) {
     return [overviewCrumb, linkedCrumb('Profiles', '/profiles'), { title: 'Profile 编辑器' }]
   }

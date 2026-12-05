@@ -389,6 +389,25 @@ type fakeValidator struct {
 	ok    bool
 	diags domain.Diagnostics
 	err   error
+	// validation, when set, is returned verbatim for stage-specific tests.
+	validation *app.ValidationResult
+}
+
+// cannedValidatedAt is the fixed CheckedAt of canned validation results.
+var cannedValidatedAt = time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+
+// passingValidationResult is the canned result of a fully successful run.
+func passingValidationResult() app.ValidationResult {
+	return app.ValidationResult{
+		OK:               true,
+		InternalOK:       true,
+		MihomoOK:         true,
+		Diags:            domain.Diagnostics{},
+		Mihomo:           app.MihomoRun{Version: "1.19.34", ExitCode: 0, Output: "configuration file test is successful", Duration: 20 * time.Millisecond},
+		MihomoRan:        true,
+		CheckedAt:        cannedValidatedAt,
+		InternalDuration: 5 * time.Millisecond,
+	}
 }
 
 func (v *fakeValidator) Validate(_ context.Context, _ app.Candidate) (app.ValidationResult, error) {
@@ -397,7 +416,18 @@ func (v *fakeValidator) Validate(_ context.Context, _ app.Candidate) (app.Valida
 	if v.err != nil {
 		return app.ValidationResult{}, v.err
 	}
-	return app.ValidationResult{OK: v.ok, Diags: v.diags}, nil
+	if v.validation != nil {
+		return *v.validation, nil
+	}
+	result := app.ValidationResult{OK: v.ok, Diags: v.diags, CheckedAt: cannedValidatedAt}
+	if v.ok {
+		result.InternalOK = true
+		result.MihomoOK = true
+		result.MihomoRan = true
+		result.Mihomo = app.MihomoRun{Version: "1.19.34", ExitCode: 0, Output: "configuration file test is successful", Duration: 20 * time.Millisecond}
+		result.InternalDuration = 5 * time.Millisecond
+	}
+	return result, nil
 }
 
 // fakeImporter returns a canned routing conversion.

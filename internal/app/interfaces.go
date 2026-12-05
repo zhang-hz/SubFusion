@@ -99,11 +99,30 @@ type Candidate struct {
 	OutputMode domain.OutputMode
 }
 
+// MihomoRun is the observed outcome of one external mihomo validation run.
+type MihomoRun struct {
+	Version  string
+	ExitCode int
+	TimedOut bool
+	Output   string
+	Duration time.Duration
+}
+
 // ValidationResult is the validator output. Warnings do not block publication;
-// OK=false always does.
+// OK=false always does. The per-layer fields identify the stage that failed and
+// the matching Ran flags distinguish a failed layer from one that never ran.
 type ValidationResult struct {
-	OK    bool
-	Diags domain.Diagnostics
+	OK                bool
+	InternalOK        bool
+	MihomoOK          bool
+	ProviderMihomoOK  bool
+	Diags             domain.Diagnostics
+	Mihomo            MihomoRun
+	MihomoRan         bool
+	ProviderMihomo    MihomoRun
+	ProviderMihomoRan bool
+	CheckedAt         time.Time
+	InternalDuration  time.Duration
 }
 
 // Validator runs both the internal semantic checks and the mihomo binary
