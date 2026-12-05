@@ -46,7 +46,7 @@ func (s *Service) generate(ctx context.Context, profile domain.Profile) (generat
 		diags = append(diags, errDiagnostic("RTE_INVALID", domain.ScopeRouting, "routing model is invalid: "+err.Error()))
 		return generationOutcome{diagnostics: diags}, nil
 	}
-	sources, staleSources, sourceDiags, err := s.loadProfileSources(ctx, profile)
+	sources, sourceDefinitions, staleSources, sourceDiags, err := s.loadProfileSources(ctx, profile)
 	if err != nil {
 		return generationOutcome{}, err
 	}
@@ -79,16 +79,18 @@ func (s *Service) generate(ctx context.Context, profile domain.Profile) (generat
 		return publicProviderURL(settings.PublicBaseURL, profile.ID, generation, sourceID, settings.SubscriptionToken)
 	}
 	result, genErr := s.Generator.Generate(ctx, GenerateRequest{
-		Generation:      generation,
-		Profile:         profile,
-		Sources:         sources,
-		Routing:         routing,
-		BaseYAML:        profile.BaseYAML,
-		OutputMode:      profile.OutputMode,
-		ProviderOptions: profile.ProviderOptions,
-		Rulesets:        rulesets,
-		PublicBaseURL:   settings.PublicBaseURL,
-		ProviderURL:     providerURL,
+		Generation:        generation,
+		Profile:           profile,
+		Sources:           sources,
+		SourceDefinitions: sourceDefinitions,
+		Routing:           routing,
+		BaseYAML:          profile.BaseYAML,
+		OutputMode:        profile.OutputMode,
+		ProviderOptions:   profile.ProviderOptions,
+		Rulesets:          rulesets,
+		PublicBaseURL:     settings.PublicBaseURL,
+		ProviderURL:       providerURL,
+		SubscriptionToken: settings.SubscriptionToken,
 	})
 	if genErr != nil {
 		if ctx.Err() != nil {

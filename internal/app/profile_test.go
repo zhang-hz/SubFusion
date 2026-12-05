@@ -163,6 +163,10 @@ func TestPreviewProfile(t *testing.T) {
 	if preview.Diagnostics == nil {
 		t.Fatalf("diagnostics should serialize as an array")
 	}
+	request := env.generator.lastRequest()
+	if request.SourceDefinitions["vpn1"].ID != "vpn1" || request.SourceDefinitions["vpn1"].Prefix != "[vpn1] " {
+		t.Fatalf("source definitions not passed to the generator: %+v", request.SourceDefinitions)
+	}
 	// Preview must not publish.
 	if _, err := env.store.GetCurrentConfig(context.Background(), "router"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("preview published a current config: %v", err)
@@ -276,6 +280,12 @@ func TestRefreshProfileProviderOutput(t *testing.T) {
 	request := env.generator.lastRequest()
 	if request.ProviderURL == nil {
 		t.Fatalf("provider URL builder not passed to generator")
+	}
+	if request.SubscriptionToken != "test-token" {
+		t.Fatalf("subscription token not passed to the generator: %q", request.SubscriptionToken)
+	}
+	if request.SourceDefinitions["vpn1"].ID != "vpn1" {
+		t.Fatalf("source definitions not passed to the generator: %+v", request.SourceDefinitions)
 	}
 	url := request.ProviderURL("vpn1")
 	if want := "https://sub.example.test/p/router/" + string(result.Generation) + "/vpn1.yaml?token=test-token"; url != want {

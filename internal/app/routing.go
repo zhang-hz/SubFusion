@@ -88,8 +88,11 @@ func countRouting(routing domain.Routing) RoutingCounts {
 func (s *Service) validateRoutingModel(ctx context.Context, modelYAML string) (domain.Routing, RoutingCounts, error) {
 	routing, err := s.parseRouting(ctx, modelYAML)
 	if err != nil {
-		diag := errDiagnostic("RTE_INVALID", domain.ScopeRouting, err.Error())
-		return domain.Routing{}, RoutingCounts{}, invalid("ROUTING_INVALID", "routing model is invalid", diag)
+		diags := diagnosticsFromError(err)
+		if len(diags) == 0 {
+			diags = domain.Diagnostics{errDiagnostic("RTE_INVALID", domain.ScopeRouting, err.Error())}
+		}
+		return domain.Routing{}, RoutingCounts{}, invalid("ROUTING_INVALID", "routing model is invalid", diags...)
 	}
 	return routing, countRouting(routing), nil
 }
@@ -224,6 +227,12 @@ func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportP
 	if s.Importer == nil {
 		return ImportPreview{}, unavailable("IMPORT_UNAVAILABLE", "INI import engine is not wired")
 	}
+	settings, err := s.settingsSnapshot(ctx)
+	if err != nil {
+		return ImportPreview{}, err
+	}
+	// Remote import URLs obey the same private-network policy as source pulls.
+	req.AllowPrivate = settings.AllowPrivateSources
 	result, err := s.Importer.Preview(ctx, req)
 	if err != nil {
 		diags := diagnosticsFromError(err)
@@ -308,7 +317,7 @@ func (s *Service) TestGroup(ctx context.Context, routingID string, in GroupTestI
 	}
 	ctx, cancel := s.operationContext(ctx)
 	defer cancel()
-	sources, _, diags, err := s.loadProfileSources(ctx, profile)
+	sources, sourceDefinitions, _, diags, err := s.loadProfileSources(ctx, profile)
 	if err != nil {
 		return GroupTestResult{}, err
 	}
@@ -316,10 +325,11 @@ func (s *Service) TestGroup(ctx context.Context, routingID string, in GroupTestI
 		return GroupTestResult{}, diagnosticFailure("GEN_FAILED", "sources could not be resolved", diags)
 	}
 	result, err := s.GroupTester.TestGroup(ctx, GroupTestRequest{
-		Profile: profile,
-		Routing: routing,
-		Sources: sources,
-		Group:   in.Group,
+		Profile:           profile,
+		Routing:           routing,
+		Sources:           sources,
+		SourceDefinitions: sourceDefinitions,
+		Group:             in.Group,
 	})
 	if err != nil {
 		diags := diagnosticsFromError(err)

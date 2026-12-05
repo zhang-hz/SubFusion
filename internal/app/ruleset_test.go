@@ -216,6 +216,15 @@ func TestImportPreviewAndCommit(t *testing.T) {
 	if preview.ImportID == nil || preview.Routing.Model == "" || preview.Routing.Counts.Groups != 1 {
 		t.Fatalf("preview = %+v", preview)
 	}
+	// Remote import URLs inherit the instance-wide private-network policy.
+	env.seedSettings(t, func(settings *domain.Settings) { settings.AllowPrivateSources = true })
+	if _, err := env.service.PreviewImport(ctx, ImportRequest{Entry: "main.ini"}); err != nil {
+		t.Fatalf("PreviewImport with allow-private: %v", err)
+	}
+	importer := env.service.Importer.(*fakeImporter)
+	if !importer.last.AllowPrivate {
+		t.Fatalf("allow_private_sources was not propagated to the importer: %+v", importer.last)
+	}
 	created, err := env.service.CreateRouting(ctx, RoutingCreateInput{ImportID: *preview.ImportID})
 	if err != nil {
 		t.Fatalf("CreateRouting from import: %v", err)

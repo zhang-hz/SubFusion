@@ -78,10 +78,12 @@ func TestRunCommandUsageErrors(t *testing.T) {
 	}
 }
 
-func TestRunCommandsReportMissingWiringExplicitly(t *testing.T) {
+func TestRunCommandsUseRealGenerationCore(t *testing.T) {
 	dir := t.TempDir()
 	entry := filepath.Join(dir, "main.ini")
-	if err := os.WriteFile(entry, []byte("[custom]\n"), 0o600); err != nil {
+	if err := os.WriteFile(entry, []byte("[custom]\n"+
+		"custom_proxy_group=Proxy`select`.*\n"+
+		"enable_rule_generator=false\n"), 0o600); err != nil {
 		t.Fatalf("write entry: %v", err)
 	}
 	bundlePath := filepath.Join(dir, "bundle.yaml")
@@ -110,30 +112,88 @@ profile:
 	if err := os.WriteFile(bundlePath, []byte(bundle), 0o600); err != nil {
 		t.Fatalf("write bundle: %v", err)
 	}
+	routingPath := filepath.Join(dir, "routing.yaml")
 	configPath := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(configPath, []byte("mixed-port: 7890\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("Proxy:\n  - {name: legacy}\n"), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 
-	cases := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"build", []string{"build", "-p", bundlePath, "-o", filepath.Join(dir, "out.yaml")}, "not wired"},
-		{"validate", []string{"validate", "-f", configPath}, "not wired"},
-		{"import-ini", []string{"import-ini", "--entry", entry, "--import-root", dir}, "not wired"},
+	// build runs the real fetch/parse/fusion pipeline: the unreachable source is
+	// a real fetch diagnostic, not a not-wired failure.
+	code, _, stderr := runCLI(t, "build", "-p", bundlePath, "-o", filepath.Join(dir, "out.yaml"))
+	if code != 3 || !strings.Contains(stderr, "SRC_FETCH") {
+		t.Fatalf("build = %d stderr=%q", code, stderr)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, tc.args...)
-			if code != 1 {
-				t.Fatalf("%s exit = %d stdout=%q stderr=%q", tc.name, code, stdout, stderr)
-			}
-			if !strings.Contains(stderr, tc.want) {
-				t.Fatalf("%s stderr = %q, want %q", tc.name, stderr, tc.want)
-			}
-		})
+
+	// validate runs the real internal validator before the mihomo binary.
+	code, _, stderr = runCLI(t, "validate", "-f", configPath)
+	if code != 3 || !strings.Contains(stderr, "CFG_LEGACY_KEY") {
+		t.Fatalf("validate = %d stderr=%q", code, stderr)
+	}
+
+	// import-ini runs the real INI importer and writes a native routing model.
+	code, stdout, stderr := runCLI(t, "import-ini", "--entry", entry, "--import-root", dir, "-o", routingPath)
+	if code != 0 || !strings.Contains(stdout, "wrote") {
+		t.Fatalf("import-ini = %d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	model, err := os.ReadFile(routingPath)
+	if err != nil {
+		t.Fatalf("read routing output: %v", err)
+	}
+	if !strings.Contains(string(model), "version: 1") || !strings.Contains(string(model), "Proxy") {
+		t.Fatalf("routing output = %q", model)
+	}
+}
+
+func TestRunBuildInlineBundle(t *testing.T) {
+	dir := t.TempDir()
+	bundlePath := filepath.Join(dir, "bundle.yaml")
+	bundle := `version: 1
+kind: bundle
+sources:
+  - version: 1
+    id: vpn1
+    name: VPN1
+    format: yaml
+    content: |
+      proxies:
+        - {name: "香港 01", type: anytls, server: node.example.test, port: 443}
+routings:
+  - id: rt
+    model: |
+      version: 1
+      groups:
+        - name: Proxy
+          type: select
+          members:
+            - {all: true}
+      rules:
+        - "MATCH,Proxy"
+profile:
+  version: 1
+  id: build
+  name: build
+  source_ids: [vpn1]
+  routing_id: rt
+  output:
+    mode: inline
+`
+	if err := os.WriteFile(bundlePath, []byte(bundle), 0o600); err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+	outputPath := filepath.Join(dir, "config.yaml")
+	code, stdout, stderr := runCLI(t, "build", "-p", bundlePath, "-o", outputPath)
+	if code != 0 || !strings.Contains(stdout, "wrote") {
+		t.Fatalf("build = %d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	config, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	for _, fragment := range []string{"proxies:", "[VPN1] 香港 01", "proxy-groups:", "MATCH,Proxy"} {
+		if !strings.Contains(string(config), fragment) {
+			t.Fatalf("config does not contain %q:\n%s", fragment, config)
+		}
 	}
 }
 

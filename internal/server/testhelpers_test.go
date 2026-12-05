@@ -321,14 +321,14 @@ type fakeParser struct {
 	err error
 }
 
-func (p *fakeParser) Parse(_ context.Context, _ []byte) (app.ParsedSource, error) {
+func (p *fakeParser) Parse(_ context.Context, src domain.Source, _ []byte) (app.ParsedSource, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.err != nil {
 		return app.ParsedSource{}, p.err
 	}
 	return app.ParsedSource{
-		Snapshot: domain.SourceSnapshot{Nodes: []domain.Node{{Raw: map[string]any{"name": "a", "type": "anytls", "server": "node.a.test"}}}},
+		Snapshot: domain.SourceSnapshot{SourceID: src.ID, Nodes: []domain.Node{{Raw: map[string]any{"name": "a", "type": "anytls", "server": "node.a.test"}}}},
 		Nodes:    app.NodeSummary{Total: 1, Types: map[string]int{"anytls": 1}},
 		Domains:  []string{"node.a.test"},
 		Resolver: app.ResolverSummary{Servers: []string{"udp://127.0.0.1:7874"}, Origin: "self-deref"},

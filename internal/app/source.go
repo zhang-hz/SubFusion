@@ -441,7 +441,7 @@ func (s *Service) loadSource(ctx context.Context, src domain.Source, settings do
 					diags = append(diags, warnDiagnostic("SRC_FETCH_CACHE", domain.ScopeSource, "source "+src.ID+" fetch failed; using cached content: "+fetchErr.Error()))
 					update(domain.FetchStatusStale, fetchErr.Error(), cache.ETag, cache.LastModified, &cache.FetchedAt)
 				} else {
-					diags = append(diags, errDiagnostic("SRC_FETCH", domain.ScopeSource, "source "+src.ID+" fetch failed: "+fetchErr.Error()))
+					diags = append(diags, fetchFailureDiagnostics(src.ID, fetchErr)...)
 					update(domain.FetchStatusError, fetchErr.Error(), "", "", nil)
 					return nil, false, diags, nil
 				}
@@ -481,27 +481,52 @@ func (s *Service) loadSource(ctx context.Context, src domain.Source, settings do
 			}
 		}
 	}
-	parsed, parseErr := s.Parser.Parse(ctx, content)
+	parsed, parseErr := s.Parser.Parse(ctx, src, content)
 	if parseErr != nil {
-		diags = append(diags, errDiagnostic("SRC_PARSE", domain.ScopeSource, "source "+src.ID+" could not be parsed: "+parseErr.Error()))
+		diags = append(diags, parseFailureDiagnostics(src.ID, parseErr)...)
 		update(domain.FetchStatusError, parseErr.Error(), src.ETag, src.LastModified, src.LastFetchedAt)
 		return nil, stale, diags, nil
 	}
+	// Parser warnings (ignored legacy sections, ignored proxy-providers, hosts
+	// derivation notes) travel with the run so previews and source tests report
+	// the same non-blocking findings as generation.
+	diags = append(diags, parsed.Snapshot.Diagnostics...)
 	if src.LastStatus == "" {
 		src.LastStatus = domain.FetchStatusNever
 	}
 	return &parsed, stale, diags, nil
 }
 
+// fetchFailureDiagnostics returns the structured diagnostics of a failed pull,
+// falling back to one SRC_FETCH diagnostic for opaque transport errors.
+func fetchFailureDiagnostics(sourceID string, err error) domain.Diagnostics {
+	if diags := diagnosticsFromError(err); len(diags) > 0 {
+		return diags
+	}
+	return domain.Diagnostics{errDiagnostic("SRC_FETCH", domain.ScopeSource, "source "+sourceID+" fetch failed: "+err.Error())}
+}
+
+// parseFailureDiagnostics returns the structured diagnostics of a failed parse,
+// falling back to one SRC_PARSE diagnostic for opaque parser errors.
+func parseFailureDiagnostics(sourceID string, err error) domain.Diagnostics {
+	if diags := diagnosticsFromError(err); len(diags) > 0 {
+		return diags
+	}
+	return domain.Diagnostics{errDiagnostic("SRC_PARSE", domain.ScopeSource, "source "+sourceID+" could not be parsed: "+err.Error())}
+}
+
 // loadProfileSources resolves the enabled sources of a profile in profile
 // order, reporting per-source diagnostics and whether cached content was used.
-func (s *Service) loadProfileSources(ctx context.Context, profile domain.Profile) ([]domain.SourceSnapshot, bool, domain.Diagnostics, error) {
+// The stored source definitions are returned alongside the parsed snapshots
+// because the generation stages need their prefix, filters and hosts policy.
+func (s *Service) loadProfileSources(ctx context.Context, profile domain.Profile) ([]domain.SourceSnapshot, map[string]domain.Source, bool, domain.Diagnostics, error) {
 	settings, err := s.settingsSnapshot(ctx)
 	if err != nil {
-		return nil, false, nil, err
+		return nil, nil, false, nil, err
 	}
 	diags := domain.Diagnostics{}
 	snapshots := make([]domain.SourceSnapshot, 0, len(profile.SourceIDs))
+	definitions := make(map[string]domain.Source, len(profile.SourceIDs))
 	stale := false
 	for _, sourceID := range profile.SourceIDs {
 		src, err := s.Store.GetSource(ctx, sourceID)
@@ -510,14 +535,14 @@ func (s *Service) loadProfileSources(ctx context.Context, profile domain.Profile
 				diags = append(diags, errDiagnostic("SRC_MISSING", domain.ScopeSource, "profile references missing source "+sourceID))
 				continue
 			}
-			return nil, false, nil, err
+			return nil, nil, false, nil, err
 		}
 		if !src.Enabled {
 			continue
 		}
 		parsed, sourceStale, sourceDiags, err := s.loadSource(ctx, src, settings, true)
 		if err != nil {
-			return nil, false, nil, err
+			return nil, nil, false, nil, err
 		}
 		diags = append(diags, sourceDiags...)
 		if parsed == nil {
@@ -531,8 +556,9 @@ func (s *Service) loadProfileSources(ctx context.Context, profile domain.Profile
 			snapshot.SourceID = src.ID
 		}
 		snapshots = append(snapshots, snapshot)
+		definitions[src.ID] = src
 	}
-	return snapshots, stale, diags, nil
+	return snapshots, definitions, stale, diags, nil
 }
 
 // mergedFetchHeaders builds the effective request headers: default UA and

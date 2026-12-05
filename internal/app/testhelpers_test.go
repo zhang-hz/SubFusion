@@ -182,7 +182,7 @@ type fakeParser struct {
 
 func newFakeParser() *fakeParser { return &fakeParser{} }
 
-func (p *fakeParser) Parse(_ context.Context, content []byte) (ParsedSource, error) {
+func (p *fakeParser) Parse(_ context.Context, src domain.Source, _ []byte) (ParsedSource, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls++
@@ -194,6 +194,7 @@ func (p *fakeParser) Parse(_ context.Context, content []byte) (ParsedSource, err
 	}
 	return ParsedSource{
 		Snapshot: domain.SourceSnapshot{
+			SourceID:        src.ID,
 			Nodes:           []domain.Node{node("a"), node("b")},
 			Hosts:           domain.Hosts{"node.a.test": "127.0.0.1"},
 			IgnoredSections: []string{"rules"},
@@ -287,10 +288,12 @@ type fakeImporter struct {
 	result ImportResult
 	err    error
 	calls  int
+	last   ImportRequest
 }
 
-func (i *fakeImporter) Preview(_ context.Context, _ ImportRequest) (ImportResult, error) {
+func (i *fakeImporter) Preview(_ context.Context, req ImportRequest) (ImportResult, error) {
 	i.calls++
+	i.last = req
 	if i.err != nil {
 		return ImportResult{}, i.err
 	}

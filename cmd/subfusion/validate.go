@@ -36,16 +36,18 @@ func runValidate(args []string, stdout, stderr io.Writer, _ []string) int {
 	if configPath == "" {
 		return usageError(stderr, "validate", "-f is required")
 	}
-	// The paths are forwarded to the real validator adapter during integration.
-	_ = mihomoPath
-	_ = geodataDir
+	if mihomoPath == "" {
+		mihomoPath = domain.DefaultSettings().MihomoBinary
+	}
 
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "subfusion validate: read %s: %v\n", configPath, err)
 		return exitNotFound
 	}
-	builder := app.NewBuilder(app.BuildDeps{})
+	builder := app.NewBuilder(app.BuildDeps{
+		Validator: app.NewValidator(mihomoPath, geodataDir, "", 0),
+	})
 	result, err := builder.Validate(context.Background(), app.Candidate{
 		Config:     data,
 		OutputMode: domain.OutputModeInline,

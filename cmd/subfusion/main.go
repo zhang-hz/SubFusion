@@ -31,7 +31,7 @@ const usage = `SubFusion — fuse airport mihomo configurations with user routin
 
 Usage:
   subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]
-  subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--public-base-url url]
+  subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--geodata dir] [--public-base-url url]
   subfusion validate -f config.yaml [--mihomo path] [--geodata dir]
   subfusion import-ini --entry main.ini [--layer overrides.ini]... [--file path=local.ini]... [--zip bundle.zip] [--url URL]... [--import-root dir] [-o routing.yaml]
   subfusion admin set-password [--data-dir dir]
@@ -52,7 +52,7 @@ type command struct {
 
 var commands = []command{
 	{"serve", "subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]", runServe},
-	{"build", "subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--public-base-url url] [--json]", runBuild},
+	{"build", "subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--geodata dir] [--public-base-url url] [--json]", runBuild},
 	{"validate", "subfusion validate -f config.yaml [--mihomo path] [--geodata dir] [--json]", runValidate},
 	{"import-ini", "subfusion import-ini --entry main.ini [-o routing.yaml] [--json]", runImportINI},
 	{"admin", "subfusion admin set-password [--data-dir dir] [--json]", runAdmin},
@@ -161,14 +161,21 @@ func serve(startup config.App, logger *slog.Logger) error {
 		logger.Warn("static web directory is unavailable; admin UI disabled", "web_dir", startup.WebDir)
 	}
 	authService := auth.New(database)
-	service, err := app.New(app.Deps{Store: database, Auth: authService})
+	service, err := app.New(app.Deps{
+		Store:         database,
+		Auth:          authService,
+		Fetcher:       app.NewStoreFetcher(database),
+		Parser:        app.NewSourceParser(),
+		Generator:     app.NewFusionGenerator(),
+		Validator:     app.NewSettingsValidator(database, paths.tmp),
+		Importer:      app.NewLegacyINIImporter(),
+		GroupTester:   app.NewGroupTester(),
+		RoutingParser: app.NewRoutingParser(),
+	})
 	if err != nil {
 		return err
 	}
-	// Real fusion/validate/source/legacyini wiring belongs to the integration
-	// step: without it, preview/refresh/source test/import are explicit
-	// unavailable errors rather than fabricated results.
-	logger.Warn("generation seams are not wired; preview/refresh/source test/INI import are unavailable")
+	logger.Info("generation pipeline wired", "data_dir", startup.DataDir)
 
 	srv := &server.Server{WebDir: startup.WebDir, Logger: logger, App: service, Auth: authService}
 	httpServer := &http.Server{

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"subfusion/internal/app"
+	"subfusion/internal/domain"
 )
 
 // runBuild implements `subfusion build`: it reads one strict bundle, runs the
@@ -22,6 +23,7 @@ func runBuild(args []string, stdout, stderr io.Writer, _ []string) int {
 		bundlePath    string
 		outputPath    string
 		mihomoPath    string
+		geodataDir    string
 		publicBaseURL string
 		validate      bool
 		jsonOutput    bool
@@ -29,6 +31,7 @@ func runBuild(args []string, stdout, stderr io.Writer, _ []string) int {
 	fs.StringVar(&bundlePath, "p", "", "bundle input file")
 	fs.StringVar(&outputPath, "o", "", "output configuration file")
 	fs.StringVar(&mihomoPath, "mihomo", "", "mihomo binary used by --validate")
+	fs.StringVar(&geodataDir, "geodata", "", "geodata directory used by --validate")
 	fs.StringVar(&publicBaseURL, "public-base-url", "", "public base URL for provider mode")
 	fs.BoolVar(&validate, "validate", false, "run internal and mihomo validation")
 	fs.BoolVar(&jsonOutput, "json", false, "machine-readable output")
@@ -41,9 +44,9 @@ func runBuild(args []string, stdout, stderr io.Writer, _ []string) int {
 	if bundlePath == "" || outputPath == "" {
 		return usageError(stderr, "build", "-p and -o are required")
 	}
-	// mihomoPath is forwarded to the real validator adapter during integration;
-	// the seam has no binary path today, so it is validated only when wired.
-	_ = mihomoPath
+	if mihomoPath == "" {
+		mihomoPath = domain.DefaultSettings().MihomoBinary
+	}
 
 	data, err := os.ReadFile(bundlePath)
 	if err != nil {
@@ -60,7 +63,13 @@ func runBuild(args []string, stdout, stderr io.Writer, _ []string) int {
 		fmt.Fprintf(stderr, "subfusion build: %v\n", err)
 		return exitValidation
 	}
-	builder := app.NewBuilder(app.BuildDeps{})
+	builder := app.NewBuilder(app.BuildDeps{
+		Fetcher:       app.NewSourceFetcher(),
+		Parser:        app.NewSourceParser(),
+		Generator:     app.NewFusionGenerator(),
+		Validator:     app.NewValidator(mihomoPath, geodataDir, "", 0),
+		RoutingParser: app.NewRoutingParser(),
+	})
 	result, err := builder.Build(context.Background(), request)
 	if err != nil {
 		printFailure(stderr, "subfusion build", err)

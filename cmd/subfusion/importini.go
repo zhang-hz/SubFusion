@@ -111,7 +111,7 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 		request.Zip = content
 	}
 
-	preview, err := app.ImportINI(context.Background(), nil, request)
+	preview, err := app.ImportINI(context.Background(), app.NewLegacyINIImporter(), request)
 	if err != nil {
 		printFailure(stderr, "subfusion import-ini", err)
 		return exitCodeFor(err)

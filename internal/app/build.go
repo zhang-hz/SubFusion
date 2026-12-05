@@ -81,6 +81,7 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (BuildResult, err
 		return BuildResult{}, unavailable("PARSER_UNAVAILABLE", "source parser is not wired")
 	}
 	sources := make([]domain.SourceSnapshot, 0, len(req.Sources))
+	definitions := make(map[string]domain.Source, len(req.Sources))
 	for _, src := range req.Sources {
 		snapshot, sourceDiags, err := b.loadSource(ctx, src)
 		if err != nil {
@@ -89,6 +90,7 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (BuildResult, err
 		diags = append(diags, sourceDiags...)
 		if snapshot != nil {
 			sources = append(sources, *snapshot)
+			definitions[src.ID] = src
 		}
 	}
 	rulesets, rulesetDiags, err := b.loadRulesets(ctx, routing)
@@ -113,16 +115,18 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (BuildResult, err
 		return publicProviderURL(req.PublicBaseURL, req.Profile.ID, generation, sourceID, domain.SubscriptionToken(req.Token))
 	}
 	result, genErr := b.deps.Generator.Generate(ctx, GenerateRequest{
-		Generation:      generation,
-		Profile:         req.Profile,
-		Sources:         sources,
-		Routing:         routing,
-		BaseYAML:        req.Profile.BaseYAML,
-		OutputMode:      req.Profile.OutputMode,
-		ProviderOptions: req.Profile.ProviderOptions,
-		Rulesets:        rulesets,
-		PublicBaseURL:   req.PublicBaseURL,
-		ProviderURL:     providerURL,
+		Generation:        generation,
+		Profile:           req.Profile,
+		Sources:           sources,
+		SourceDefinitions: definitions,
+		Routing:           routing,
+		BaseYAML:          req.Profile.BaseYAML,
+		OutputMode:        req.Profile.OutputMode,
+		ProviderOptions:   req.Profile.ProviderOptions,
+		Rulesets:          rulesets,
+		PublicBaseURL:     req.PublicBaseURL,
+		ProviderURL:       providerURL,
+		SubscriptionToken: domain.SubscriptionToken(req.Token),
 	})
 	if genErr != nil {
 		if ctx.Err() != nil {
@@ -177,8 +181,9 @@ func (b *Builder) loadSource(ctx context.Context, src domain.Source) (*domain.So
 			Headers: src.Headers,
 			Timeout: time.Duration(src.TimeoutMS) * time.Millisecond,
 		})
+		diags = append(diags, result.Warnings...)
 		if err != nil {
-			diags = append(diags, errDiagnostic("SRC_FETCH", domain.ScopeSource, "source "+src.ID+" fetch failed: "+err.Error()))
+			diags = append(diags, fetchFailureDiagnostics(src.ID, err)...)
 			return nil, diags, nil
 		}
 		if len(result.Content) == 0 {
@@ -187,15 +192,16 @@ func (b *Builder) loadSource(ctx context.Context, src domain.Source) (*domain.So
 		}
 		content = result.Content
 	}
-	parsed, err := b.deps.Parser.Parse(ctx, content)
+	parsed, err := b.deps.Parser.Parse(ctx, src, content)
 	if err != nil {
-		diags = append(diags, errDiagnostic("SRC_PARSE", domain.ScopeSource, "source "+src.ID+" could not be parsed: "+err.Error()))
+		diags = append(diags, parseFailureDiagnostics(src.ID, err)...)
 		return nil, diags, nil
 	}
 	snapshot := parsed.Snapshot
 	if snapshot.SourceID == "" {
 		snapshot.SourceID = src.ID
 	}
+	diags = append(diags, snapshot.Diagnostics...)
 	return &snapshot, diags, nil
 }
 
@@ -215,8 +221,9 @@ func (b *Builder) loadRulesets(ctx context.Context, routing domain.Routing) (map
 			continue
 		}
 		result, err := b.deps.Fetcher.Fetch(ctx, FetchRequest{URL: rawURL})
+		diags = append(diags, result.Warnings...)
 		if err != nil {
-			diags = append(diags, errDiagnostic("RULESET_FETCH", domain.ScopeRuleset, "ruleset "+rulesetID+" fetch failed: "+err.Error()))
+			diags = append(diags, fetchFailureDiagnostics(rulesetID, err)...)
 			continue
 		}
 		if len(result.Content) == 0 {

@@ -43,27 +43,37 @@ type FetchResult struct {
 }
 
 // Parser parses one source body into a source snapshot plus the source-test
-// summary. It never touches storage or the network.
+// summary. The source definition carries the format selector and the source id
+// the snapshot must retain, so a source test and a generation run parse the same
+// content identically. It never touches storage or the network.
 type Parser interface {
-	Parse(ctx context.Context, content []byte) (ParsedSource, error)
+	Parse(ctx context.Context, source domain.Source, content []byte) (ParsedSource, error)
 }
 
 // GenerateRequest is the complete, read-only input of one fusion run. app
 // resolves profile, sources, routing, base and approved ruleset content;
 // generation itself stays a pure function of this request.
 type GenerateRequest struct {
-	Generation      domain.Generation
-	Profile         domain.Profile
-	Sources         []domain.SourceSnapshot
-	Routing         domain.Routing
-	BaseYAML        string
-	OutputMode      domain.OutputMode
-	ProviderOptions domain.ProviderOptions
-	Rulesets        map[string][]byte
-	PublicBaseURL   string
+	Generation domain.Generation
+	Profile    domain.Profile
+	// Sources are the parsed snapshots in profile source order.
+	Sources []domain.SourceSnapshot
+	// SourceDefinitions carries the stored source metadata (prefix, filters,
+	// hosts policy) keyed by source id; the generation stages need it because a
+	// snapshot carries only parsed content.
+	SourceDefinitions map[string]domain.Source
+	Routing           domain.Routing
+	BaseYAML          string
+	OutputMode        domain.OutputMode
+	ProviderOptions   domain.ProviderOptions
+	Rulesets          map[string][]byte
+	PublicBaseURL     string
 	// ProviderURL builds the public provider URL of one source for this
 	// generation. It is empty in inline mode.
 	ProviderURL func(sourceID string) string
+	// SubscriptionToken is the global token appended to generated provider
+	// URLs when ProviderURL does not already carry it.
+	SubscriptionToken domain.SubscriptionToken
 }
 
 // GenerateResult is one generated candidate plus its diagnostics.
@@ -117,6 +127,9 @@ type ImportRequest struct {
 	Zip        []byte
 	URLs       []string
 	ImportRoot string
+	// AllowPrivate relaxes the remote-fetch SSRF policy for import URLs. It is
+	// filled from the allow_private_sources setting by the use case.
+	AllowPrivate bool
 }
 
 // ImportResult is the converted native routing plus import metadata. Tree and
@@ -140,7 +153,10 @@ type GroupTestRequest struct {
 	Profile domain.Profile
 	Routing domain.Routing
 	Sources []domain.SourceSnapshot
-	Group   string
+	// SourceDefinitions supplies the per-source prefix/filter metadata the node
+	// pipeline needs to build the same pool generation would use.
+	SourceDefinitions map[string]domain.Source
+	Group             string
 }
 
 // GroupTester expands one routing group against a profile's node pool without
