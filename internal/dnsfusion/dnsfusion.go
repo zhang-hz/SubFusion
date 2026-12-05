@@ -47,8 +47,12 @@ const (
 	// CodePolicyKeyIgnored is a warning for geosite:/rule-set: policy keys that
 	// cannot be evaluated while deriving a concrete resolver.
 	CodePolicyKeyIgnored domain.DiagnosticCode = "DNS_POLICY_KEY_IGNORED"
-	// CodePolicyMiss is a warning for a node domain that misses the source
-	// policy and falls back to nameserver.
+	// CodePolicyMiss is an aggregated warning: a source that configures a
+	// nameserver-policy matched none of its node domains, so those domains fall
+	// back to the source nameserver. One warning per source and derivation step
+	// carries the domain count, a bounded sample and the source resolver. A
+	// source without a nameserver-policy falls back silently because that is the
+	// documented normal derivation.
 	CodePolicyMiss domain.DiagnosticCode = "DNS_POLICY_MISS"
 	// CodeBasePolicyPriority is a warning for a source mapping masked by an
 	// existing base policy entry.
@@ -208,8 +212,10 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 
 		scopeAcc := newSourceScope(src.SourceID)
 		fallbacks := 0
+		var misses []policyMiss
 		for _, cand := range candidates {
 			res := sd.resolve(cand.domain)
+			misses = append(misses, res.misses...)
 			row := MatrixRow{
 				SourceID:  src.SourceID,
 				Node:      cand.node,
@@ -242,6 +248,7 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 				u.servers = append(u.servers, res.servers)
 			}
 		}
+		diags = append(diags, aggregatePolicyMisses(src.SourceID, misses)...)
 		if fallbacks > 0 {
 			diags = append(diags, warning(CodeNoResolver,
 				fmt.Sprintf("source %q contributes no dedicated DNS resolver for %d node domain(s); they fall back to the base resolver", src.SourceID, fallbacks)))

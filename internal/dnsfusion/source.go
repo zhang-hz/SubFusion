@@ -106,6 +106,31 @@ type resolveWarning struct {
 	message string
 }
 
+// policyMissReason identifies the derivation step whose nameserver-policy
+// lookup matched none of the source node domains.
+type policyMissReason string
+
+const (
+	// policyMissSelfDeref is a proxy-server-nameserver entry pointing at the
+	// source's own listener that had to fall back to nameserver because
+	// nameserver-policy has no matching key.
+	policyMissSelfDeref policyMissReason = "self-listen dereference"
+	// policyMissNameserverFallback is the direct nameserver-policy lookup that
+	// found no matching key and fell through to nameserver.
+	policyMissNameserverFallback policyMissReason = "nameserver-policy lookup"
+)
+
+// policyMiss is one node domain that did not match the source nameserver-policy
+// during one derivation step. Misses are recorded instead of emitted so the
+// planner can aggregate them per source into one warning instead of one
+// warning per node domain. servers is the fallback resolver actually derived
+// for that domain, which may be a filtered subset of the source nameserver.
+type policyMiss struct {
+	domain  string
+	reason  policyMissReason
+	servers []string
+}
+
 // resolveResult is the effective resolver of one node domain in one source.
 type resolveResult struct {
 	servers   []string
@@ -113,6 +138,17 @@ type resolveResult struct {
 	policyKey string
 	fallback  bool
 	warnings  []resolveWarning
+	misses    []policyMiss
+}
+
+// derefResult is the expansion of one resolver entry list: self-listen entries
+// are replaced by their nameserver-policy hit or by nameserver.
+type derefResult struct {
+	servers   []string
+	usedSelf  bool
+	policyKey string
+	warnings  []resolveWarning
+	misses    []policyMiss
 }
 
 // resolve derives the effective resolver of one node domain following the
@@ -127,16 +163,18 @@ func (s *sourceDNS) resolve(domainName string) resolveResult {
 	// 1. proxy-server-nameserver-policy (only effective with a non-empty list).
 	if len(s.psnPolicy) > 0 && len(s.psn) > 0 {
 		if hit, ok := matchPolicy(domainName, s.psnPolicy); ok {
-			servers, usedSelf, policyKey, warnings := s.deref(domainName, hit.servers, 0)
-			if len(servers) > 0 {
+			deref := s.deref(domainName, hit.servers, 0)
+			if len(deref.servers) > 0 {
 				origin := domain.ResolverOriginProxyServerNameserver
-				if usedSelf {
+				if deref.usedSelf {
 					origin = domain.ResolverOriginSelfDeref
 				}
+				policyKey := deref.policyKey
 				if policyKey == "" {
 					policyKey = hit.key
 				}
-				return resolveResult{servers: servers, origin: origin, policyKey: policyKey, warnings: warnings}
+				return resolveResult{servers: deref.servers, origin: origin, policyKey: policyKey,
+					warnings: deref.warnings, misses: deref.misses}
 			}
 		}
 	}
@@ -144,46 +182,52 @@ func (s *sourceDNS) resolve(domainName string) resolveResult {
 	// 2. proxy-server-nameserver, dereferencing entries that point at the
 	// source's own DNS listener.
 	if len(s.psn) > 0 {
-		servers, usedSelf, policyKey, warnings := s.deref(domainName, s.psn, 0)
-		if len(servers) > 0 {
+		deref := s.deref(domainName, s.psn, 0)
+		if len(deref.servers) > 0 {
 			origin := domain.ResolverOriginProxyServerNameserver
-			if usedSelf {
+			if deref.usedSelf {
 				origin = domain.ResolverOriginSelfDeref
 			}
-			return resolveResult{servers: servers, origin: origin, policyKey: policyKey, warnings: warnings}
+			return resolveResult{servers: deref.servers, origin: origin, policyKey: deref.policyKey,
+				warnings: deref.warnings, misses: deref.misses}
 		}
 	}
 
 	// 3. nameserver-policy.
 	if len(s.nameserverPolicy) > 0 {
 		if hit, ok := matchPolicy(domainName, s.nameserverPolicy); ok {
-			servers, usedSelf, _, warnings := s.deref(domainName, hit.servers, 0)
-			if len(servers) > 0 {
+			deref := s.deref(domainName, hit.servers, 0)
+			if len(deref.servers) > 0 {
 				origin := domain.ResolverOriginNameserverPolicy
-				if usedSelf {
+				if deref.usedSelf {
 					origin = domain.ResolverOriginSelfDeref
 				}
-				return resolveResult{servers: servers, origin: origin, policyKey: hit.key, warnings: warnings}
+				return resolveResult{servers: deref.servers, origin: origin, policyKey: hit.key,
+					warnings: deref.warnings, misses: deref.misses}
 			}
 		} else if len(s.nameserver) > 0 {
 			// The policy exists but none of its exact/suffix keys matched; the
-			// documented fallback is nameserver with a warning.
-			servers, _, _, warnings := s.deref(domainName, s.nameserver, 0)
-			if len(servers) > 0 {
-				warnings = append(warnings, resolveWarning{
-					code:    CodePolicyMiss,
-					message: fmt.Sprintf("source %q node domain %q misses every evaluable nameserver-policy key; falling back to nameserver", s.sourceID, domainName),
-				})
-				return resolveResult{servers: servers, origin: domain.ResolverOriginNameserver, warnings: warnings}
+			// documented fallback is nameserver. The miss is aggregated later
+			// instead of warning per node domain.
+			deref := s.deref(domainName, s.nameserver, 0)
+			if len(deref.servers) > 0 {
+				// The outer fallback is the effective derivation step, so its
+				// miss is recorded before any nested dereference misses.
+				misses := append([]policyMiss{{
+					domain: domainName, reason: policyMissNameserverFallback, servers: deref.servers,
+				}}, deref.misses...)
+				return resolveResult{servers: deref.servers, origin: domain.ResolverOriginNameserver,
+					warnings: deref.warnings, misses: misses}
 			}
 		}
 	}
 
 	// 4. nameserver.
 	if len(s.nameserver) > 0 {
-		servers, _, _, warnings := s.deref(domainName, s.nameserver, 0)
-		if len(servers) > 0 {
-			return resolveResult{servers: servers, origin: domain.ResolverOriginNameserver, warnings: warnings}
+		deref := s.deref(domainName, s.nameserver, 0)
+		if len(deref.servers) > 0 {
+			return resolveResult{servers: deref.servers, origin: domain.ResolverOriginNameserver,
+				warnings: deref.warnings, misses: deref.misses}
 		}
 	}
 
@@ -194,55 +238,62 @@ func (s *sourceDNS) resolve(domainName string) resolveResult {
 // listener are replaced by the nameserver-policy hit of the domain, or by the
 // source nameserver when the policy misses. The listener address itself is
 // never returned.
-func (s *sourceDNS) deref(domainName string, entries []string, depth int) (servers []string, usedSelf bool, policyKey string, warnings []resolveWarning) {
+//
+// A nameserver-policy miss is only recorded when the source actually configures
+// a nameserver-policy: without one, falling back to nameserver is the normal
+// documented derivation and produces no warning.
+func (s *sourceDNS) deref(domainName string, entries []string, depth int) derefResult {
+	var result derefResult
 	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
 		if !s.isSelfListen(entry) {
-			servers = appendUnique(servers, entry)
+			result.servers = appendUnique(result.servers, entry)
 			continue
 		}
-		usedSelf = true
+		result.usedSelf = true
 		if depth >= maxDerefDepth {
-			warnings = append(warnings, resolveWarning{
+			result.warnings = append(result.warnings, resolveWarning{
 				code:    CodeSelfDerefLoop,
 				message: fmt.Sprintf("source %q self-listen dereference for node domain %q exceeds %d levels", s.sourceID, domainName, maxDerefDepth),
 			})
 			continue
 		}
-		if hit, ok := matchPolicy(domainName, s.nameserverPolicy); ok {
-			if policyKey == "" {
-				policyKey = hit.key
+		hit, matched := matchPolicy(domainName, s.nameserverPolicy)
+		fallback := s.withoutSelfListen(s.nameserver)
+		if matched {
+			if result.policyKey == "" {
+				result.policyKey = hit.key
 			}
-			inner, innerSelf, innerKey, innerWarnings := s.deref(domainName, hit.servers, depth+1)
-			usedSelf = usedSelf || innerSelf
-			if policyKey == "" {
-				policyKey = innerKey
+			inner := s.deref(domainName, hit.servers, depth+1)
+			result.usedSelf = result.usedSelf || inner.usedSelf
+			if result.policyKey == "" {
+				result.policyKey = inner.policyKey
 			}
-			warnings = append(warnings, innerWarnings...)
-			if len(inner) > 0 {
-				servers = appendUnique(servers, inner...)
+			result.warnings = append(result.warnings, inner.warnings...)
+			result.misses = append(result.misses, inner.misses...)
+			if len(inner.servers) > 0 {
+				result.servers = appendUnique(result.servers, inner.servers...)
 				continue
 			}
-		} else {
-			warnings = append(warnings, resolveWarning{
-				code:    CodePolicyMiss,
-				message: fmt.Sprintf("source %q self-listen dereference for node domain %q misses nameserver-policy; falling back to nameserver", s.sourceID, domainName),
-			})
 		}
-		fallback := s.withoutSelfListen(s.nameserver)
 		if len(fallback) == 0 {
-			warnings = append(warnings, resolveWarning{
+			result.warnings = append(result.warnings, resolveWarning{
 				code:    CodeSelfDerefLoop,
 				message: fmt.Sprintf("source %q self-listen entry for node domain %q has no nameserver fallback", s.sourceID, domainName),
 			})
 			continue
 		}
-		servers = appendUnique(servers, fallback...)
+		if !matched && len(s.nameserverPolicy) > 0 {
+			result.misses = append(result.misses, policyMiss{
+				domain: domainName, reason: policyMissSelfDeref, servers: fallback,
+			})
+		}
+		result.servers = appendUnique(result.servers, fallback...)
 	}
-	return servers, usedSelf, policyKey, warnings
+	return result
 }
 
 // withoutSelfListen drops entries that would loop back into the listener.

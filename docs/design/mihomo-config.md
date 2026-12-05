@@ -183,7 +183,7 @@ fragment/参数：
 - 源 `dns` 只用于推导节点域名解析器；源常规 DNS 不进入最终配置。
 - 推导只读显式字段：`proxy-server-nameserver` → 自身监听解引用 → `nameserver-policy` → `nameserver`；不替源补默认值。
 - 自身监听解引用：`proxy-server-nameserver` 条目指向源 `dns.listen` 的回环/通配地址时，改用源的 `nameserver-policy`/`nameserver`。
-- `nameserver-policy` 的 `geosite:`/`rule-set:` 键无法在导入期求值；节点域名未命中精确键时回落 `nameserver` 并告警。
+- `nameserver-policy` 的 `geosite:`/`rule-set:` 键无法在导入期求值；节点域名未命中可求值键时回落 `nameserver`，每个域名仍生成精确 `proxy-server-nameserver-policy` 条目；未命中按源与推导步骤聚合为一条 `DNS_POLICY_MISS` warning（源未配置 `nameserver-policy` 时静默回落）。
 - Base 的常规 DNS 原样保留；生成阶段写入 `proxy-server-nameserver` 与 policy，并保证前置条件。
 - DNS 服务器 fragment 指向源内组时按引用重写；`#RULES`/`#h3=true`/网卡名保留。
 
@@ -417,7 +417,7 @@ hosts:
 - 节点 `name` 重复允许在解析期存在，由节点管线处理最终命名。
 - 节点字段原样保留；不做类型转换，不丢弃未知字段。
 - 源 `dns` 缺省或关闭时无专用解析器；节点域名回落到 Base 解析器并告警。
-- 源 `dns` 的 `nameserver-policy` 只对精确域名键做匹配；geosite/rule-set 键不求值。
+- 源 `dns` 的 `nameserver-policy` 按精确域名键与 `+./.` 后缀键匹配；geosite/rule-set 键不求值。
 - 源 `hosts` 可配置 `hosts: ignore` 不贡献。
 - 机场源的 `proxy-groups`/`rules` 等不合并；只在测试摘要中显示 ignored。
 

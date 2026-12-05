@@ -3,6 +3,7 @@ package dnsfusion
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -66,6 +67,16 @@ func hasCode(diags domain.Diagnostics, code domain.DiagnosticCode) bool {
 		}
 	}
 	return false
+}
+
+func diagsByCode(diags domain.Diagnostics, code domain.DiagnosticCode) domain.Diagnostics {
+	var out domain.Diagnostics
+	for _, diag := range diags {
+		if diag.Code == code {
+			out = append(out, diag)
+		}
+	}
+	return out
 }
 
 func matrixRow(plan Plan, sourceID, domainName string) (MatrixRow, bool) {
@@ -941,5 +952,263 @@ func TestNameServersUnionKeepsBaseFirst(t *testing.T) {
 	want := []string{"1.1.1.1", "5.5.5.5", "4.4.4.4", "6.6.6.6"}
 	if !reflect.DeepEqual(plan.NameServers, want) {
 		t.Fatalf("name servers = %v, want base entries first %v", plan.NameServers, want)
+	}
+}
+
+func TestPolicyMissAggregatedPerSource(t *testing.T) {
+	// AirportA-like source: the self-listening proxy-server-nameserver dereferences
+	// through a nameserver-policy that only scopes +.ts.net, so no node domain
+	// hits it. Every node domain must still get an exact policy entry pointing
+	// at the source nameserver, and all misses collapse into one warning.
+	sourceNameservers := []string{
+		"https://zone.example.test:8443/dns-query/token-secret",
+		"https://radar.example.test/dns-query",
+	}
+	var raws []map[string]any
+	wantDomains := make([]string, 0, 10)
+	for i := 0; i < 10; i++ {
+		domainName := fmt.Sprintf("fz%02dra.node.example.test", i)
+		wantDomains = append(wantDomains, domainName)
+		raws = append(raws, testNode(fmt.Sprintf("node-%02d", i), domainName))
+	}
+	dns := map[string]any{
+		"enable": true,
+		"listen": "0.0.0.0:7874",
+		// Two self-listen entries record the same miss twice; aggregation must
+		// count domains, not dereference attempts.
+		"proxy-server-nameserver": []any{"udp://127.0.0.1:7874", "udp://localhost:7874"},
+		"nameserver-policy":       map[string]any{"+.ts.net": []any{"100.100.100.100"}},
+		"nameserver":              []any{sourceNameservers[0], sourceNameservers[1]},
+	}
+	in := DNSInput{
+		Sources: []domain.SourceSnapshot{testSnapshot("AirportA", dns, nil, raws...)},
+		Base:    testBase(testBaseDNS(), nil),
+	}
+	plan, diags, err := Planner{}.Plan(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Plan: %v (%+v)", err, diags)
+	}
+	if len(diags) != 1 {
+		t.Fatalf("diagnostics = %+v, want exactly the aggregated warning", diags)
+	}
+	misses := diagsByCode(diags, CodePolicyMiss)
+	if len(misses) != 1 {
+		t.Fatalf("got %d %s warnings, want 1: %+v", len(misses), CodePolicyMiss, diags)
+	}
+	diag := misses[0]
+	if diag.Severity != domain.SeverityWarning || diag.Scope != domain.ScopeDNS {
+		t.Fatalf("diagnostic = %+v, want a DNS warning", diag)
+	}
+	for _, want := range []string{
+		"10 node domain(s)",
+		wantDomains[0],
+		wantDomains[4],
+		"and 5 more",
+		"exact proxy-server-nameserver-policy entry",
+		"documented fallback rather than a DNS scope failure",
+		"https://zone.example.test:8443",
+		"https://radar.example.test",
+	} {
+		if !strings.Contains(diag.Message, want) {
+			t.Fatalf("message %q does not contain %q", diag.Message, want)
+		}
+	}
+	for _, secret := range []string{"token-secret", "dns-query"} {
+		if strings.Contains(diag.Message, secret) || strings.Contains(fmt.Sprint(diag.Location), secret) {
+			t.Fatalf("diagnostic leaks the DoH path %q: %+v", secret, diag)
+		}
+	}
+	if !strings.Contains(diag.Hint, "nameserver-policy") || !strings.Contains(diag.Hint, "suffix") {
+		t.Fatalf("hint = %q, want a nameserver-policy key hint", diag.Hint)
+	}
+	if got := diag.Location["source"]; got != "AirportA" {
+		t.Fatalf("location source = %v, want AirportA", got)
+	}
+	if got := diag.Location["origin"]; got != string(domain.ResolverOriginSelfDeref) {
+		t.Fatalf("location origin = %v, want self-deref", got)
+	}
+	if got := diag.Location["domain_count"]; got != 10 {
+		t.Fatalf("location domain_count = %v, want 10", got)
+	}
+	samples, ok := diag.Location["domains"].([]string)
+	if !ok || len(samples) != 5 || samples[0] != wantDomains[0] || samples[4] != wantDomains[4] {
+		t.Fatalf("location domains = %#v, want the first five samples", diag.Location["domains"])
+	}
+	resolvers, ok := diag.Location["resolvers"].([]string)
+	if !ok || !reflect.DeepEqual(resolvers, []string{"https://zone.example.test:8443", "https://radar.example.test"}) {
+		t.Fatalf("location resolvers = %#v, want the redacted source nameservers", diag.Location["resolvers"])
+	}
+
+	// The generated policy is unchanged: one exact key per node domain, all
+	// pointing at the raw source nameserver entries.
+	if len(plan.Policy) != len(wantDomains) {
+		t.Fatalf("policy = %+v, want %d exact entries", plan.Policy, len(wantDomains))
+	}
+	for i, want := range wantDomains {
+		if plan.Policy[i].Domain != want {
+			t.Fatalf("policy[%d] = %q, want %q", i, plan.Policy[i].Domain, want)
+		}
+		if !reflect.DeepEqual(plan.Policy[i].Servers, sourceNameservers) {
+			t.Fatalf("policy %q servers = %v, want %v", want, plan.Policy[i].Servers, sourceNameservers)
+		}
+	}
+	if !reflect.DeepEqual(plan.NameServers, sourceNameservers) {
+		t.Fatalf("name servers = %v, want %v", plan.NameServers, sourceNameservers)
+	}
+
+	// Every row keeps its resolver derivation and none is marked fallback.
+	if len(plan.Matrix) != len(wantDomains) {
+		t.Fatalf("matrix rows = %d, want %d", len(plan.Matrix), len(wantDomains))
+	}
+	for _, row := range plan.Matrix {
+		if row.Fallback {
+			t.Fatalf("matrix row fallback changed: %+v", row)
+		}
+		if row.Origin != domain.ResolverOriginSelfDeref {
+			t.Fatalf("matrix row origin = %q, want self-deref: %+v", row.Origin, row)
+		}
+	}
+}
+
+func TestPolicyMissSilentWithoutSourcePolicy(t *testing.T) {
+	// Without a nameserver-policy the nameserver fallback is the documented
+	// normal derivation; it must not warn per domain.
+	dns := map[string]any{
+		"enable":                  true,
+		"listen":                  "0.0.0.0:7874",
+		"proxy-server-nameserver": []any{"udp://127.0.0.1:7874"},
+		"nameserver":              []any{"https://doh.a.test/dns-query"},
+	}
+	plan, diags := singleSourcePlan(t, dns, testNode("hk", "node.a.test"), testNode("jp", "node.b.test"))
+	if len(diags) != 0 {
+		t.Fatalf("diagnostics = %+v, want none", diags)
+	}
+	if len(plan.Policy) != 2 {
+		t.Fatalf("policy = %+v, want exact entries for both node domains", plan.Policy)
+	}
+	for _, entry := range plan.Policy {
+		if !reflect.DeepEqual(entry.Servers, []string{"https://doh.a.test/dns-query"}) {
+			t.Fatalf("policy %q servers = %v, want the source nameserver", entry.Domain, entry.Servers)
+		}
+	}
+	for _, row := range plan.Matrix {
+		if row.Fallback || row.Origin != domain.ResolverOriginSelfDeref {
+			t.Fatalf("matrix row = %+v, want a non-fallback self-deref row", row)
+		}
+	}
+}
+
+func TestPolicyMissAggregatedPerSourceAndReason(t *testing.T) {
+	selfDerefSource := testSnapshot("src-self", map[string]any{
+		"enable":                  true,
+		"listen":                  "0.0.0.0:7874",
+		"proxy-server-nameserver": []any{"udp://127.0.0.1:7874"},
+		"nameserver-policy":       map[string]any{"+.ts.net": []any{"100.100.100.100"}},
+		"nameserver":              []any{"https://doh.self.test/dns-query"},
+	}, nil,
+		testNode("a", "node.a.test"), testNode("b", "node.b.test"), testNode("c", "node.c.test"))
+	fallbackSource := testSnapshot("src-fallback", map[string]any{
+		"enable":            true,
+		"nameserver-policy": map[string]any{"+.ts.net": []any{"100.100.100.100"}},
+		"nameserver":        []any{"https://doh.fallback.test/dns-query"},
+	}, nil,
+		testNode("d", "node.d.test"), testNode("e", "node.e.test"))
+	in := DNSInput{
+		Sources: []domain.SourceSnapshot{selfDerefSource, fallbackSource},
+		Base:    testBase(testBaseDNS(), nil),
+	}
+	plan, diags, err := Planner{}.Plan(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Plan: %v (%+v)", err, diags)
+	}
+	misses := diagsByCode(diags, CodePolicyMiss)
+	if len(misses) != 2 {
+		t.Fatalf("got %d %s warnings, want one per source and reason: %+v", len(misses), CodePolicyMiss, diags)
+	}
+	want := []struct {
+		source    string
+		origin    domain.ResolverOrigin
+		count     int
+		resolvers []string
+	}{
+		{"src-self", domain.ResolverOriginSelfDeref, 3, []string{"https://doh.self.test"}},
+		{"src-fallback", domain.ResolverOriginNameserver, 2, []string{"https://doh.fallback.test"}},
+	}
+	for i, expected := range want {
+		diag := misses[i]
+		if got := diag.Location["source"]; got != expected.source {
+			t.Fatalf("warning %d source = %v, want %q", i, got, expected.source)
+		}
+		if got := diag.Location["origin"]; got != string(expected.origin) {
+			t.Fatalf("warning %d origin = %v, want %q", i, got, expected.origin)
+		}
+		if got := diag.Location["domain_count"]; got != expected.count {
+			t.Fatalf("warning %d domain_count = %v, want %d", i, got, expected.count)
+		}
+		if got := diag.Location["resolvers"]; !reflect.DeepEqual(got, expected.resolvers) {
+			t.Fatalf("warning %d resolvers = %v, want %v", i, got, expected.resolvers)
+		}
+	}
+	// Both sources still contribute exact policy entries.
+	if len(plan.Policy) != 5 {
+		t.Fatalf("policy = %+v, want five exact entries", plan.Policy)
+	}
+}
+
+func TestDiagnosticServerRedaction(t *testing.T) {
+	tests := []struct {
+		name  string
+		entry string
+		want  string
+	}{
+		{"doH path token and credentials dropped", "https://user:pass@dns.example.test:8443/query/token?x=1#RULES", "https://dns.example.test:8443"},
+		{"doH default port stays out", "https://dns.example.test/dns-query", "https://dns.example.test"},
+		{"fragment dropped from doT", "tls://dns.example.test:853#RULES", "tls://dns.example.test:853"},
+		{"plain udp entry kept", "udp://192.0.2.53:53", "udp://192.0.2.53:53"},
+		{"system kept", "system", "system"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := diagnosticServer(tt.entry); got != tt.want {
+				t.Fatalf("diagnosticServer(%q) = %q, want %q", tt.entry, got, tt.want)
+			}
+		})
+	}
+
+	long := "https://" + strings.Repeat("a", 200) + ".example.test/dns-query"
+	truncated := diagnosticServer(long)
+	if runes := []rune(truncated); len(runes) != maxDiagnosticServerRunes+1 || !strings.HasSuffix(truncated, "…") {
+		t.Fatalf("long server = %q, want %d runes plus an ellipsis", truncated, maxDiagnosticServerRunes)
+	}
+
+	servers, remaining := diagnosticServerList([]string{
+		"udp://1.1.1.1", "udp://2.2.2.2", "udp://3.3.3.3", "udp://4.4.4.4", "udp://1.1.1.1",
+	})
+	if !reflect.DeepEqual(servers, []string{"udp://1.1.1.1", "udp://2.2.2.2", "udp://3.3.3.3"}) || remaining != 1 {
+		t.Fatalf("diagnosticServerList = %v/%d, want three servers and one omitted", servers, remaining)
+	}
+}
+
+func TestPolicyMissFallbackTargetsExcludeSelfListener(t *testing.T) {
+	// The direct nameserver-policy fallback must report the resolver actually
+	// written into the generated policy, not the raw nameserver list that still
+	// contains the source's own listener.
+	dns := map[string]any{
+		"enable":            true,
+		"listen":            "0.0.0.0:7874",
+		"nameserver-policy": map[string]any{"+.other.test": []any{"100.100.100.100"}},
+		"nameserver":        []any{"udp://127.0.0.1:7874", "https://doh.fallback.test/dns-query"},
+	}
+	plan, diags := singleSourcePlan(t, dns, testNode("hk", "node.a.test"))
+	misses := diagsByCode(diags, CodePolicyMiss)
+	if len(misses) != 1 {
+		t.Fatalf("got %d %s warnings, want 1: %+v", len(misses), CodePolicyMiss, diags)
+	}
+	resolvers, ok := misses[0].Location["resolvers"].([]string)
+	if !ok || !reflect.DeepEqual(resolvers, []string{"https://doh.fallback.test"}) {
+		t.Fatalf("location resolvers = %#v, want only the effective fallback", misses[0].Location["resolvers"])
+	}
+	if !reflect.DeepEqual(plan.Policy[0].Servers, []string{"https://doh.fallback.test/dns-query"}) {
+		t.Fatalf("policy servers = %v, want the effective fallback", plan.Policy[0].Servers)
 	}
 }

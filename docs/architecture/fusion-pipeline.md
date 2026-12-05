@@ -127,7 +127,9 @@ mihomo 的节点解析器是全局单例：所有节点的域名解析共享一�
 4. 否则使用源 `nameserver`。
 5. 源 DNS 未启用或全部为空时，该源无专用解析器；节点域名回落到 base 的常规解析器，并记录告警。
 
-`proxy-server-nameserver-policy` 与 `nameserver-policy` 的 `geosite:` / `rule-set:` 键无法在导入期求值；这类键不参与按域名匹配。节点域名未命中精确键时回落到 `nameserver` 并记录告警。
+`proxy-server-nameserver-policy` 与 `nameserver-policy` 的 `geosite:` / `rule-set:` 键无法在导入期求值；这类键不参与按域名匹配。
+
+源配置了 `nameserver-policy` 但节点域名未命中任何可求值键时，回落到源 `nameserver`，这属于文档规定的推导结果，不是 DNS 作用域失效：每个节点域名仍生成精确的 `proxy-server-nameserver-policy` 条目并指向源 `nameserver`。该未命中按源与推导步骤（自身监听解引用、`nameserver-policy` 直接回退）聚合为一条 `DNS_POLICY_MISS` warning，携带未命中域名数、至多 5 个样例域名、源 nameserver 目标（凭据与 URL 路径脱敏、超长截断），并明确说明"仍生成精确 policy 条目、使用源 nameserver、不是作用域失效"；hint 指向在源 `nameserver-policy` 增加精确或后缀键。源完全没有 `nameserver-policy` 时，回落到 `nameserver` 是正常推导，不产生该 warning。聚合只影响诊断：`DNS_POLICY_CONFLICT` 等错误语义与 DNS 矩阵每行的 Fallback 标记不变。
 
 自身监听解引用消除了两类问题：输出不再依赖源配置的 fake-ip 过滤是否覆盖节点域名；节点解析也不会回流到融合后属于其他源的 DNS 管线。
 
