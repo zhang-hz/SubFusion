@@ -603,11 +603,67 @@ components:
         created_at: {type: string}
         updated_at: {type: string}
     Routing:
+      description: 路由详情。model 是原生 routing YAML；groups/rulesets/rules 是同一份已存模型解析出的结构化摘要，读取时解析失败返回 422 ROUTING_INVALID 与真实诊断，不返回半成品。列表接口只返回 RoutingSummary。
       allOf:
         - $ref: '#/components/schemas/RoutingSummary'
         - type: object
+          required: [model, groups, rulesets, rules, compile_options]
           properties:
-            model: {type: string}
+            model: {type: string, description: 原生 routing YAML}
+            groups:
+              type: array
+              items: {$ref: '#/components/schemas/RoutingGroupSummary'}
+            rulesets:
+              type: array
+              items: {$ref: '#/components/schemas/RoutingRulesetSummary'}
+            rules:
+              type: array
+              items: {type: string, description: 显式规则字符串，按模型顺序；MATCH 唯一且最后}
+            compile_options: {$ref: '#/components/schemas/RoutingCompileOptions'}
+    RoutingCompileOptions:
+      type: object
+      required: [enable_rules, overwrite_base_rules]
+      properties:
+        enable_rules: {type: boolean, description: false 时最终配置不输出规则集与显式规则，也不再要求 MATCH}
+        overwrite_base_rules: {type: boolean, description: true 时忽略 base fallback 规则；false 时插入到 MATCH 之前}
+    RoutingGroupSummary:
+      type: object
+      required: [name, type, members]
+      properties:
+        name: {type: string}
+        type: {type: string, enum: [select, url-test, fallback, load-balance]}
+        members:
+          type: array
+          items: {$ref: '#/components/schemas/RoutingGroupMember'}
+          description: 声明式成员选择器，不是展开后的节点列表；展开结果用 test-group 按 Profile 节点池计算
+        url: {type: string, description: url-test/fallback/load-balance 的探测 URL}
+        interval: {type: integer, description: 探测间隔秒；0 表示默认}
+        timeout: {type: integer}
+        tolerance: {type: integer}
+        strategy: {type: string, description: load-balance 策略}
+        hash_key: {type: string}
+    RoutingGroupMember:
+      type: object
+      required: [kind, value]
+      properties:
+        kind: {type: string, enum: [all, match, ref, literal, group_id, insert_group_id, source_group, node_type, port, server]}
+        value: {type: string}
+    RoutingRulesetSummary:
+      type: object
+      required: [group, kind]
+      description: 路由中间模型的规则集引用。生成最终配置时才按已批准内容展开为内联 rules，不生成 rule-providers，也不出现在本响应里。
+      properties:
+        group: {type: string, description: 目标策略组}
+        kind: {type: string, enum: [url, geosite, geoip, inline], description: 单一来源类型}
+        url: {type: string}
+        geosite: {type: string}
+        geoip: {type: string}
+        inline:
+          type: array
+          items: {type: string}
+          description: inline 来源的规则行；其他类型为空
+        format: {type: string, enum: [auto, classical, domain, ipcidr]}
+        interval: {type: integer}
     RoutingCreate:
       type: object
       properties:
@@ -629,9 +685,15 @@ components:
         group: {type: string}
     GroupTestResult:
       type: object
+      description: 按 Profile 节点池对一个策略组做的真实展开试算；不触发完整配置生成。
+      required: [group, total, nodes, members]
       properties:
         group: {type: string}
-        total: {type: integer}
+        total: {type: integer, description: 有效匹配节点数；空展开按 0 计，不把 DIRECT 回退当匹配节点}
+        nodes:
+          type: array
+          items: {type: string}
+          description: 完整匹配节点名列表（展开顺序）；空展开为空数组
         members:
           type: array
           items:
@@ -684,19 +746,13 @@ components:
         groups: {type: integer}
         rulesets: {type: integer}
         rules: {type: integer}
-    ImportPreviewMember:
-      type: object
-      required: [kind, value]
-      properties:
-        kind: {type: string, enum: [all, match, ref, literal, group_id, insert_group_id, source_group, node_type, port, server]}
-        value: {type: string}
     ImportPreviewGroup:
       type: object
       required: [name, type, members]
       properties:
         name: {type: string}
         type: {type: string, enum: [select, url-test, fallback, load-balance]}
-        members: {type: array, items: {$ref: '#/components/schemas/ImportPreviewMember'}}
+        members: {type: array, items: {$ref: '#/components/schemas/RoutingGroupMember'}}
     ImportPreviewRuleset:
       type: object
       required: [group, kind, items]

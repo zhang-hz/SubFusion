@@ -456,6 +456,7 @@ func (g *fakeGroupTester) TestGroup(_ context.Context, in app.GroupTestRequest) 
 	return app.GroupTestResult{
 		Group:   in.Group,
 		Total:   1,
+		Nodes:   []string{"[vpn1] a"},
 		Members: []app.GroupTestMember{{Kind: "all", Value: "true", Count: 1, Sample: []string{"[vpn1] a"}}},
 	}, nil
 }

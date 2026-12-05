@@ -210,28 +210,68 @@
 
 ### DTO
 
+列表项只有计数摘要：
+
 ```json
 {
   "id": "acl4ssr",
   "name": "ACL4SSR DIY",
-  "model": "version: 1\n...",
   "counts": {"groups": 55, "rulesets": 47, "rules": 651},
   "created_at": "...",
   "updated_at": "..."
 }
 ```
 
+详情在列表摘要之外返回原生模型文本，以及同一份模型解析出的结构化摘要。`groups`/`rulesets`/`rules` 与 `model` 始终来自同一次解析：已存模型解析失败时返回 422 `ROUTING_INVALID` 与真实解析诊断，不返回半成品摘要。
+
+```json
+{
+  "id": "acl4ssr",
+  "name": "ACL4SSR DIY",
+  "model": "version: 1\n...",
+  "counts": {"groups": 1, "rulesets": 2, "rules": 2},
+  "groups": [
+    {
+      "name": "🇺🇸 美国节点",
+      "type": "url-test",
+      "members": [{"kind": "match", "value": "(美国|US)"}],
+      "url": "https://cp.example.test/generate_204",
+      "interval": 300,
+      "tolerance": 50
+    }
+  ],
+  "rulesets": [
+    {
+      "group": "🚀 SubProxy",
+      "kind": "url",
+      "url": "https://example.test/Siliconeer.list",
+      "format": "auto",
+      "interval": 0
+    },
+    {"group": "🚀 SubProxy", "kind": "inline", "inline": ["DOMAIN-SUFFIX,inline.example.test"]}
+  ],
+  "rules": ["DOMAIN-SUFFIX,example.test,🚀 SubProxy", "MATCH,🚀 SubProxy"],
+  "compile_options": {"enable_rules": true, "overwrite_base_rules": true},
+  "created_at": "...",
+  "updated_at": "..."
+}
+```
+
+- `groups[].members` 是声明式成员选择器（`kind` + `value`），不是展开后的节点列表；展开结果只能通过 `test-group` 按 Profile 节点池计算。组参数 `url`/`interval`/`timeout`/`tolerance`/`strategy`/`hash_key` 按需出现。
+- `rulesets[].kind` 是单一来源类型：`url`/`geosite`/`geoip`/`inline`；`inline` 携带内联规则行，其余来源只有引用字段。规则集在 Profile 生成时按已批准内容展开为内联 `rules`，不生成 rule-providers。
+- `rules` 是路由模型的显式规则字符串，按模型顺序；`MATCH` 唯一且最后。
+
 ### 端点
 
 | 方法/路径 | 说明 |
 |---|---|
-| `GET /api/routings` | 列表 |
+| `GET /api/routings` | 列表（计数摘要，轻量） |
 | `POST /api/routings` | 创建（model 或 import_id）；带 `routing_id` 时整体替换现有路由 |
-| `GET /api/routings/:id` | 详情 |
+| `GET /api/routings/:id` | 详情（model + 结构化摘要） |
 | `PATCH /api/routings/:id` | 更新 model |
 | `DELETE /api/routings/:id` | 删除；被 profile 引用返回 409 |
 | `POST /api/routings/import/preview` | INI 导入预览；带 `target_routing_id` 时返回重新导入 diff |
-| `POST /api/routings/:id/test-group` | 组匹配试算 |
+| `POST /api/routings/:id/test-group` | 组匹配试算（完整匹配节点列表） |
 
 ### `POST /api/routings/import/preview`
 
@@ -320,14 +360,17 @@ Content-Type 二选一：
 ```json
 {
   "group": "🇭🇰 香港节点",
+  "total": 12,
+  "nodes": ["[VPN1] 🇭🇰 香港 01", "[VPN1] 🇭🇰 香港 02"],
   "members": [
     {"kind": "match", "value": "(港|HK)", "count": 12, "sample": ["[VPN1] 🇭🇰 香港 01"]}
-  ],
-  "total": 12
+  ]
 }
 ```
 
-- 需要 `profile_id` 以确定源顺序与节点池。
+- 需要 `profile_id` 以确定源顺序与节点池；试算只展开组，不生成完整配置、不写任何状态。
+- `nodes` 是完整匹配节点名列表（展开顺序）；`members` 保留每个成员的匹配数与有界样例。
+- `total` 是有效匹配节点数；空展开按 0 计，`nodes` 为空数组，不把编译器的 DIRECT 回退当作匹配节点。
 
 ## Profile
 

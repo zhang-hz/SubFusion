@@ -26,6 +26,13 @@ import type {
   RoutingSummary,
 } from '../api/types'
 import { CodeEditor } from './CodeEditor'
+import { GroupMemberTags, RulesetSourceText } from './RoutingSummary'
+import {
+  groupTypeLabels as sharedGroupTypeLabels,
+  rulesetFormatLabels as sharedRulesetFormatLabels,
+  rulesetKindColors as sharedRulesetKindColors,
+  rulesetKindLabels as sharedRulesetKindLabels,
+} from '../utils/routingLabels'
 import { DiagnosticsTable } from './DiagnosticsTable'
 import { diffKindLabels, diffKinds, diffOpLabels } from '../utils/importDiff'
 
@@ -43,46 +50,10 @@ const treeKindColors: Record<string, string> = {
   document: 'default',
 }
 
-const groupTypeLabels: Record<string, string> = {
-  select: '手动选择',
-  'url-test': '自动测速',
-  fallback: '故障转移',
-  'load-balance': '负载均衡',
-}
-
-const memberKindLabels: Record<string, string> = {
-  all: '全部节点',
-  match: '匹配',
-  ref: '引用',
-  literal: '内置代理',
-  group_id: '源序号',
-  insert_group_id: '插入组',
-  source_group: '源分组',
-  node_type: '节点类型',
-  port: '端口',
-  server: '服务器',
-}
-
-const rulesetKindLabels: Record<string, string> = {
-  url: 'URL 规则集',
-  geosite: 'GEOSITE',
-  geoip: 'GEOIP',
-  inline: '内联规则',
-}
-
-const rulesetKindColors: Record<string, string> = {
-  url: 'blue',
-  geosite: 'purple',
-  geoip: 'cyan',
-  inline: 'green',
-}
-
-const rulesetFormatLabels: Record<string, string> = {
-  auto: '自动识别',
-  classical: 'classical',
-  domain: 'domain',
-  ipcidr: 'ipcidr',
-}
+const groupTypeLabels = sharedGroupTypeLabels
+const rulesetKindLabels = sharedRulesetKindLabels
+const rulesetKindColors = sharedRulesetKindColors
+const rulesetFormatLabels = sharedRulesetFormatLabels
 
 /** importCounts 返回导入模型的三项计数，缺省按 0 处理。 */
 function importCounts(preview: ImportPreview) {
@@ -280,38 +251,11 @@ const groupColumns: TableProps<ImportPreviewGroup>['columns'] = [
   {
     title: '成员选择器',
     dataIndex: 'members',
-    render: (members: ImportPreviewGroup['members'] | undefined) =>
-      members?.length ? (
-        <Space wrap size="small">
-          {members.map((member, index) => (
-            <Tag key={`${member.kind}-${member.value}-${index}`}>
-              {memberKindLabels[member.kind] ?? member.kind}：{member.value}
-            </Tag>
-          ))}
-        </Space>
-      ) : (
-        '—'
-      ),
+    render: (members: ImportPreviewGroup['members'] | undefined) => (
+      <GroupMemberTags members={members} />
+    ),
   },
 ]
-
-/** rulesetSource 渲染规则集来源：URL、GEOSITE/GEOIP 编码或内联条数。 */
-function rulesetSource(ruleset: ImportPreviewRuleset): ReactNode {
-  switch (ruleset.kind) {
-    case 'url':
-      return (
-        <Typography.Text copyable ellipsis>
-          {ruleset.url ?? '—'}
-        </Typography.Text>
-      )
-    case 'geosite':
-      return <Typography.Text code>{ruleset.geosite ?? '—'}</Typography.Text>
-    case 'geoip':
-      return <Typography.Text code>{ruleset.geoip ?? '—'}</Typography.Text>
-    default:
-      return <Typography.Text>{ruleset.items} 条内联规则</Typography.Text>
-  }
-}
 
 /** rulesetColumns 渲染规则集：目标组、来源类型、来源与格式。 */
 const rulesetColumns: TableProps<ImportPreviewRuleset>['columns'] = [
@@ -331,7 +275,7 @@ const rulesetColumns: TableProps<ImportPreviewRuleset>['columns'] = [
       </Tag>
     ),
   },
-  { title: '来源', dataIndex: 'url', render: (_value, record) => rulesetSource(record) },
+  { title: '来源', dataIndex: 'url', render: (_value, record) => <RulesetSourceText ruleset={record} /> },
   {
     title: '格式',
     dataIndex: 'format',

@@ -291,6 +291,17 @@ func TestGroupTesterExpandsRoutingGroup(t *testing.T) {
 	if hongKong.Total != 3 || hongKong.Members[0].Count != 3 {
 		t.Fatalf("香港 expansion = total %d member %d, want 3/3", hongKong.Total, hongKong.Members[0].Count)
 	}
+	if len(hongKong.Nodes) != hongKong.Total {
+		t.Fatalf("香港 nodes = %v, want %d entries", hongKong.Nodes, hongKong.Total)
+	}
+	for _, node := range hongKong.Nodes {
+		if !strings.Contains(node, "香港") {
+			t.Fatalf("香港 node %q does not match the group pattern", node)
+		}
+	}
+	if hongKong.Nodes[0] != hongKong.Members[0].Sample[0] {
+		t.Fatalf("香港 nodes[0] = %q, sample[0] = %q", hongKong.Nodes[0], hongKong.Members[0].Sample[0])
+	}
 
 	all, err := tester.TestGroup(ctx, GroupTestRequest{
 		Profile:           profile,
@@ -304,6 +315,9 @@ func TestGroupTesterExpandsRoutingGroup(t *testing.T) {
 	}
 	if all.Members[0].Kind != "all" || all.Total != 6 || all.Members[0].Count != 6 {
 		t.Fatalf("all expansion = %+v", all)
+	}
+	if len(all.Nodes) != 6 {
+		t.Fatalf("all nodes = %v, want 6 entries", all.Nodes)
 	}
 	if len(all.Members[0].Sample) != groupTestSampleSize {
 		t.Fatalf("all sample = %v", all.Members[0].Sample)
@@ -321,6 +335,58 @@ func TestGroupTesterExpandsRoutingGroup(t *testing.T) {
 	}
 	if diags := diagnosticsFromError(err); len(diags) == 0 {
 		t.Fatalf("missing group error carries no diagnostics: %v", err)
+	}
+}
+
+// TestGroupTesterEmptyGroupReportsNoNodes pins the empty-expansion rule: the
+// compiler falls back to DIRECT for an empty group, but the trial reports zero
+// matched nodes and an empty node list instead of that fallback sentinel.
+func TestGroupTesterEmptyGroupReportsNoNodes(t *testing.T) {
+	ctx := context.Background()
+	model, err := NewRoutingParser().Parse(ctx, []byte(`version: 1
+groups:
+  - name: "Proxy"
+    type: select
+    members:
+      - {ref: DIRECT}
+  - name: "Empty"
+    type: select
+    members:
+      - {match: "no-such-node-pattern"}
+`))
+	if err != nil {
+		t.Fatalf("parse routing: %v", err)
+	}
+	result, err := NewGroupTester().TestGroup(ctx, GroupTestRequest{
+		Profile: domain.Profile{ID: "router"},
+		Routing: model,
+		Group:   "Empty",
+	})
+	if err != nil {
+		t.Fatalf("TestGroup empty: %v", err)
+	}
+	if result.Total != 0 || len(result.Nodes) != 0 {
+		t.Fatalf("empty group = total %d nodes %v, want 0 and []", result.Total, result.Nodes)
+	}
+	if result.Nodes == nil {
+		t.Fatal("empty group nodes = nil, want a JSON-ready empty list")
+	}
+	if len(result.Members) != 1 || result.Members[0].Count != 0 {
+		t.Fatalf("empty group members = %+v", result.Members)
+	}
+
+	// A group that explicitly selects DIRECT is not an empty expansion: it keeps
+	// the sentinel as a real matched entry.
+	direct, err := NewGroupTester().TestGroup(ctx, GroupTestRequest{
+		Profile: domain.Profile{ID: "router"},
+		Routing: model,
+		Group:   "Proxy",
+	})
+	if err != nil {
+		t.Fatalf("TestGroup direct: %v", err)
+	}
+	if direct.Total != 1 || len(direct.Nodes) != 1 || direct.Nodes[0] != "DIRECT" {
+		t.Fatalf("direct group = total %d nodes %v, want 1 and [DIRECT]", direct.Total, direct.Nodes)
 	}
 }
 

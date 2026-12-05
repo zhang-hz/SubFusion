@@ -177,10 +177,55 @@ type RoutingSummary struct {
 	UpdatedAt time.Time     `json:"updated_at"`
 }
 
-// RoutingDetail is the detail representation of a routing.
+// RoutingDetail is the detail representation of a routing: the native model
+// YAML plus its structured summary. The structured collections are parsed from
+// Model on every detail read; a stored model that no longer parses fails the
+// read with its real diagnostics instead of returning a partial summary. The
+// list endpoint stays counts-only.
 type RoutingDetail struct {
 	RoutingSummary
-	Model string `json:"model"`
+	Model          string                  `json:"model"`
+	Groups         []RoutingGroupSummary   `json:"groups"`
+	Rulesets       []RoutingRulesetSummary `json:"rulesets"`
+	Rules          []string                `json:"rules"`
+	CompileOptions domain.CompileOptions   `json:"compile_options"`
+}
+
+// RoutingGroupSummary is one policy group of the native routing model. Members
+// are the declared selectors, not the expanded node list; expansion against a
+// profile node pool is the group-test endpoint.
+type RoutingGroupSummary struct {
+	Name      string               `json:"name"`
+	Type      domain.GroupType     `json:"type"`
+	Members   []RoutingGroupMember `json:"members"`
+	URL       string               `json:"url,omitempty"`
+	Interval  int                  `json:"interval,omitempty"`
+	Timeout   int                  `json:"timeout,omitempty"`
+	Tolerance int                  `json:"tolerance,omitempty"`
+	Strategy  string               `json:"strategy,omitempty"`
+	HashKey   string               `json:"hash_key,omitempty"`
+}
+
+// RoutingGroupMember is one group member selector as a kind/value pair. Kind is
+// the single member key (all/match/ref/...); value is its declared text.
+type RoutingGroupMember struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+// RoutingRulesetSummary is one ruleset reference of the native routing model.
+// Kind names the single source (url/geosite/geoip/inline); Inline carries the
+// inline rule lines and is empty for the other kinds. Content is inlined into
+// final rules only when a profile is generated, never here.
+type RoutingRulesetSummary struct {
+	Group    string               `json:"group"`
+	Kind     string               `json:"kind"`
+	URL      string               `json:"url,omitempty"`
+	Geosite  string               `json:"geosite,omitempty"`
+	Geoip    string               `json:"geoip,omitempty"`
+	Inline   []string             `json:"inline,omitempty"`
+	Format   domain.RulesetFormat `json:"format,omitempty"`
+	Interval int                  `json:"interval,omitempty"`
 }
 
 // RoutingCreateInput is the JSON input of POST /api/routings. A non-empty
@@ -213,10 +258,15 @@ type GroupTestMember struct {
 	Sample []string `json:"sample,omitempty"`
 }
 
-// GroupTestResult is the documented response of the group test endpoint.
+// GroupTestResult is the documented response of the group test endpoint. Nodes
+// is the complete matched node list of the group in expansion order; Members
+// carries the per-selector counts and a bounded sample. Total is the effective
+// matched-node count (an empty expansion is reported as 0, not as its DIRECT
+// fallback).
 type GroupTestResult struct {
 	Group   string            `json:"group"`
 	Total   int               `json:"total"`
+	Nodes   []string          `json:"nodes"`
 	Members []GroupTestMember `json:"members"`
 }
 
@@ -253,11 +303,9 @@ type ImportPreviewGroup struct {
 	Members []ImportPreviewMember `json:"members"`
 }
 
-// ImportPreviewMember is one group member selector as a kind/value pair.
-type ImportPreviewMember struct {
-	Kind  string `json:"kind"`
-	Value string `json:"value"`
-}
+// ImportPreviewMember is one group member selector as a kind/value pair. It is
+// the same structured member the routing detail reports.
+type ImportPreviewMember = RoutingGroupMember
 
 // ImportPreviewRuleset is one converted ruleset reference. Kind is url, geosite,
 // geoip or inline; URL/Geosite/Geoip carry the corresponding source and Items is

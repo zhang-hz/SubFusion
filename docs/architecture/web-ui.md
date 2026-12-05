@@ -50,7 +50,7 @@ Layout
 | `/sources` | 源列表 | Card / Table / Input.Search / Select / Button / Tag / Badge / Modal |
 | `/sources/:id` | 源详情与编辑 | Tabs / Form / Input / Select / Switch / Descriptions / Alert |
 | `/routing` | 路由列表 | Card / Table / Button / Modal |
-| `/routing/:id` | 路由编辑器 | Tabs / Table / Form / Splitter / Modal / Alert |
+| `/routing/:id` | 路由编辑器 | Tabs / Table / Select / Descriptions / Modal / Alert |
 | `/routing/import` | INI 导入向导 | Steps / Upload.Dragger / Form / Table / Tree / Alert / Modal |
 | `/profiles` | Profile 列表 | Card / List / Table / Badge / Button / Modal |
 | `/profiles/:id` | Profile 编辑器 | Splitter / Tabs / Form / Table / Select / Switch / CodeMirror |
@@ -83,40 +83,38 @@ Layout
 
 ## 路由编辑器
 
-`Tabs`：Groups / Rulesets / Rules / Imports / Raw。
+`Tabs`：策略组 / 规则集 / 规则 / 原始 YAML。前三者读取路由详情返回的结构化模型摘要（`groups`/`rulesets`/`rules`），不提供结构化增删改；模型编辑在原始 YAML 中完成，保存前由服务端校验。
 
-**Groups**：
+**策略组**：
 
-- `Splitter` 左侧组列表（`Table` 或 `List`），每行上移/下移。
-- 右侧 `Form` Inspector：name、type、members（`Form.List`）、url/interval/timeout/tolerance/strategy。
-- member 行用 `Select` 选择 all/match/ref/literal/group_id/source_group/node_type/port/server，`Input` 填值。
-- 组试算通过 `Tag` 展示匹配节点数；不触发完整配置生成。
+- 顶部 `Select` 选择 Profile，作为组匹配预览的节点池来源（源顺序与节点处理）。
+- `Table`：序号、组名、类型、成员选择器、参数、操作。
+  - 成员选择器按 `kind：value` 用 `Tag` 展示（all/match 正则/ref/literal/group_id/insert_group_id/source_group/node_type/port/server）。
+  - 参数展示 url、interval、timeout、tolerance、strategy、hash_key；select 组没有参数时显示占位。
+  - 每行“查看匹配节点”按所选 Profile 调用 `test-group` 真实展开该组，不生成完整配置、不写状态。
+- 匹配结果用居中 `Modal`：匹配节点总数、成员明细（类型/匹配值/匹配数/样例）、完整匹配节点列表（分页表格，可滚动）；空展开显示空态。
+- 无 Profile 时显示明确空态并给出“去创建 Profile”入口，匹配按钮禁用；未选择 Profile 时提示先选择。
 
-**Rulesets**：
+**规则集**：
 
-- `Table`：顺序、目标组、类型、URL/伪规则、状态、条数、interval。
-- 规则集来源（URL/GEOSITE/GEOIP/内联）是路由中间模型引用，不是可路由规则；最终配置由 Profile 生成时展开为内联 `rules`，路由编辑器不展示最终展开结果。
-- 上移/下移；行内预览用居中 `Modal` 展示解析后的规则摘要。
-- 待确认用顶部 `Alert` 与 pending `Table`；不放到全局 header。
+- 顶部 `Alert` 说明规则集来源是路由中间模型引用：生成最终配置时按已批准内容展开为内联 `rules`，不生成 rule-providers，最终 rules 以 Profile 预览为准。
+- `Table`：序号、目标组、类型（URL/GEOSITE/GEOIP/INLINE）、标识（URL/伪规则编码/内联条数）、format、interval；内联规则集可展开查看规则行。
+- 待确认规则集的 `Alert` 与 pending `Table` 放在规则集 Tab 内，不放到全局 header。
 
-**Rules**：
+**规则**：
 
-- 有序列表/`Table`，目标组用 `Select`；MATCH 固定最后。
-- 批量粘贴用 `Modal`；保存前服务端校验。
+- `Table`：序号、类型、规则、目标（目标组是逗号分隔的最后一段）。
+- 顶部 `Alert` 说明规则按顺序输出、MATCH 唯一且最后；`Descriptions` 展示 `enable_rules` 与 `overwrite_base_rules` 两个编译开关。
+- 只展示路由模型的显式规则；规则集展开结果只在 Profile 预览/订阅的最终配置中体现。
 
-**Imports**：
-
-- `Table` / `Tree` 展示层、引用、状态、hash。
-- `Upload` / `Button` 添加层或 zip；循环/越界用 `Alert`。
-
-**Raw**：
+**原始 YAML**：
 
 - CodeMirror 编辑完整 routing YAML；保存前服务端校验。
 
 **规则集 pending**：
 
-- 顶部 `Alert` 显示待确认数量。
-- `Table` 列出规则集、目标组、approved/pending hash、时间。
+- `Alert` 显示待确认数量。
+- `Table` 列出规则集、URL、approved/pending 大小、拉取时间。
 - 点击行打开居中 `Modal`，用 CodeMirror MergeView 展示 diff；`Button` 批准/拒绝。
 - 批准后更新 Approved；生成仍由订阅/预览触发。
 

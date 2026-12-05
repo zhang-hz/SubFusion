@@ -1510,8 +1510,59 @@ export interface components {
             created_at?: string;
             updated_at?: string;
         };
+        /** @description 路由详情。model 是原生 routing YAML；groups/rulesets/rules 是同一份已存模型解析出的结构化摘要，读取时解析失败返回 422 ROUTING_INVALID 与真实诊断，不返回半成品。列表接口只返回 RoutingSummary。 */
         Routing: components["schemas"]["RoutingSummary"] & {
-            model?: string;
+            /** @description 原生 routing YAML */
+            model: string;
+            groups: components["schemas"]["RoutingGroupSummary"][];
+            rulesets: components["schemas"]["RoutingRulesetSummary"][];
+            rules: string[];
+            compile_options: components["schemas"]["RoutingCompileOptions"];
+        };
+        RoutingCompileOptions: {
+            /** @description false 时最终配置不输出规则集与显式规则，也不再要求 MATCH */
+            enable_rules: boolean;
+            /** @description true 时忽略 base fallback 规则；false 时插入到 MATCH 之前 */
+            overwrite_base_rules: boolean;
+        };
+        RoutingGroupSummary: {
+            name: string;
+            /** @enum {string} */
+            type: "select" | "url-test" | "fallback" | "load-balance";
+            /** @description 声明式成员选择器，不是展开后的节点列表；展开结果用 test-group 按 Profile 节点池计算 */
+            members: components["schemas"]["RoutingGroupMember"][];
+            /** @description url-test/fallback/load-balance 的探测 URL */
+            url?: string;
+            /** @description 探测间隔秒；0 表示默认 */
+            interval?: number;
+            timeout?: number;
+            tolerance?: number;
+            /** @description load-balance 策略 */
+            strategy?: string;
+            hash_key?: string;
+        };
+        RoutingGroupMember: {
+            /** @enum {string} */
+            kind: "all" | "match" | "ref" | "literal" | "group_id" | "insert_group_id" | "source_group" | "node_type" | "port" | "server";
+            value: string;
+        };
+        /** @description 路由中间模型的规则集引用。生成最终配置时才按已批准内容展开为内联 rules，不生成 rule-providers，也不出现在本响应里。 */
+        RoutingRulesetSummary: {
+            /** @description 目标策略组 */
+            group: string;
+            /**
+             * @description 单一来源类型
+             * @enum {string}
+             */
+            kind: "url" | "geosite" | "geoip" | "inline";
+            url?: string;
+            geosite?: string;
+            geoip?: string;
+            /** @description inline 来源的规则行；其他类型为空 */
+            inline?: string[];
+            /** @enum {string} */
+            format?: "auto" | "classical" | "domain" | "ipcidr";
+            interval?: number;
         };
         RoutingCreate: {
             id?: string;
@@ -1528,10 +1579,14 @@ export interface components {
             profile_id: string;
             group: string;
         };
+        /** @description 按 Profile 节点池对一个策略组做的真实展开试算；不触发完整配置生成。 */
         GroupTestResult: {
-            group?: string;
-            total?: number;
-            members?: {
+            group: string;
+            /** @description 有效匹配节点数；空展开按 0 计，不把 DIRECT 回退当匹配节点 */
+            total: number;
+            /** @description 完整匹配节点名列表（展开顺序）；空展开为空数组 */
+            nodes: string[];
+            members: {
                 kind?: string;
                 value?: string;
                 count?: number;
@@ -1571,16 +1626,11 @@ export interface components {
             rulesets: number;
             rules: number;
         };
-        ImportPreviewMember: {
-            /** @enum {string} */
-            kind: "all" | "match" | "ref" | "literal" | "group_id" | "insert_group_id" | "source_group" | "node_type" | "port" | "server";
-            value: string;
-        };
         ImportPreviewGroup: {
             name: string;
             /** @enum {string} */
             type: "select" | "url-test" | "fallback" | "load-balance";
-            members: components["schemas"]["ImportPreviewMember"][];
+            members: components["schemas"]["RoutingGroupMember"][];
         };
         ImportPreviewRuleset: {
             group: string;

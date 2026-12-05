@@ -96,46 +96,117 @@ func importPreviewRouting(routing domain.Routing, modelYAML string) ImportPrevie
 		Rules:    make([]ImportPreviewRule, 0, len(routing.Rules)),
 	}
 	for _, group := range routing.Groups {
-		preview := ImportPreviewGroup{
+		summary.Groups = append(summary.Groups, ImportPreviewGroup{
 			Name:    group.Name,
 			Type:    group.Type,
-			Members: make([]ImportPreviewMember, 0, len(group.Members)),
-		}
-		for _, member := range group.Members {
-			kind, ok := member.Kind()
-			if !ok {
-				continue
-			}
-			preview.Members = append(preview.Members, ImportPreviewMember{Kind: string(kind), Value: member.Value()})
-		}
-		summary.Groups = append(summary.Groups, preview)
+			Members: routingGroupMembers(group.Members),
+		})
 	}
 	for _, ruleset := range routing.Rulesets {
-		preview := ImportPreviewRuleset{
+		summary.Rulesets = append(summary.Rulesets, ImportPreviewRuleset{
 			Group:    ruleset.Group,
+			Kind:     routingRulesetKind(ruleset),
 			URL:      ruleset.URL,
 			Geosite:  ruleset.Geosite,
 			Geoip:    ruleset.Geoip,
 			Format:   ruleset.Format,
 			Interval: ruleset.Interval,
 			Items:    len(ruleset.Inline),
-		}
-		switch {
-		case ruleset.URL != "":
-			preview.Kind = "url"
-		case ruleset.Geosite != "":
-			preview.Kind = "geosite"
-		case ruleset.Geoip != "":
-			preview.Kind = "geoip"
-		default:
-			preview.Kind = "inline"
-		}
-		summary.Rulesets = append(summary.Rulesets, preview)
+		})
 	}
 	for _, rule := range routing.Rules {
 		summary.Rules = append(summary.Rules, ImportPreviewRule{Rule: string(rule), Type: rule.Type()})
 	}
 	return summary
+}
+
+// routingDetailFromRecord builds the detail payload from a stored record and its
+// already parsed model. The parse result is the single source of the structured
+// summary, so counts and collections can never disagree.
+func routingDetailFromRecord(record domain.RoutingRecord, routing domain.Routing) RoutingDetail {
+	groups := make([]RoutingGroupSummary, 0, len(routing.Groups))
+	for _, group := range routing.Groups {
+		groups = append(groups, RoutingGroupSummary{
+			Name:      group.Name,
+			Type:      group.Type,
+			Members:   routingGroupMembers(group.Members),
+			URL:       group.URL,
+			Interval:  group.Interval,
+			Timeout:   group.Timeout,
+			Tolerance: group.Tolerance,
+			Strategy:  group.Strategy,
+			HashKey:   group.HashKey,
+		})
+	}
+	rulesets := make([]RoutingRulesetSummary, 0, len(routing.Rulesets))
+	for _, ruleset := range routing.Rulesets {
+		summary := RoutingRulesetSummary{
+			Group:    ruleset.Group,
+			Kind:     routingRulesetKind(ruleset),
+			URL:      ruleset.URL,
+			Geosite:  ruleset.Geosite,
+			Geoip:    ruleset.Geoip,
+			Format:   ruleset.Format,
+			Interval: ruleset.Interval,
+		}
+		if len(ruleset.Inline) > 0 {
+			summary.Inline = append([]string{}, ruleset.Inline...)
+		}
+		rulesets = append(rulesets, summary)
+	}
+	rules := make([]string, 0, len(routing.Rules))
+	for _, rule := range routing.Rules {
+		rules = append(rules, string(rule))
+	}
+	return RoutingDetail{
+		RoutingSummary: routingSummaryFromModel(record, routing),
+		Model:          record.ModelYAML,
+		Groups:         groups,
+		Rulesets:       rulesets,
+		Rules:          rules,
+		CompileOptions: routing.CompileOptions,
+	}
+}
+
+// routingGroupMembers converts declared members into kind/value pairs. Members
+// that do not set exactly one selector are skipped here; the strict parser
+// rejects them, so a successfully parsed model never hits that branch.
+func routingGroupMembers(members []domain.Member) []RoutingGroupMember {
+	summary := make([]RoutingGroupMember, 0, len(members))
+	for _, member := range members {
+		kind, ok := member.Kind()
+		if !ok {
+			continue
+		}
+		summary = append(summary, RoutingGroupMember{Kind: string(kind), Value: member.Value()})
+	}
+	return summary
+}
+
+// routingRulesetKind names the single source of a ruleset reference.
+func routingRulesetKind(ruleset domain.Ruleset) string {
+	switch {
+	case ruleset.URL != "":
+		return "url"
+	case ruleset.Geosite != "":
+		return "geosite"
+	case ruleset.Geoip != "":
+		return "geoip"
+	default:
+		return "inline"
+	}
+}
+
+// routingSummaryFromModel builds the list representation from an already parsed
+// model.
+func routingSummaryFromModel(record domain.RoutingRecord, routing domain.Routing) RoutingSummary {
+	return RoutingSummary{
+		ID:        record.ID,
+		Name:      record.Name,
+		Counts:    countRouting(routing),
+		CreatedAt: record.CreatedAt,
+		UpdatedAt: record.UpdatedAt,
+	}
 }
 
 // validRoutingModel validates the native routing model and wraps the failure
@@ -152,19 +223,15 @@ func (s *Service) validateRoutingModel(ctx context.Context, modelYAML string) (d
 	return routing, countRouting(routing), nil
 }
 
-// routingSummary builds the list representation of one stored routing.
+// routingSummary builds the list representation of one stored routing. It stays
+// counts-only: parsing failures are tolerated here so one broken stored model
+// cannot fail the whole list; the detail read reports the real diagnostics.
 func (s *Service) routingSummary(ctx context.Context, record domain.RoutingRecord) (RoutingSummary, error) {
-	counts := RoutingCounts{}
-	if routing, err := s.parseRouting(ctx, record.ModelYAML); err == nil {
-		counts = countRouting(routing)
+	routing, err := s.parseRouting(ctx, record.ModelYAML)
+	if err != nil {
+		return routingSummaryFromModel(record, domain.Routing{}), nil
 	}
-	return RoutingSummary{
-		ID:        record.ID,
-		Name:      record.Name,
-		Counts:    counts,
-		CreatedAt: record.CreatedAt,
-		UpdatedAt: record.UpdatedAt,
-	}, nil
+	return routingSummaryFromModel(record, routing), nil
 }
 
 // Routings returns every routing ordered by display name.
@@ -184,17 +251,23 @@ func (s *Service) Routings(ctx context.Context) ([]RoutingSummary, error) {
 	return summaries, nil
 }
 
-// Routing returns one routing including its model.
+// Routing returns one routing including its model and structured summary. The
+// stored model is parsed with the production parser; when it no longer parses
+// the failure is returned with its real diagnostics and no partial summary.
 func (s *Service) Routing(ctx context.Context, id string) (RoutingDetail, error) {
 	record, err := s.Store.GetRouting(ctx, id)
 	if err != nil {
 		return RoutingDetail{}, err
 	}
-	summary, err := s.routingSummary(ctx, record)
+	routing, err := s.parseRouting(ctx, record.ModelYAML)
 	if err != nil {
-		return RoutingDetail{}, err
+		diags := diagnosticsFromError(err)
+		if len(diags) == 0 {
+			diags = domain.Diagnostics{errDiagnostic("RTE_INVALID", domain.ScopeRouting, err.Error())}
+		}
+		return RoutingDetail{}, invalid("ROUTING_INVALID", "routing model is invalid", diags...)
 	}
-	return RoutingDetail{RoutingSummary: summary, Model: record.ModelYAML}, nil
+	return routingDetailFromRecord(record, routing), nil
 }
 
 // CreateRouting creates a routing either from a direct model or from a pending
@@ -446,6 +519,9 @@ func (s *Service) TestGroup(ctx context.Context, routingID string, in GroupTestI
 	}
 	if result.Members == nil {
 		result.Members = []GroupTestMember{}
+	}
+	if result.Nodes == nil {
+		result.Nodes = []string{}
 	}
 	return result, nil
 }

@@ -8,8 +8,6 @@ import {
   Descriptions,
   Empty,
   Flex,
-  Form,
-  Input,
   Modal,
   Result,
   Select,
@@ -30,11 +28,26 @@ import {
   useRulesetDiff,
 } from '../api/rulesets'
 import { useRouting, useTestGroup, useUpdateRouting } from '../api/routings'
-import type { GroupTestMember, Routing, RulesetPendingItem } from '../api/types'
+import type {
+  GroupTestMember,
+  GroupTestResult,
+  Routing,
+  RoutingCompileOptions,
+  RoutingGroup,
+  RoutingRuleset,
+  RulesetPendingItem,
+} from '../api/types'
 import { CodeDiff } from '../components/CodeDiff'
 import { CodeEditor } from '../components/CodeEditor'
 import { LoadingBlock } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
+import { GroupMemberTags, RulesetSourceText } from '../components/RoutingSummary'
+import {
+  groupTypeLabels,
+  rulesetFormatLabels,
+  rulesetKindColors,
+  rulesetKindLabels,
+} from '../utils/routingLabels'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard'
 import { errorMessage } from '../utils/errors'
@@ -127,6 +140,7 @@ function PendingRulesetsSection() {
 
   return (
     <Flex vertical gap="middle">
+      <Typography.Title level={5}>待确认规则集</Typography.Title>
       {pending.isError ? (
         <ErrorAlert
           error={pending.error}
@@ -210,41 +224,428 @@ function PendingRulesetsSection() {
   )
 }
 
-interface GroupTrialValues {
-  profile_id: string
-  group: string
+/** groupParamText 汇总组的连接参数；select 组没有参数时返回空数组。 */
+function groupParamTags(group: RoutingGroup): string[] {
+  const tags: string[] = []
+  if (group.interval) {
+    tags.push(`interval ${group.interval}s`)
+  }
+  if (group.timeout) {
+    tags.push(`timeout ${group.timeout}ms`)
+  }
+  if (group.tolerance) {
+    tags.push(`tolerance ${group.tolerance}`)
+  }
+  if (group.strategy) {
+    tags.push(`strategy ${group.strategy}`)
+  }
+  if (group.hash_key) {
+    tags.push(`hash-key ${group.hash_key}`)
+  }
+  return tags
 }
 
-function GroupTrialSection({ routingId }: { routingId: string }) {
+/** GroupParams 渲染组的探测 URL 与连接参数；没有参数时展示占位符。 */
+function GroupParams({ group }: { group: RoutingGroup }) {
+  const tags = groupParamTags(group)
+  if (!group.url && tags.length === 0) {
+    return <>—</>
+  }
+  return (
+    <Space wrap size="small">
+      {group.url ? (
+        <Typography.Text type="secondary" copyable>
+          {group.url}
+        </Typography.Text>
+      ) : null}
+      {tags.map((tag) => (
+        <Tag key={tag}>{tag}</Tag>
+      ))}
+    </Space>
+  )
+}
+
+const memberColumns: TableProps<GroupTestMember & { key: string }>['columns'] = [
+  {
+    title: '成员类型',
+    dataIndex: 'kind',
+    width: 120,
+    render: (value: string | undefined) => <Tag>{value ?? '—'}</Tag>,
+  },
+  { title: '匹配值', dataIndex: 'value', render: (value: string | undefined) => value ?? '—' },
+  { title: '匹配数', dataIndex: 'count', width: 100, render: (value: number | undefined) => value ?? 0 },
+  {
+    title: '样例节点',
+    dataIndex: 'sample',
+    render: (value: string[] | undefined) =>
+      value?.length ? (
+        <Space wrap size="small">
+          {value.map((node) => (
+            <Tag key={node}>{node}</Tag>
+          ))}
+        </Space>
+      ) : (
+        '—'
+      ),
+  },
+]
+
+/** GroupMatchDetails 是组匹配 Modal 的主体：总数、成员明细与完整节点列表。 */
+function GroupMatchDetails({ result }: { result: GroupTestResult }) {
+  const nodes = result.nodes ?? []
+  const nodeRows = nodes.map((name, index) => ({ key: `${index}-${name}`, index, name }))
+  const memberRows = (result.members ?? []).map((member, index) => ({
+    key: `${index}-${member.kind ?? ''}-${member.value ?? ''}`,
+    ...member,
+  }))
+  return (
+    <Flex vertical gap="middle">
+      <Space wrap size="large">
+        <Statistic title="匹配节点数" value={result.total ?? 0} />
+        <Statistic title="成员数" value={result.members?.length ?? 0} />
+        <Statistic title="节点列表" value={nodes.length} />
+      </Space>
+      <Typography.Title level={5}>成员明细</Typography.Title>
+      <Table<GroupTestMember & { key: string }>
+        size="small"
+        rowKey="key"
+        columns={memberColumns}
+        dataSource={memberRows}
+        pagination={false}
+        scroll={{ x: 'max-content' }}
+        locale={{ emptyText: '没有成员匹配' }}
+      />
+      <Typography.Title level={5}>匹配节点（{nodes.length}）</Typography.Title>
+      {nodes.length === 0 ? (
+        <Empty description="该组没有匹配任何节点" />
+      ) : (
+        <Table<{ key: string; index: number; name: string }>
+          size="small"
+          rowKey="key"
+          columns={[
+            {
+              title: '序号',
+              dataIndex: 'index',
+              width: 70,
+              render: (value: number | undefined) => (value ?? 0) + 1,
+            },
+            { title: '节点名', dataIndex: 'name' },
+          ]}
+          dataSource={nodeRows}
+          pagination={{ pageSize: 20, showSizeChanger: false, showTotal: (total) => `共 ${total} 个节点` }}
+          scroll={{ y: 320, x: 'max-content' }}
+          locale={{ emptyText: '没有匹配节点' }}
+        />
+      )}
+    </Flex>
+  )
+}
+
+interface GroupsSectionProps {
+  routingId: string
+  groups: RoutingGroup[]
+}
+
+/** GroupsSection 展示策略组声明，并按所选 Profile 的节点池试算每组的匹配节点。 */
+function GroupsSection({ routingId, groups }: GroupsSectionProps) {
+  const navigate = useNavigate()
+  const isMobile = useIsMobile()
   const profiles = useProfiles()
   const testGroup = useTestGroup(routingId)
-  const [form] = Form.useForm<GroupTrialValues>()
+  const [profileId, setProfileId] = useState<string | undefined>(undefined)
+  const [matchGroup, setMatchGroup] = useState<string | null>(null)
 
-  const handleTrial = async (values: GroupTrialValues) => {
-    try {
-      await testGroup.mutateAsync(values)
-    } catch {
-      // 错误通过下方 ErrorAlert 展示。
+  const profileOptions = (profiles.data ?? [])
+    .filter((profile) => Boolean(profile.id))
+    .map((profile) => ({ value: profile.id as string, label: profile.name ?? profile.id ?? '' }))
+  const hasProfiles = profileOptions.length > 0
+
+  const openMatch = (group: RoutingGroup) => {
+    if (!profileId || !group.name) {
+      return
     }
+    setMatchGroup(group.name)
+    testGroup.mutate({ profile_id: profileId, group: group.name })
   }
 
-  const memberColumns: TableProps<GroupTestMember>['columns'] = [
-    { title: '成员类型', dataIndex: 'kind', render: (value: string | undefined) => value ?? '—' },
-    { title: '匹配值', dataIndex: 'value', render: (value: string | undefined) => value ?? '—' },
-    { title: '匹配数', dataIndex: 'count', width: 100, render: (value: number | undefined) => value ?? 0 },
+  const closeMatch = () => {
+    setMatchGroup(null)
+    testGroup.reset()
+  }
+
+  const columns: TableProps<RoutingGroup>['columns'] = [
+    { title: '序号', key: 'order', width: 70, render: (_value, _record, index) => index + 1 },
     {
-      title: '样例节点',
-      dataIndex: 'sample',
-      render: (value: string[] | undefined) =>
-        value?.length ? (
-          <Space wrap size="small">
-            {value.map((node) => (
-              <Tag key={node}>{node}</Tag>
-            ))}
-          </Space>
-        ) : (
-          '—'
-        ),
+      title: '组名',
+      dataIndex: 'name',
+      render: (value: string | undefined) => <Typography.Text strong>{value ?? '—'}</Typography.Text>,
+    },
+    {
+      title: '类型',
+      dataIndex: 'type',
+      width: 120,
+      render: (value: string | undefined) => <Tag>{groupTypeLabels[value ?? ''] ?? value ?? '—'}</Tag>,
+    },
+    {
+      title: '成员选择器',
+      dataIndex: 'members',
+      render: (members: RoutingGroup['members'] | undefined) => <GroupMemberTags members={members} />,
+    },
+    {
+      title: '参数',
+      key: 'params',
+      render: (_value, record) => <GroupParams group={record} />,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 160,
+      fixed: 'right',
+      render: (_value, record) => (
+        <Button
+          size="small"
+          disabled={!profileId}
+          aria-label={`查看 ${record.name ?? ''} 的匹配节点`}
+          onClick={() => {
+            openMatch(record)
+          }}
+        >
+          查看匹配节点
+        </Button>
+      ),
+    },
+  ]
+
+  return (
+    <Flex vertical gap="middle">
+      {profiles.isError ? (
+        <ErrorAlert
+          error={profiles.error}
+          title="Profile 列表加载失败"
+          onRetry={() => {
+            void profiles.refetch()
+          }}
+        />
+      ) : null}
+      {!profiles.isPending && !hasProfiles ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="还没有 Profile，无法预演组匹配"
+          description="组匹配预览需要 Profile 的节点池（源顺序与节点处理）。请先创建 Profile 并绑定源，再回到这里查看每组实际匹配的节点。"
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                navigate('/profiles')
+              }}
+            >
+              去创建 Profile
+            </Button>
+          }
+        />
+      ) : (
+        <Flex align="center" wrap gap="small">
+          <Typography.Text>节点池 Profile</Typography.Text>
+          <Select
+            placeholder="选择用于节点匹配试算的 Profile"
+            loading={profiles.isPending}
+            value={profileId}
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            options={profileOptions}
+            onChange={(value: string | undefined) => {
+              setProfileId(value)
+              testGroup.reset()
+            }}
+          />
+          <Typography.Text type="secondary">试算按该 Profile 的源顺序与节点池展开，不生成完整配置。</Typography.Text>
+        </Flex>
+      )}
+      {hasProfiles && !profileId ? (
+        <Alert
+          type="info"
+          showIcon
+          title="选择 Profile 后可查看每组的实际匹配节点"
+          description="每行“查看匹配节点”会按该 Profile 的节点池真实展开组，结果只用于确认，不写入任何配置。"
+        />
+      ) : null}
+      <Table<RoutingGroup>
+        size="small"
+        rowKey={(record) => record.name ?? ''}
+        columns={columns}
+        dataSource={groups}
+        pagination={{ pageSize: 15, showSizeChanger: false }}
+        scroll={{ x: 'max-content' }}
+        locale={{ emptyText: '没有策略组' }}
+      />
+      <Modal
+        title={`组匹配：${matchGroup ?? ''}`}
+        open={Boolean(matchGroup)}
+        centered
+        destroyOnHidden
+        width={isMobile ? '100%' : 900}
+        onCancel={closeMatch}
+        footer={<Button onClick={closeMatch}>关闭</Button>}
+      >
+        {testGroup.isPending ? (
+          <LoadingBlock tip="正在按 Profile 节点池展开组" />
+        ) : testGroup.isError ? (
+          <ErrorAlert error={testGroup.error} title="组匹配失败" />
+        ) : testGroup.data ? (
+          <GroupMatchDetails result={testGroup.data} />
+        ) : null}
+      </Modal>
+    </Flex>
+  )
+}
+
+interface RulesetsSectionProps {
+  rulesets: RoutingRuleset[]
+}
+
+/** RulesetsSection 展示规则集声明；展开后的最终 rules 只在 Profile 生成时产生。 */
+function RulesetsSection({ rulesets }: RulesetsSectionProps) {
+  const rulesetRows = rulesets.map((ruleset, index) => ({
+    key: `${index}-${ruleset.kind ?? ''}-${ruleset.group ?? ''}`,
+    ...ruleset,
+  }))
+  const columns: TableProps<RoutingRuleset & { key: string }>['columns'] = [
+    { title: '序号', key: 'order', width: 70, render: (_value, _record, index) => index + 1 },
+    {
+      title: '目标组',
+      dataIndex: 'group',
+      render: (value: string | undefined) => <Tag color="geekblue">{value ?? '—'}</Tag>,
+    },
+    {
+      title: '类型',
+      dataIndex: 'kind',
+      width: 130,
+      render: (value: string | undefined) => (
+        <Tag color={rulesetKindColors[value ?? ''] ?? 'default'}>
+          {rulesetKindLabels[value ?? ''] ?? value ?? '—'}
+        </Tag>
+      ),
+    },
+    {
+      title: '标识',
+      key: 'source',
+      render: (_value, record) => <RulesetSourceText ruleset={record} />,
+    },
+    {
+      title: '格式',
+      dataIndex: 'format',
+      width: 120,
+      render: (value: string | undefined) => (value ? (rulesetFormatLabels[value] ?? value) : '—'),
+    },
+    {
+      title: 'interval',
+      dataIndex: 'interval',
+      width: 100,
+      render: (value: number | undefined) => (value ? `${value}s` : '—'),
+    },
+  ]
+
+  const hasInline = rulesets.some((ruleset) => (ruleset.inline?.length ?? 0) > 0)
+
+  return (
+    <Flex vertical gap="middle">
+      <Alert
+        type="info"
+        showIcon
+        title="规则集在生成最终配置时展开为内联 rules"
+        description="路由中间模型保留规则集来源（URL/GEOSITE/GEOIP/内联）以便确认目标组；生成 Profile 或订阅时按已批准内容展开为内联 rules，不生成 rule-providers。最终 rules 以 Profile 预览为准，本页不展示展开结果。"
+      />
+      <Table<RoutingRuleset & { key: string }>
+        size="small"
+        rowKey="key"
+        columns={columns}
+        dataSource={rulesetRows}
+        pagination={{ pageSize: 15, showSizeChanger: false }}
+        scroll={{ x: 'max-content' }}
+        locale={{ emptyText: '没有规则集' }}
+        expandable={
+          hasInline
+            ? {
+                rowExpandable: (record) => Boolean(record.inline?.length),
+                expandedRowRender: (record) => (
+                  <Flex vertical gap="small">
+                    {(record.inline ?? []).map((rule, index) => (
+                      <Typography.Text key={`${rule}-${index}`} code>
+                        {rule}
+                      </Typography.Text>
+                    ))}
+                  </Flex>
+                ),
+              }
+            : undefined
+        }
+      />
+      <PendingRulesetsSection />
+    </Flex>
+  )
+}
+
+// RuleRow 是显式规则表格的行：序号、原始规则、类型与目标组。
+interface RuleRow {
+  key: string
+  index: number
+  rule: string
+  type: string
+  target: string
+}
+
+/** ruleParts 从 mihomo 规则字符串中拆出类型与目标组；目标组是最后一段。 */
+function ruleParts(rule: string): { type: string; target: string } {
+  const fields = rule.split(',')
+  const type = (fields[0] ?? '').trim().toUpperCase()
+  const target = fields.length > 1 ? (fields[fields.length - 1] ?? '').trim() : ''
+  return { type, target: target || '—' }
+}
+
+interface RulesSectionProps {
+  rules: string[]
+  compileOptions: RoutingCompileOptions | undefined
+}
+
+/** RulesSection 展示显式规则的顺序、类型与目标组，并说明 MATCH 的位置约束。 */
+function RulesSection({ rules, compileOptions }: RulesSectionProps) {
+  const rows: RuleRow[] = rules.map((rule, index) => ({
+    key: `${index}-${rule}`,
+    index,
+    rule,
+    ...ruleParts(rule),
+  }))
+
+  const columns: TableProps<RuleRow>['columns'] = [
+    {
+      title: '序号',
+      dataIndex: 'index',
+      width: 70,
+      render: (value: number | undefined) => (value ?? 0) + 1,
+    },
+    {
+      title: '类型',
+      dataIndex: 'type',
+      width: 130,
+      render: (value: string | undefined) =>
+        value === 'MATCH' ? <Tag color="gold">MATCH</Tag> : <Tag>{value || '—'}</Tag>,
+    },
+    {
+      title: '规则',
+      dataIndex: 'rule',
+      render: (value: string | undefined) => (
+        <Typography.Text code ellipsis={{ tooltip: value }}>
+          {value ?? '—'}
+        </Typography.Text>
+      ),
+    },
+    {
+      title: '目标',
+      dataIndex: 'target',
+      width: 180,
+      render: (value: string | undefined) => <Tag color="geekblue">{value ?? '—'}</Tag>,
     },
   ]
 
@@ -253,64 +654,45 @@ function GroupTrialSection({ routingId }: { routingId: string }) {
       <Alert
         type="info"
         showIcon
-        title="组结构化编辑器依赖结构化 routing 契约"
-        description="管理 API 当前只暴露 routing.model 文本，组的增删改在“原始 YAML”中完成；此处提供基于 profile 节点池的组匹配试算。"
+        title="显式规则按顺序输出，MATCH 唯一且最后"
+        description="规则集在 Profile 生成时按已批准内容内联到显式规则附近；最终 mihomo 配置的 rules 以 Profile 预览为准，本页只展示路由模型的显式规则。"
       />
-      <Form form={form} layout="inline" onFinish={(values) => void handleTrial(values)}>
-        <Form.Item
-          name="profile_id"
-          label="Profile"
-          rules={[{ required: true, message: '请选择 Profile' }]}
-        >
-          <Select
-            loading={profiles.isPending}
-            placeholder="用于确定源顺序与节点池"
-            options={(profiles.data ?? [])
-              .filter((profile) => Boolean(profile.id))
-              .map((profile) => ({ value: profile.id as string, label: profile.name ?? profile.id ?? '' }))}
-          />
-        </Form.Item>
-        <Form.Item name="group" label="组名" rules={[{ required: true, message: '请输入组名' }]}>
-          <Input placeholder="例如 🇭🇰 香港节点" />
-        </Form.Item>
-        <Form.Item>
-          <Button type="primary" htmlType="submit" loading={testGroup.isPending}>
-            试算
-          </Button>
-        </Form.Item>
-      </Form>
-      {profiles.isError ? <ErrorAlert error={profiles.error} title="Profile 列表加载失败" /> : null}
-      {testGroup.isError ? <ErrorAlert error={testGroup.error} title="组试算失败" /> : null}
-      {testGroup.data ? (
-        <Flex vertical gap="middle">
-          <Space>
-            <Statistic title="匹配节点数" value={testGroup.data.total ?? 0} />
-            <Typography.Text type="secondary">组：{testGroup.data.group ?? '—'}</Typography.Text>
-          </Space>
-          <Table<GroupTestMember>
-            size="small"
-            rowKey={(record) => `${record.kind ?? ''}-${record.value ?? ''}`}
-            columns={memberColumns}
-            dataSource={testGroup.data.members ?? []}
-            pagination={false}
-            locale={{ emptyText: '没有成员匹配' }}
-          />
-        </Flex>
-      ) : (
-        <Empty description="输入组名并选择 Profile 后试算匹配节点数" />
-      )}
+      {compileOptions ? (
+        <Descriptions
+          size="small"
+          column={{ xs: 1, md: 2 }}
+          items={[
+            {
+              key: 'enable_rules',
+              label: 'enable_rules',
+              children: compileOptions.enable_rules ? (
+                <Tag color="green">启用</Tag>
+              ) : (
+                <Tag color="gold">关闭（最终配置不输出规则集与显式规则）</Tag>
+              ),
+            },
+            {
+              key: 'overwrite_base_rules',
+              label: 'overwrite_base_rules',
+              children: compileOptions.overwrite_base_rules ? (
+                <Tag>覆盖 base 规则</Tag>
+              ) : (
+                <Tag>保留 base 规则（插入到 MATCH 之前）</Tag>
+              ),
+            },
+          ]}
+        />
+      ) : null}
+      <Table<RuleRow>
+        size="small"
+        rowKey="key"
+        columns={columns}
+        dataSource={rows}
+        pagination={{ pageSize: 20, showSizeChanger: false }}
+        scroll={{ x: 'max-content' }}
+        locale={{ emptyText: '没有显式规则' }}
+      />
     </Flex>
-  )
-}
-
-function ContractGapAlert({ tab }: { tab: string }) {
-  return (
-    <Alert
-      type="info"
-      showIcon
-      title={`${tab} 的结构化编辑依赖结构化 routing 契约`}
-      description="管理 API 目前只暴露 routing.model 文本（OpenAPI Routing.model: string）。导入与编辑的完整内容请在“原始 YAML”中维护；此页在契约补齐前不提供结构化表单，避免与后端模型漂移。"
-    />
   )
 }
 
@@ -379,23 +761,18 @@ function RoutingEditorContent({ routingId, routing }: RoutingEditorContentProps)
           items={[
             {
               key: 'groups',
-              label: '组',
-              children: <GroupTrialSection routingId={routingId} />,
+              label: '策略组',
+              children: <GroupsSection routingId={routingId} groups={routing.groups ?? []} />,
             },
             {
               key: 'rulesets',
               label: '规则集',
-              children: <PendingRulesetsSection />,
+              children: <RulesetsSection rulesets={routing.rulesets ?? []} />,
             },
             {
               key: 'rules',
               label: '规则',
-              children: <ContractGapAlert tab="规则" />,
-            },
-            {
-              key: 'imports',
-              label: '导入',
-              children: <ContractGapAlert tab="导入层" />,
+              children: <RulesSection rules={routing.rules ?? []} compileOptions={routing.compile_options} />,
             },
             {
               key: 'raw',
@@ -405,7 +782,7 @@ function RoutingEditorContent({ routingId, routing }: RoutingEditorContentProps)
                   type="info"
                   showIcon
                   title="窄屏不展示完整路由编辑器"
-                  description="请在桌面端编辑原始 YAML；窄屏仅保留组试算与规则集确认。"
+                  description="请在桌面端编辑原始 YAML；窄屏仅保留组匹配试算与规则集确认。"
                 />
               ) : (
                 <Flex vertical gap="middle">
@@ -428,7 +805,7 @@ function RoutingEditorContent({ routingId, routing }: RoutingEditorContentProps)
   )
 }
 
-/** 路由编辑器：Raw YAML 编辑 + 组试算 + 规则集 pending diff；结构化 Tabs 待契约补齐。 */
+/** 路由编辑器：结构化策略组/规则集/规则 + 按 Profile 节点池的组匹配预览 + Raw YAML。 */
 export function RoutingEditorPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()

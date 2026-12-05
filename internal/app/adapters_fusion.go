@@ -161,6 +161,7 @@ func (groupTester) TestGroup(ctx context.Context, in GroupTestRequest) (GroupTes
 	if err != nil {
 		return GroupTestResult{}, &DiagnosticError{Diagnostics: compileDiags, Err: err}
 	}
+	nodes := groupExpansionNodes(compiledGroup, compileDiags)
 	members := make([]GroupTestMember, 0, len(group.Members))
 	for _, member := range group.Members {
 		kind, kindOK := member.Kind()
@@ -186,7 +187,8 @@ func (groupTester) TestGroup(ctx context.Context, in GroupTestRequest) (GroupTes
 	}
 	return GroupTestResult{
 		Group:   group.Name,
-		Total:   groupExpansionCount(compiledGroup, compileDiags),
+		Total:   len(nodes),
+		Nodes:   nodes,
 		Members: members,
 	}, nil
 }
@@ -279,12 +281,34 @@ func groupTestCompile(ctx context.Context, in GroupTestRequest, pool domain.Node
 // An empty expansion falls back to DIRECT in the compiler; it is reported as 0
 // here because the trial counts matched nodes, not the fallback.
 func groupExpansionCount(compiled routing.CompiledGroup, diags domain.Diagnostics) int {
+	return len(groupExpansionNodes(compiled, diags))
+}
+
+// groupExpansionNodes returns the complete matched node list of one compiled
+// group. Like the count, an empty expansion that fell back to DIRECT yields no
+// matched nodes.
+func groupExpansionNodes(compiled routing.CompiledGroup, diags domain.Diagnostics) []string {
+	if groupFellBackToDirect(compiled, diags) {
+		return []string{}
+	}
+	return append([]string{}, compiled.Proxies...)
+}
+
+// groupFellBackToDirect reports whether the compiler replaced an empty group
+// expansion with the DIRECT sentinel. The compiler emits RTE_EMPTY_GROUP for
+// that case and names the group in the warning, but attaches no location, so the
+// group name in the message is what attributes the warning.
+func groupFellBackToDirect(compiled routing.CompiledGroup, diags domain.Diagnostics) bool {
+	if len(compiled.Proxies) != 1 || compiled.Proxies[0] != "DIRECT" {
+		return false
+	}
+	prefix := fmt.Sprintf("group %q", compiled.Name)
 	for _, diag := range diags {
-		if diag.Code == routing.CodeGroupEmpty && diag.Location != nil && diag.Location["group"] == compiled.Name {
-			return 0
+		if diag.Code == routing.CodeGroupEmpty && strings.Contains(diag.Message, prefix) {
+			return true
 		}
 	}
-	return len(compiled.Proxies)
+	return false
 }
 
 // groupSample returns the first few matched names.
