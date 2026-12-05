@@ -1,0 +1,107 @@
+# Single verification workflow for SubFusion.
+#
+# The toolchain is pinned: Go from go.mod (1.26), Node 24 with pnpm from
+# web/package.json, and the mihomo v1.19.34 validation binary with
+# pre-provisioned geodata. There is deliberately one pipeline: scripts/check.sh
+# is the only gate and this workflow only prepares its inputs and runs it.
+#
+# Caching is bounded by GitHub's repository cache quota (10 GiB, least-recently
+# used entries evicted): the Go module/build cache, the pnpm store, and one
+# immutable cache entry per pinned mihomo/geodata version. A version bump uses a
+# new key, so the previous entry ages out instead of growing without limit.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MIHOMO_VERSION: v1.19.34
+  # Official mihomo release artifacts; both checksums pin the exact bytes.
+  MIHOMO_URL: https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-amd64-v1.19.34.gz
+  MIHOMO_GZ_SHA256: 223fab877e5795ce780ba39902e5f0b1113c1256ae244a7160f1165e017e9ccc
+  MIHOMO_BIN_SHA256: 0a68807c7c93963bb66d07717fe0f3ac3945b422b525f8a1e19438d278d7ae11
+  # Geodata is pinned by an immutable commit SHA on the `release` branch of
+  # MetaCubeX/meta-rules-dat. The project publishes only a moving `latest`
+  # release tag, so the commit SHA plus the file checksums are the stable
+  # reference; a new snapshot is adopted by updating all three values.
+  GEODATA_REF: 4c009c21ef2a76d210113a4951aa1299c4961331
+  GEOSITE_URL: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/4c009c21ef2a76d210113a4951aa1299c4961331/geosite.dat
+  GEOSITE_SHA256: b58492b1c74cab52a97d2ec929480fd1978f94678de55fa23cfc9c8d56139b7a
+  GEOIP_METADB_URL: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/4c009c21ef2a76d210113a4951aa1299c4961331/geoip.metadb
+  GEOIP_METADB_SHA256: 0edaedd797e666773119000328038716cbc0f205eaf13d758ec309f225da1378
+  # Default locations expected by the mihomo harness in docs/testing.md.
+  MIHOMO_BIN: /tmp/mihomo
+  MIHOMO_HOME: /tmp/mihomo-home
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Cache mihomo binary and geodata
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/mihomo
+            /tmp/mihomo-home
+          key: ${{ runner.os }}-mihomo-${{ env.MIHOMO_VERSION }}-geodata-${{ env.GEODATA_REF }}
+
+      # Restored cache entries are verified against the pinned checksums and are
+      # re-downloaded on any mismatch, so a stale or corrupted cache can never
+      # change what the checks run against.
+      - name: Prepare mihomo validation binary and geodata
+        run: |
+          set -euo pipefail
+          verify() { printf '%s  %s\n' "$2" "$1" | sha256sum --check --status -; }
+
+          if ! { [[ -x $MIHOMO_BIN ]] && verify "$MIHOMO_BIN" "$MIHOMO_BIN_SHA256"; }; then
+            curl -fsSL --retry 3 --retry-delay 2 -o /tmp/mihomo.gz "$MIHOMO_URL"
+            verify /tmp/mihomo.gz "$MIHOMO_GZ_SHA256"
+            gunzip -f /tmp/mihomo.gz
+            verify "$MIHOMO_BIN" "$MIHOMO_BIN_SHA256"
+            chmod 0755 "$MIHOMO_BIN"
+          fi
+
+          mkdir -p "$MIHOMO_HOME"
+          if ! { [[ -f $MIHOMO_HOME/GeoSite.dat ]] && verify "$MIHOMO_HOME/GeoSite.dat" "$GEOSITE_SHA256"; }; then
+            curl -fsSL --retry 3 --retry-delay 2 -o "$MIHOMO_HOME/GeoSite.dat" "$GEOSITE_URL"
+            verify "$MIHOMO_HOME/GeoSite.dat" "$GEOSITE_SHA256"
+          fi
+          if ! { [[ -f $MIHOMO_HOME/geoip.metadb ]] && verify "$MIHOMO_HOME/geoip.metadb" "$GEOIP_METADB_SHA256"; }; then
+            curl -fsSL --retry 3 --retry-delay 2 -o "$MIHOMO_HOME/geoip.metadb" "$GEOIP_METADB_URL"
+            verify "$MIHOMO_HOME/geoip.metadb" "$GEOIP_METADB_SHA256"
+          fi
+
+          "$MIHOMO_BIN" -v
+
+      - name: Run repository verification
+        run: bash scripts/check.sh
