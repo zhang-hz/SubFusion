@@ -30,7 +30,6 @@
 - 单元/集成测试默认离线：使用 fake `Fetcher`、`httptest`、临时 SQLite，不访问公网。
 - 真实 `mihomo -t` 测试使用固定二进制与预置 geodata；不依赖运行期下载。
 - 合成 fixtures 放 `testdata/`；使用不同的假域名与假凭证，不提交真实订阅、token、节点域名或真实配置。
-- 现有 `fixtures/VPN1.yaml` 脱敏后 hosts key 重复，不能作为有效验收输入；验收使用不同假域名的合成 VPN1/VPN2。
 - 临时数据库、导出文件、脚本放 `mktemp -d` 或 `.tmp/`；测试结束清理。Docker 构建缓存按 [AGENTS.md](../AGENTS.md) 第 9 节管理。
 - 不使用真实机场订阅作为 CI 依赖；真实配置验收由本地/人工完成。
 

@@ -5,7 +5,6 @@ SubFusion 的离线合成测试数据。所有域名、URL、地址、节点名�
 ## 边界
 
 - 不提交真实订阅、token、机场节点域名、真实密码或真实配置片段。
-- 现有仓库根 `fixtures/VPN1.yaml`、`fixtures/VPN2.yaml` 是脱敏后的历史真实配置，脱敏导致 `hosts` key 重复（同一 key 多次出现），不是有效 YAML 语义输入，**不能作为验收输入**；验收一律使用本目录的合成源。
 - 源解析只取 `proxies`、`dns`、`hosts`；两个源里的 `sniffer`、`proxy-groups`、`rules` 用于验证机场运行参数被忽略（记为 ignored），不进入最终配置。
 - 文件只描述稳态结构，不含日期、进度或真实环境信息。
 
