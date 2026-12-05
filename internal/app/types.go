@@ -183,12 +183,15 @@ type RoutingDetail struct {
 	Model string `json:"model"`
 }
 
-// RoutingCreateInput is the JSON input of POST /api/routings.
+// RoutingCreateInput is the JSON input of POST /api/routings. A non-empty
+// RoutingID commits the import by replacing that routing's model and import
+// metadata instead of creating a new routing.
 type RoutingCreateInput struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Model    string `json:"model"`
-	ImportID string `json:"import_id"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Model     string `json:"model"`
+	ImportID  string `json:"import_id"`
+	RoutingID string `json:"routing_id"`
 }
 
 // RoutingPatchInput is the JSON input of PATCH /api/routings/{id}.
@@ -218,11 +221,13 @@ type GroupTestResult struct {
 }
 
 // ImportPreview is the documented response of the INI import preview endpoint.
+// Diff is set only for a re-import with target_routing_id.
 type ImportPreview struct {
 	ImportID    *string              `json:"import_id"`
 	Routing     ImportPreviewRouting `json:"routing"`
 	Tree        any                  `json:"tree,omitempty"`
 	Report      any                  `json:"report,omitempty"`
+	Diff        *ImportDiff          `json:"diff,omitempty"`
 	Diagnostics domain.Diagnostics   `json:"diagnostics"`
 }
 

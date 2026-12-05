@@ -691,3 +691,60 @@ func TestFetchCache(t *testing.T) {
 		t.Fatalf("PutFetchCache(empty content) = %v, want ErrInvalid", err)
 	}
 }
+
+func TestReplaceRoutingModel(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	seedRouting(t, db, "acl4ssr")
+	original, err := db.GetRouting(ctx, "acl4ssr")
+	if err != nil {
+		t.Fatalf("GetRouting: %v", err)
+	}
+
+	const replacementModel = "version: 1\ngroups: []\nrules:\n  - MATCH,DIRECT\n"
+	const replacementMeta = `{"tree":{"ref":"main.ini"}}`
+	if err := db.ReplaceRoutingModel(ctx, "acl4ssr", replacementModel, replacementMeta); err != nil {
+		t.Fatalf("ReplaceRoutingModel: %v", err)
+	}
+	replaced, err := db.GetRouting(ctx, "acl4ssr")
+	if err != nil {
+		t.Fatalf("GetRouting after replace: %v", err)
+	}
+	if replaced.ID != original.ID || replaced.Name != original.Name {
+		t.Fatalf("replacement changed identity: %+v", replaced)
+	}
+	if !replaced.CreatedAt.Equal(original.CreatedAt) {
+		t.Fatalf("replacement changed created_at: %+v", replaced)
+	}
+	if replaced.ModelYAML != replacementModel || replaced.ImportMeta != replacementMeta {
+		t.Fatalf("replacement did not store model/import_meta: %+v", replaced)
+	}
+	if replaced.UpdatedAt.Before(original.UpdatedAt) {
+		t.Fatalf("replacement moved updated_at backwards: %+v", replaced)
+	}
+
+	if err := db.ReplaceRoutingModel(ctx, "missing", replacementModel, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ReplaceRoutingModel(missing) = %v, want ErrNotFound", err)
+	}
+	invalid := map[string]struct {
+		id, model, meta string
+	}{
+		"bad id":      {id: "ACL", model: replacementModel},
+		"empty model": {id: "acl4ssr", model: " "},
+		"bad import":  {id: "acl4ssr", model: replacementModel, meta: "not json"},
+	}
+	for name, input := range invalid {
+		t.Run(name, func(t *testing.T) {
+			if err := db.ReplaceRoutingModel(ctx, input.id, input.model, input.meta); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("ReplaceRoutingModel(%s) = %v, want ErrInvalid", name, err)
+			}
+		})
+	}
+	afterFailures, err := db.GetRouting(ctx, "acl4ssr")
+	if err != nil {
+		t.Fatalf("GetRouting after failures: %v", err)
+	}
+	if afterFailures.ModelYAML != replacementModel || afterFailures.ImportMeta != replacementMeta {
+		t.Fatalf("failed replacements modified the routing: %+v", afterFailures)
+	}
+}

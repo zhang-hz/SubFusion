@@ -80,7 +80,11 @@ func (h *apiHandler) createRouting(w http.ResponseWriter, r *http.Request, _ aut
 		h.writeFailure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, routing)
+	status := http.StatusCreated
+	if strings.TrimSpace(input.RoutingID) != "" {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, routing)
 }
 
 func (h *apiHandler) getRouting(id string) authedFunc {
@@ -126,9 +130,10 @@ type importPreviewJSON struct {
 		Name    string  `json:"name"`
 		Content *string `json:"content"`
 	} `json:"layers"`
-	Files      map[string]string `json:"files"`
-	URLs       []string          `json:"urls"`
-	ImportRoot *string           `json:"import_root"`
+	Files           map[string]string `json:"files"`
+	URLs            []string          `json:"urls"`
+	ImportRoot      *string           `json:"import_root"`
+	TargetRoutingID *string           `json:"target_routing_id"`
 }
 
 // handleImportPreview parses either the JSON or multipart import request and
@@ -189,6 +194,9 @@ func importRequestFromJSON(body importPreviewJSON) app.ImportRequest {
 	if body.ImportRoot != nil {
 		request.ImportRoot = *body.ImportRoot
 	}
+	if body.TargetRoutingID != nil {
+		request.TargetRoutingID = *body.TargetRoutingID
+	}
 	return request
 }
 
@@ -209,6 +217,7 @@ func (h *apiHandler) decodeMultipartImport(w http.ResponseWriter, r *http.Reques
 	}
 	request.Entry = r.FormValue("entry")
 	request.ImportRoot = r.FormValue("import_root")
+	request.TargetRoutingID = r.FormValue("target_routing_id")
 	request.URLs = append(request.URLs, r.MultipartForm.Value["url"]...)
 	for index, content := range r.MultipartForm.Value["layer"] {
 		name := "layer-" + itoa(index+1) + ".ini"

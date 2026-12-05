@@ -144,7 +144,13 @@ func (s *Service) Routing(ctx context.Context, id string) (RoutingDetail, error)
 
 // CreateRouting creates a routing either from a direct model or from a pending
 // import preview. The converted model is validated before it reaches storage.
+// A non-empty RoutingID instead commits the import as an in-place replacement of
+// that routing; the replacement preserves the routing id and name and discards
+// every hand edit of the previous model.
 func (s *Service) CreateRouting(ctx context.Context, in RoutingCreateInput) (RoutingDetail, error) {
+	if strings.TrimSpace(in.RoutingID) != "" {
+		return s.replaceRoutingFromImport(ctx, in)
+	}
 	var (
 		modelYAML  string
 		importMeta string
@@ -193,6 +199,43 @@ func (s *Service) CreateRouting(ctx context.Context, in RoutingCreateInput) (Rou
 		return RoutingDetail{}, err
 	}
 	return s.Routing(ctx, id)
+}
+
+// replaceRoutingFromImport commits one pending import preview by replacing an
+// existing routing. The target routing is resolved before the pending preview
+// is consumed; the single-statement store update then changes model and import
+// metadata together, so a failed replace never modifies the stored routing.
+func (s *Service) replaceRoutingFromImport(ctx context.Context, in RoutingCreateInput) (RoutingDetail, error) {
+	targetID := strings.TrimSpace(in.RoutingID)
+	if strings.TrimSpace(in.ImportID) == "" {
+		return RoutingDetail{}, badRequest("IMPORT_REQUIRED", "routing_id replacement requires import_id")
+	}
+	if id := strings.TrimSpace(in.ID); id != "" && id != targetID {
+		return RoutingDetail{}, badRequest("ROUTING_ID_CONFLICT", "id and routing_id must agree for a replacement")
+	}
+	if !domain.ValidID(targetID) {
+		return RoutingDetail{}, invalid("ID_INVALID", "routing id does not match the identifier format")
+	}
+	if _, err := s.Store.GetRouting(ctx, targetID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return RoutingDetail{}, notFound("ROUTING_NOT_FOUND", "target routing "+targetID+" does not exist")
+		}
+		return RoutingDetail{}, err
+	}
+	pending, ok := s.imports.take(in.ImportID, s.now().UTC())
+	if !ok {
+		return RoutingDetail{}, invalid("IMPORT_NOT_FOUND", "import preview does not exist or expired")
+	}
+	if _, _, err := s.validateRoutingModel(ctx, pending.routingYAML); err != nil {
+		return RoutingDetail{}, err
+	}
+	if err := s.Store.ReplaceRoutingModel(ctx, targetID, pending.routingYAML, pending.importMeta); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return RoutingDetail{}, notFound("ROUTING_NOT_FOUND", "target routing "+targetID+" does not exist")
+		}
+		return RoutingDetail{}, err
+	}
+	return s.Routing(ctx, targetID)
 }
 
 // UpdateRouting replaces the routing model. The id and import metadata are
@@ -260,6 +303,12 @@ func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportP
 	if err != nil {
 		return ImportPreview{}, fmt.Errorf("app: encode import metadata: %w", err)
 	}
+	// A re-import diff needs the target routing; a missing target fails the
+	// preview explicitly and leaves no pending import behind.
+	diff, err := s.importPreviewDiff(ctx, req.TargetRoutingID, result.Routing)
+	if err != nil {
+		return ImportPreview{}, err
+	}
 	importID, err := newID("imp")
 	if err != nil {
 		return ImportPreview{}, err
@@ -276,6 +325,7 @@ func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportP
 		Routing:     ImportPreviewRouting{Model: modelYAML, Counts: countRouting(result.Routing)},
 		Tree:        result.Tree,
 		Report:      result.Report,
+		Diff:        diff,
 		Diagnostics: diags,
 	}, nil
 }

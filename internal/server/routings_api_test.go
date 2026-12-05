@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"subfusion/internal/domain"
 )
 
@@ -125,11 +127,13 @@ func TestImportPreviewJSONAndCommit(t *testing.T) {
 
 func TestImportPreviewMultipart(t *testing.T) {
 	env := newTestServer(t)
+	env.seedRouting(t, "rt")
 	var buffer bytes.Buffer
 	writer := multipart.NewWriter(&buffer)
 	_ = writer.WriteField("entry", "main.ini")
 	_ = writer.WriteField("layer", "[custom]\n")
 	_ = writer.WriteField("url", "https://example.test/extra.ini")
+	_ = writer.WriteField("target_routing_id", "rt")
 	filePart, err := writer.CreateFormFile("file", "snippets/groups.txt")
 	if err != nil {
 		t.Fatalf("CreateFormFile: %v", err)
@@ -155,6 +159,11 @@ func TestImportPreviewMultipart(t *testing.T) {
 	}
 	if env.importer.calls != 1 {
 		t.Fatalf("importer calls = %d", env.importer.calls)
+	}
+	var preview importPreviewResponse
+	decodeJSON(t, recorder, &preview)
+	if preview.ImportID == nil || preview.Diff == nil || preview.Diff.TargetRoutingID != "rt" {
+		t.Fatalf("multipart preview = %+v", preview)
 	}
 }
 
@@ -206,5 +215,118 @@ func TestPreviewTimeoutMapsTo504(t *testing.T) {
 	}
 	if detail := decodeFailure(t, recorder); detail.Code != "UPSTREAM_TIMEOUT" {
 		t.Fatalf("envelope = %+v", detail)
+	}
+}
+
+// parseTestRoutingModel parses one routing YAML for import seam fixtures.
+func parseTestRoutingModel(t *testing.T, modelYAML string) domain.Routing {
+	t.Helper()
+	routing := domain.NewRouting()
+	if err := yaml.Unmarshal([]byte(modelYAML), &routing); err != nil {
+		t.Fatalf("parse routing model: %v", err)
+	}
+	if err := routing.Validate(); err != nil {
+		t.Fatalf("validate routing model: %v", err)
+	}
+	return routing
+}
+
+// importPreviewResponse is the subset of the import preview response used by
+// the re-import API tests.
+type importPreviewResponse struct {
+	ImportID *string `json:"import_id"`
+	Diff     *struct {
+		TargetRoutingID string `json:"target_routing_id"`
+		Changed         bool   `json:"changed"`
+		Summary         struct {
+			Rules struct {
+				Added int `json:"added"`
+			} `json:"rules"`
+		} `json:"summary"`
+	} `json:"diff"`
+}
+
+func TestImportPreviewTargetDiffAndReplaceCommit(t *testing.T) {
+	env := newTestServer(t)
+	env.seedRouting(t, "rt")
+	importedModel := strings.Replace(testRoutingYAML, `  - "MATCH,Proxy"`, `  - "DOMAIN,new.example.test,Proxy"
+  - "MATCH,Proxy"`, 1)
+	env.importer.result.Routing = parseTestRoutingModel(t, importedModel)
+
+	body, _ := json.Marshal(map[string]any{"entry": "main.ini", "target_routing_id": "rt"})
+	recorder := env.authRequest(t, http.MethodPost, "/api/routings/import/preview", body)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("target preview = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var preview importPreviewResponse
+	decodeJSON(t, recorder, &preview)
+	if preview.ImportID == nil || preview.Diff == nil {
+		t.Fatalf("preview = %+v", preview)
+	}
+	if preview.Diff.TargetRoutingID != "rt" || !preview.Diff.Changed || preview.Diff.Summary.Rules.Added != 1 {
+		t.Fatalf("diff = %+v", preview.Diff)
+	}
+
+	// Committing with routing_id replaces the existing routing: 200, same id.
+	body, _ = json.Marshal(map[string]any{"import_id": *preview.ImportID, "routing_id": "rt"})
+	recorder = env.authRequest(t, http.MethodPost, "/api/routings", body)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("replace commit = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var replaced struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Model  string `json:"model"`
+		Counts struct {
+			Rules int `json:"rules"`
+		} `json:"counts"`
+	}
+	decodeJSON(t, recorder, &replaced)
+	if replaced.ID != "rt" || replaced.Name != "rt" || replaced.Counts.Rules != 2 {
+		t.Fatalf("replaced routing = %+v", replaced)
+	}
+	if !strings.Contains(replaced.Model, "new.example.test") {
+		t.Fatalf("replaced model = %q", replaced.Model)
+	}
+
+	// A missing target is an explicit 404 for preview.
+	body, _ = json.Marshal(map[string]any{"entry": "main.ini", "target_routing_id": "absent"})
+	recorder = env.authRequest(t, http.MethodPost, "/api/routings/import/preview", body)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("missing target preview = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if detail := decodeFailure(t, recorder); detail.Code != "ROUTING_NOT_FOUND" {
+		t.Fatalf("missing target envelope = %+v", detail)
+	}
+
+	// A failed replacement does not modify the routing.
+	body, _ = json.Marshal(map[string]any{"entry": "main.ini"})
+	recorder = env.authRequest(t, http.MethodPost, "/api/routings/import/preview", body)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("fresh preview = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var fresh importPreviewResponse
+	decodeJSON(t, recorder, &fresh)
+	if fresh.ImportID == nil {
+		t.Fatalf("fresh preview misses import id")
+	}
+	body, _ = json.Marshal(map[string]any{"import_id": *fresh.ImportID, "routing_id": "absent"})
+	recorder = env.authRequest(t, http.MethodPost, "/api/routings", body)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("missing target replace = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	recorder = env.authRequest(t, http.MethodGet, "/api/routings/rt", nil)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "new.example.test") {
+		t.Fatalf("failed replace modified routing: %d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	// A replacement must come from an import preview, not a raw model.
+	body, _ = json.Marshal(map[string]any{"model": importedModel, "routing_id": "rt"})
+	recorder = env.authRequest(t, http.MethodPost, "/api/routings", body)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("replace without import = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if detail := decodeFailure(t, recorder); detail.Code != "IMPORT_REQUIRED" {
+		t.Fatalf("replace without import envelope = %+v", detail)
 	}
 }

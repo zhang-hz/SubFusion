@@ -127,6 +127,9 @@ type ImportRequest struct {
 	Zip        []byte
 	URLs       []string
 	ImportRoot string
+	// TargetRoutingID selects the existing routing a re-import is diffed
+	// against; empty means the import creates a new routing.
+	TargetRoutingID string
 	// AllowPrivate relaxes the remote-fetch SSRF policy for import URLs. It is
 	// filled from the allow_private_sources setting by the use case.
 	AllowPrivate bool

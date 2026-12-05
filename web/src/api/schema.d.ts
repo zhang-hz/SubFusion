@@ -612,7 +612,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** 创建路由（直接 model 或 import_id） */
+        /** 创建路由（直接 model 或 import_id）；带 routing_id 时整体替换该路由 */
         post: {
             parameters: {
                 query?: never;
@@ -628,6 +628,15 @@ export interface paths {
                 };
             };
             responses: {
+                /** @description 已整体替换；目标 routing 的 id 与名称保持不变 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Routing"];
+                    };
+                };
                 /** @description 已创建 */
                 201: {
                     headers: {
@@ -635,6 +644,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Routing"];
+                    };
+                };
+                /** @description 替换缺少 import_id 或 id 与 routing_id 冲突 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description routing_id 指向的 routing 不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description routing 非法 */
@@ -663,7 +690,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** INI 导入预览 */
+        /** INI 导入预览（可选 target_routing_id 生成重新导入 diff） */
         post: {
             parameters: {
                 query?: never;
@@ -683,6 +710,7 @@ export interface paths {
                         zip?: string;
                         layer?: string[];
                         url?: string[];
+                        target_routing_id?: string;
                     };
                 };
             };
@@ -694,6 +722,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ImportPreview"];
+                    };
+                };
+                /** @description target_routing_id 指向的 routing 不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description target_routing_id 指向的 routing 模型不可解析 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
             };
@@ -1472,6 +1518,8 @@ export interface components {
             name?: string;
             model?: string;
             import_id?: string;
+            /** @description 非空时用 import_id 预览整体替换该 routing，id 与名称保持不变 */
+            routing_id?: string;
         };
         RoutingPatch: {
             model: string;
@@ -1501,6 +1549,8 @@ export interface components {
             };
             urls?: string[];
             import_root?: string;
+            /** @description 非空时与现有 routing 做模型 diff；目标不存在返回 404 */
+            target_routing_id?: string;
         };
         ImportPreview: {
             import_id?: string | null;
@@ -1516,7 +1566,39 @@ export interface components {
             report?: {
                 [key: string]: unknown;
             };
+            /** @description 仅 target_routing_id 非空时返回 */
+            diff?: components["schemas"]["ImportDiff"];
             diagnostics?: components["schemas"]["Diagnostic"][];
+        };
+        /** @enum {string} */
+        ImportDiffOperation: "add" | "remove" | "modify";
+        ImportDiffCounts: {
+            added?: number;
+            removed?: number;
+            modified?: number;
+            reordered?: boolean;
+        };
+        ImportDiffSummary: {
+            groups?: components["schemas"]["ImportDiffCounts"];
+            rulesets?: components["schemas"]["ImportDiffCounts"];
+            rules?: components["schemas"]["ImportDiffCounts"];
+            compile_options?: components["schemas"]["ImportDiffCounts"];
+            node_ops?: components["schemas"]["ImportDiffCounts"];
+            total?: components["schemas"]["ImportDiffCounts"];
+        };
+        ImportDiffEntry: {
+            /** @enum {string} */
+            kind: "groups" | "rulesets" | "rules" | "compile_options" | "node_ops";
+            op: components["schemas"]["ImportDiffOperation"];
+            name: string;
+            before?: string;
+            after?: string;
+        };
+        ImportDiff: {
+            target_routing_id: string;
+            changed: boolean;
+            summary: components["schemas"]["ImportDiffSummary"];
+            changes: components["schemas"]["ImportDiffEntry"][];
         };
         ProfileInput: {
             id?: string;

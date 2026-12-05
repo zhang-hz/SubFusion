@@ -225,18 +225,18 @@
 | 方法/路径 | 说明 |
 |---|---|
 | `GET /api/routings` | 列表 |
-| `POST /api/routings` | 创建（model 或 import_id） |
+| `POST /api/routings` | 创建（model 或 import_id）；带 `routing_id` 时整体替换现有路由 |
 | `GET /api/routings/:id` | 详情 |
 | `PATCH /api/routings/:id` | 更新 model |
 | `DELETE /api/routings/:id` | 删除；被 profile 引用返回 409 |
-| `POST /api/routings/import/preview` | INI 导入预览 |
+| `POST /api/routings/import/preview` | INI 导入预览；带 `target_routing_id` 时返回重新导入 diff |
 | `POST /api/routings/:id/test-group` | 组匹配试算 |
 
 ### `POST /api/routings/import/preview`
 
 Content-Type 二选一：
 
-- `multipart/form-data`：`entry`、`file[]`、`zip`、`layer[]`、`url[]`。
+- `multipart/form-data`：`entry`、`file[]`、`zip`、`layer[]`、`url[]`、`target_routing_id`。
 - `application/json`：
 
 ```json
@@ -245,9 +245,12 @@ Content-Type 二选一：
   "layers": [{"name": "base", "content": "..."}],
   "files": {"snippets/groups.txt": "..."},
   "urls": ["https://example.com/extra.ini"],
-  "import_root": "main"
+  "import_root": "main",
+  "target_routing_id": "acl4ssr"
 }
 ```
+
+`target_routing_id` 可选：非空表示重新导入，服务端读取该 routing 并把导入模型与现有模型做 diff；为空或不传为新建模式。
 
 响应：
 
@@ -257,12 +260,40 @@ Content-Type 二选一：
   "routing": {"model": "version: 1\n...", "counts": {}},
   "tree": {"ref": "main.ini", "kind": "entry", "children": []},
   "report": {"groups": 55, "rulesets": 47, "rules": 651, "duplicates": []},
+  "diff": {
+    "target_routing_id": "acl4ssr",
+    "changed": true,
+    "summary": {
+      "groups": {"added": 1, "removed": 1, "modified": 0, "reordered": false},
+      "rulesets": {"added": 0, "removed": 0, "modified": 1, "reordered": false},
+      "rules": {"added": 3, "removed": 2, "modified": 0, "reordered": false},
+      "compile_options": {"added": 0, "removed": 0, "modified": 0, "reordered": false},
+      "node_ops": {"added": 0, "removed": 0, "modified": 0, "reordered": false},
+      "total": {"added": 4, "removed": 3, "modified": 1, "reordered": false}
+    },
+    "changes": [
+      {"kind": "groups", "op": "remove", "name": "旧组"},
+      {"kind": "rulesets", "op": "modify", "name": "Proxy -> https://example.com/rules.list",
+       "before": "{\"group\":\"Proxy\",\"url\":\"https://example.com/rules.list\",\"format\":\"clash-domain\"}",
+       "after": "{\"group\":\"Proxy\",\"url\":\"https://example.com/rules.list\",\"format\":\"classical\"}"},
+      {"kind": "rules", "op": "add", "name": "DOMAIN,new.example.com,Proxy"}
+    ]
+  },
   "diagnostics": []
 }
 ```
 
+- 不传 `target_routing_id` 时不返回 `diff`；目标不存在返回 404 `ROUTING_NOT_FOUND`；目标模型不可解析返回 422 `ROUTING_INVALID`。
+- diff 是模型级摘要：组按名称匹配，规则集按“目标组 + 规则集来源（url/geosite/geoip/inline）”匹配，规则按文本匹配；`changes` 按组、规则集、规则、编译选项、节点操作的顺序输出，`op` 为 `add`/`remove`/`modify`，`before`/`after` 是修改项的紧凑 JSON。`reordered` 表示该集合只有顺序变化。`node_ops` 也在 diff 中，因为替换会覆盖它。
 - 导入失败仍返回 200 + diagnostics + `import_id: null`；请求格式错误 400。
-- `POST /api/routings` 可带 `import_id` 提交，也可直接带 `model`。
+- `import_id` 只能提交一次；提交失败后需要重新预览。
+
+### `POST /api/routings`（import 提交）
+
+- 新建：`{"import_id": "...", "name": "..."}` 返回 201。也可直接带 `model`。
+- 重新导入：`{"import_id": "...", "routing_id": "acl4ssr"}` 返回 200，整体替换该 routing 的 `model` 与 `import_meta`，保留 ID 与名称；替换会丢失旧模型的全部手工修改，不保留历史版本。
+- `routing_id` 必须搭配 `import_id`，否则 400 `IMPORT_REQUIRED`；同时给出不同 `id` 与 `routing_id` 返回 400 `ROUTING_ID_CONFLICT`；目标不存在返回 404 `ROUTING_NOT_FOUND`。
+- 创建与替换都先校验模型再落库；替换是单条原子 UPDATE，失败时不修改现有 routing。
 
 ### `POST /api/routings/:id/test-group`
 

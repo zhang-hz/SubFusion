@@ -186,7 +186,7 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/RoutingSummary'}}
     post:
-      summary: 创建路由（直接 model 或 import_id）
+      summary: 创建路由（直接 model 或 import_id）；带 routing_id 时整体替换该路由
       parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
       requestBody:
         required: true
@@ -194,15 +194,30 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/RoutingCreate'}
       responses:
+        '200':
+          description: 已整体替换；目标 routing 的 id 与名称保持不变
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Routing'}
         '201':
           description: 已创建
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Routing'}
+        '400':
+          description: 替换缺少 import_id 或 id 与 routing_id 冲突
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: routing_id 指向的 routing 不存在
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '422': {description: routing 非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
   /routings/import/preview:
     post:
-      summary: INI 导入预览
+      summary: INI 导入预览（可选 target_routing_id 生成重新导入 diff）
       parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
       requestBody:
         required: true
@@ -218,12 +233,23 @@ paths:
                 zip: {type: string, format: binary}
                 layer: {type: array, items: {type: string}}
                 url: {type: array, items: {type: string, format: uri}}
+                target_routing_id: {type: string}
       responses:
         '200':
           description: 预览；导入失败时 import_id 为 null 且 diagnostics 有 error
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ImportPreview'}
+        '404':
+          description: target_routing_id 指向的 routing 不存在
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422':
+          description: target_routing_id 指向的 routing 模型不可解析
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /routings/{id}:
     parameters: [{$ref: '#/components/parameters/RoutingId'}]
     get:
@@ -589,6 +615,7 @@ components:
         name: {type: string}
         model: {type: string}
         import_id: {type: string}
+        routing_id: {type: string, description: 非空时用 import_id 预览整体替换该 routing，id 与名称保持不变}
     RoutingPatch:
       type: object
       required: [model]
@@ -629,6 +656,7 @@ components:
         files: {type: object, additionalProperties: {type: string}}
         urls: {type: array, items: {type: string, format: uri}}
         import_root: {type: string}
+        target_routing_id: {type: string, description: 非空时与现有 routing 做模型 diff；目标不存在返回 404}
     ImportPreview:
       type: object
       properties:
@@ -640,7 +668,46 @@ components:
             counts: {type: object, additionalProperties: {type: integer}}
         tree: {type: object, additionalProperties: true}
         report: {type: object, additionalProperties: true}
+        diff:
+          allOf: [{$ref: '#/components/schemas/ImportDiff'}]
+          description: 仅 target_routing_id 非空时返回
         diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    ImportDiffOperation:
+      type: string
+      enum: [add, remove, modify]
+    ImportDiffCounts:
+      type: object
+      properties:
+        added: {type: integer}
+        removed: {type: integer}
+        modified: {type: integer}
+        reordered: {type: boolean}
+    ImportDiffSummary:
+      type: object
+      properties:
+        groups: {$ref: '#/components/schemas/ImportDiffCounts'}
+        rulesets: {$ref: '#/components/schemas/ImportDiffCounts'}
+        rules: {$ref: '#/components/schemas/ImportDiffCounts'}
+        compile_options: {$ref: '#/components/schemas/ImportDiffCounts'}
+        node_ops: {$ref: '#/components/schemas/ImportDiffCounts'}
+        total: {$ref: '#/components/schemas/ImportDiffCounts'}
+    ImportDiffEntry:
+      type: object
+      required: [kind, op, name]
+      properties:
+        kind: {type: string, enum: [groups, rulesets, rules, compile_options, node_ops]}
+        op: {$ref: '#/components/schemas/ImportDiffOperation'}
+        name: {type: string}
+        before: {type: string}
+        after: {type: string}
+    ImportDiff:
+      type: object
+      required: [target_routing_id, changed, summary, changes]
+      properties:
+        target_routing_id: {type: string}
+        changed: {type: boolean}
+        summary: {$ref: '#/components/schemas/ImportDiffSummary'}
+        changes: {type: array, items: {$ref: '#/components/schemas/ImportDiffEntry'}}
     ProfileInput:
       type: object
       required: [name, source_ids, routing_id, output]

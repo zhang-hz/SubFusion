@@ -23,12 +23,13 @@ const defaultApi: Record<string, ApiResult> = {
 
 async function mockApi(page: Page, routes: Record<string, ApiResult>): Promise<void> {
   // 只拦截管理 API：Vite dev server 下的 /src/api/* 模块请求不能被拦截。
+  // 路由键可以是 pathname（方法无关），也可以是 "METHOD /path"（同路径多方法）。
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
     async (route) => {
       const request = route.request()
       const url = new URL(request.url())
-      const result = routes[url.pathname]
+      const result = routes[`${request.method()} ${url.pathname}`] ?? routes[url.pathname]
       if (!result) {
         await route.fulfill({
           status: 404,
@@ -85,4 +86,62 @@ test('后端失败时展示真实错误而不是伪造成功', async ({ page }) 
   })
   await page.goto('/')
   await expect(page.getByText(/Profile 状态读取失败/)).toBeVisible()
+})
+
+test('重新导入展示 diff 并在整体替换前确认手工修改丢失', async ({ page }) => {
+  await mockApi(page, {
+    ...defaultApi,
+    '/api/routings': {
+      body: [{ id: 'rt-old', name: '旧路由', counts: { groups: 1, rulesets: 0, rules: 2 } }],
+    },
+    'POST /api/routings/import/preview': {
+      body: {
+        import_id: 'imp-e2e',
+        routing: { model: 'version: 1\n', counts: { groups: 1, rulesets: 0, rules: 1 } },
+        tree: { ref: 'main.ini' },
+        report: { groups: 1 },
+        diff: {
+          target_routing_id: 'rt-old',
+          changed: true,
+          summary: {
+            groups: { added: 1, removed: 0, modified: 0, reordered: false },
+            rulesets: { added: 0, removed: 0, modified: 0, reordered: false },
+            rules: { added: 1, removed: 0, modified: 0, reordered: false },
+            compile_options: { added: 0, removed: 0, modified: 0, reordered: false },
+            node_ops: { added: 0, removed: 0, modified: 0, reordered: false },
+            total: { added: 2, removed: 0, modified: 0, reordered: false },
+          },
+          changes: [
+            { kind: 'groups', op: 'add', name: '新组' },
+            { kind: 'rules', op: 'add', name: 'DOMAIN,new.example.test,Proxy' },
+          ],
+        },
+        diagnostics: [],
+      },
+    },
+    'POST /api/routings': {
+      body: { id: 'rt-old', name: '旧路由', model: 'version: 1\n', counts: { groups: 1 } },
+    },
+  })
+
+  await page.goto('/routing/import')
+  await expect(page.getByRole('heading', { name: 'INI 导入' })).toBeVisible()
+
+  await page.getByLabel('目标 routing').click()
+  await page.getByText('旧路由（rt-old）').click()
+  await page.getByRole('button', { name: '解析并预览' }).click()
+  await expect(page.getByText('INI 解析成功')).toBeVisible()
+
+  await page.getByRole('button', { name: '下一步' }).click()
+  await expect(page.getByText('重新导入会整体替换现有 routing')).toBeVisible()
+  await page.getByRole('tab', { name: '与现有 routing 的差异' }).click()
+  await expect(page.getByText('新组')).toBeVisible()
+  await expect(page.getByText('DOMAIN,new.example.test,Proxy')).toBeVisible()
+
+  await page.getByRole('button', { name: '下一步' }).click()
+  await page.getByRole('button', { name: '确认整体替换' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('整体替换会丢失手工修改')).toBeVisible()
+  await dialog.getByRole('button', { name: '确认整体替换' }).click()
+  await expect(page).toHaveURL(/\/routing\/rt-old$/)
 })

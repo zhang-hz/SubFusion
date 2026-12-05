@@ -32,8 +32,11 @@ export function useCreateRouting() {
   return useMutation({
     mutationFn: (input: RoutingCreate) =>
       apiRequest<Routing>('/routings', { method: 'POST', json: input }),
-    onSuccess: () => {
+    onSuccess: (routing, input) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.routings })
+      if (input.routing_id) {
+        queryClient.setQueryData(queryKeys.routing(input.routing_id), routing)
+      }
     },
   })
 }

@@ -31,23 +31,44 @@ func scanRouting(row rowScanner) (domain.RoutingRecord, error) {
 	return routing, nil
 }
 
+// validRoutingID validates the identifier shared by routing create and replace.
+func validRoutingID(id string) error {
+	if !domain.ValidID(id) {
+		return fmt.Errorf("%w: routing id %q does not match the identifier format", ErrInvalid, id)
+	}
+	return nil
+}
+
+// validRoutingModel validates the native routing YAML body and its size limit.
+func validRoutingModel(id, modelYAML string) error {
+	if strings.TrimSpace(modelYAML) == "" {
+		return fmt.Errorf("%w: routing %q model must not be empty", ErrInvalid, id)
+	}
+	if err := maxBytes(fmt.Sprintf("routing %q model", id), []byte(modelYAML), MaxDefinitionBytes); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validRoutingImportMeta validates the opaque JSON import metadata.
+func validRoutingImportMeta(id, importMeta string) error {
+	if importMeta != "" && !json.Valid([]byte(importMeta)) {
+		return fmt.Errorf("%w: routing %q import_meta is not valid JSON", ErrInvalid, id)
+	}
+	return nil
+}
+
 func validRouting(routing domain.RoutingRecord) error {
-	if !domain.ValidID(routing.ID) {
-		return fmt.Errorf("%w: routing id %q does not match the identifier format", ErrInvalid, routing.ID)
+	if err := validRoutingID(routing.ID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(routing.Name) == "" {
 		return fmt.Errorf("%w: routing %q name must not be empty", ErrInvalid, routing.ID)
 	}
-	if strings.TrimSpace(routing.ModelYAML) == "" {
-		return fmt.Errorf("%w: routing %q model must not be empty", ErrInvalid, routing.ID)
-	}
-	if err := maxBytes(fmt.Sprintf("routing %q model", routing.ID), []byte(routing.ModelYAML), MaxDefinitionBytes); err != nil {
+	if err := validRoutingModel(routing.ID, routing.ModelYAML); err != nil {
 		return err
 	}
-	if routing.ImportMeta != "" && !json.Valid([]byte(routing.ImportMeta)) {
-		return fmt.Errorf("%w: routing %q import_meta is not valid JSON", ErrInvalid, routing.ID)
-	}
-	return nil
+	return validRoutingImportMeta(routing.ID, routing.ImportMeta)
 }
 
 // CreateRouting stores the native routing YAML document.
@@ -120,6 +141,35 @@ func (db *DB) UpdateRouting(ctx context.Context, routing domain.RoutingRecord) e
 		return fmt.Errorf("store: update routing %q: %w", routing.ID, err)
 	} else if affected == 0 {
 		return notFound("routing %q", routing.ID)
+	}
+	return nil
+}
+
+// ReplaceRoutingModel replaces the model and import metadata of one existing
+// routing in place. The single UPDATE statement is atomic and only touches
+// model_yaml/import_meta/updated_at, so the id, name and creation time are
+// preserved and a failed replace never leaves a partially updated row.
+func (db *DB) ReplaceRoutingModel(ctx context.Context, id, modelYAML, importMeta string) error {
+	if err := validRoutingID(id); err != nil {
+		return err
+	}
+	if err := validRoutingModel(id, modelYAML); err != nil {
+		return err
+	}
+	if err := validRoutingImportMeta(id, importMeta); err != nil {
+		return err
+	}
+	result, err := db.db.ExecContext(ctx,
+		`UPDATE routings SET model_yaml=?, import_meta=?, updated_at=? WHERE id=?`,
+		modelYAML, importMeta, formatTime(db.nowUTC()), id,
+	)
+	if err != nil {
+		return fmt.Errorf("store: replace routing %q: %w", id, err)
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("store: replace routing %q: %w", id, err)
+	} else if affected == 0 {
+		return notFound("routing %q", id)
 	}
 	return nil
 }
