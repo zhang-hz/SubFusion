@@ -213,6 +213,7 @@ Name`type`member1`member2`...`[url]`[times]
 | 写法 | 转换 |
 |---|---|
 | `[]NAME` | `{ref: NAME}` |
+| `.[]NAME` | ACL4SSR 历史笔误兼容：`{ref: NAME}`，并报 `INI015` warning |
 | `.*` | `{match: ".*"}` |
 | 正则 | `{match: 正则}` |
 | `!!GROUPID=...` | `{group_id: ...}` |
@@ -223,6 +224,8 @@ Name`type`member1`member2`...`[url]`[times]
 | `!!SERVER=...` | `{server: ...}` |
 
 `script:` 与 `!!PROVIDER=` 报 `INI006`。
+
+`.[]NAME` 兼容只针对前导 `.` 的历史笔误：去掉该 `.` 后按 `[]NAME` 处理并报 `INI015` warning；其他非法正则与成员写法仍按 `INI010`/`INI006` 阻断。
 
 ### 高级匹配范围
 
@@ -345,6 +348,7 @@ INI sections
 | `INI012` | zip 内部路径非法 |
 | `INI013` | 不支持的 section/key（warning） |
 | `INI014` | 编码错误 |
+| `INI015` | 兼容的历史组引用笔误（warning） |
 
 `Diagnostic` 带来源文件/URL、行号、section、item 与 hint。
 

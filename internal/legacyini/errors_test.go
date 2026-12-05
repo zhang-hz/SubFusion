@@ -163,6 +163,21 @@ func TestErrorCodeMatrix(t *testing.T) {
 		})
 		requireCode(t, preview.Diagnostics, CodeEncoding)
 	})
+
+	t.Run("INI015 historical typo normalized", func(t *testing.T) {
+		preview := importPreview(t, ImportRequest{
+			Entry: "main.ini",
+			Files: map[string][]byte{
+				"main.ini": []byte("[custom]\n" +
+					"custom_proxy_group=A`select`.[]DIRECT\n" +
+					"ruleset=A,[]FINAL\n"),
+			},
+		})
+		diag := requireCode(t, preview.Diagnostics, CodeCompat)
+		if diag.Severity != domain.SeverityWarning {
+			t.Fatalf("INI015 severity = %s", diag.Severity)
+		}
+	})
 }
 
 // TestDiagnosticLocations verifies that import diagnostics carry file, line and

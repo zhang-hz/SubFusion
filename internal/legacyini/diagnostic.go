@@ -41,6 +41,9 @@ const (
 	CodeUnsupported domain.DiagnosticCode = "INI013"
 	// CodeEncoding marks invalid text encoding.
 	CodeEncoding domain.DiagnosticCode = "INI014"
+	// CodeCompat marks a tolerated historical INI typo that the importer
+	// normalized; it is always a warning.
+	CodeCompat domain.DiagnosticCode = "INI015"
 )
 
 // Error carries blocking import diagnostics while remaining a regular error

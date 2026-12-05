@@ -147,6 +147,18 @@ func parseMember(raw string, origin Origin, groupName string) (domain.Member, do
 			return fail("group reference name must not be empty")
 		}
 		return domain.Member{Ref: stringPointer(name)}, nil
+	case strings.HasPrefix(raw, ".[]"):
+		// Historical ACL4SSR typo: a group reference written as ".[]NAME".
+		// Normalize the leading dot only; the rest of the member grammar stays
+		// strict and other malformed regular expressions still fail with INI010.
+		name := strings.TrimSpace(raw[3:])
+		if name == "" {
+			return fail("group reference name must not be empty")
+		}
+		compat := withLocation(withHint(warningDiag(CodeCompat,
+			fmt.Sprintf("group %q member %q: normalized historical group reference to %q", groupName, raw, "[]"+name)),
+			"fix the INI member to start with [] to silence this warning"), location)
+		return domain.Member{Ref: stringPointer(name)}, domain.Diagnostics{compat}
 	case strings.HasPrefix(raw, "!!"):
 		name, value, ok := strings.Cut(raw, "=")
 		if !ok {

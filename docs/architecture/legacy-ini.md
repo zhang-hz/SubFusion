@@ -94,6 +94,7 @@ custom_proxy_group=名称`类型`成员1`成员2`...`[url]`[interval,timeout,tol
 | 写法 | 语义 |
 |---|---|
 | `[]NAME` | 直接引用组或 `DIRECT`/`REJECT`/`PASS` |
+| `.[]NAME` | ACL4SSR 历史笔误兼容：按 `[]NAME` 引用，导入报 `INI015` warning |
 | `.*` / 正则 | 对最终节点名做 RE2 搜索匹配 |
 | `!!GROUPID=...` / `!!INSERT=...` | 按 profile 源选择顺序编号的组号/区间；base 静态节点为 `-1` |
 | `!!GROUP=...` | 匹配源名称 |
@@ -243,6 +244,9 @@ INI 节点操作是全局操作，作用于 profile 选中的全部源：
 | `INI010` | 正则非法 |
 | `INI011` | 缺少 entrypoint |
 | `INI012` | zip 内部路径非法 |
+| `INI013` | 不支持的 section/key（warning） |
+| `INI014` | 编码错误 |
+| `INI015` | 兼容的历史组引用笔误（warning） |
 
 错误阻断导入；警告允许导入但进入 ImportReport，并在 UI 展示。
 
