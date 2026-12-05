@@ -55,17 +55,128 @@ func TestRunUsageErrors(t *testing.T) {
 	}
 }
 
-func TestRunUnimplementedCommands(t *testing.T) {
-	for _, name := range []string{"build", "validate", "import-ini", "admin", "subscription-token"} {
-		t.Run(name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, name)
-			if code != 1 || stdout != "" {
-				t.Fatalf("%s = %d stdout=%q", name, code, stdout)
+func TestRunCommandUsageErrors(t *testing.T) {
+	cases := [][]string{
+		{"build"},
+		{"validate"},
+		{"import-ini"},
+		{"admin"},
+		{"admin", "unknown"},
+		{"subscription-token"},
+		{"subscription-token", "unknown"},
+	}
+	for _, args := range cases {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, stdout, stderr := runCLI(t, args...)
+			if code != 2 || stdout != "" {
+				t.Fatalf("%v = %d stdout=%q stderr=%q", args, code, stdout, stderr)
 			}
-			if !strings.Contains(stderr, name) || !strings.Contains(stderr, "not implemented yet") {
-				t.Fatalf("%s stderr = %q", name, stderr)
+			if stderr == "" {
+				t.Fatalf("%v produced no usage error", args)
 			}
 		})
+	}
+}
+
+func TestRunCommandsReportMissingWiringExplicitly(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "main.ini")
+	if err := os.WriteFile(entry, []byte("[custom]\n"), 0o600); err != nil {
+		t.Fatalf("write entry: %v", err)
+	}
+	bundlePath := filepath.Join(dir, "bundle.yaml")
+	bundle := `version: 1
+kind: bundle
+sources:
+  - version: 1
+    id: vpn1
+    name: VPN1
+    url: https://example.test/sub
+routings:
+  - id: rt
+    model: |
+      version: 1
+      groups: []
+      rules: []
+profile:
+  version: 1
+  id: build
+  name: build
+  source_ids: [vpn1]
+  routing_id: rt
+  output:
+    mode: inline
+`
+	if err := os.WriteFile(bundlePath, []byte(bundle), 0o600); err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+	configPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(configPath, []byte("mixed-port: 7890\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"build", []string{"build", "-p", bundlePath, "-o", filepath.Join(dir, "out.yaml")}, "not wired"},
+		{"validate", []string{"validate", "-f", configPath}, "not wired"},
+		{"import-ini", []string{"import-ini", "--entry", entry, "--import-root", dir}, "not wired"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := runCLI(t, tc.args...)
+			if code != 1 {
+				t.Fatalf("%s exit = %d stdout=%q stderr=%q", tc.name, code, stdout, stderr)
+			}
+			if !strings.Contains(stderr, tc.want) {
+				t.Fatalf("%s stderr = %q, want %q", tc.name, stderr, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunBuildInputErrors(t *testing.T) {
+	dir := t.TempDir()
+	notFound := filepath.Join(dir, "missing.yaml")
+	code, _, stderr := runCLI(t, "build", "-p", notFound, "-o", filepath.Join(dir, "out.yaml"))
+	if code != 4 || !strings.Contains(stderr, "read bundle") {
+		t.Fatalf("missing bundle = %d %q", code, stderr)
+	}
+
+	badPath := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(badPath, []byte("version: 1\nkind: bundle\nunknown: true\n"), 0o600); err != nil {
+		t.Fatalf("write bad bundle: %v", err)
+	}
+	code, _, stderr = runCLI(t, "build", "-p", badPath, "-o", filepath.Join(dir, "out.yaml"))
+	if code != 3 || !strings.Contains(stderr, "bundle") {
+		t.Fatalf("invalid bundle = %d %q", code, stderr)
+	}
+}
+
+func TestRunValidateInputErrors(t *testing.T) {
+	dir := t.TempDir()
+	code, _, stderr := runCLI(t, "validate", "-f", filepath.Join(dir, "missing.yaml"))
+	if code != 4 || !strings.Contains(stderr, "read") {
+		t.Fatalf("missing config = %d %q", code, stderr)
+	}
+}
+
+func TestRunImportINIInputErrors(t *testing.T) {
+	dir := t.TempDir()
+	code, _, stderr := runCLI(t, "import-ini", "--entry", filepath.Join(dir, "missing.ini"))
+	if code != 4 || !strings.Contains(stderr, "read entry") {
+		t.Fatalf("missing entry = %d %q", code, stderr)
+	}
+	// Paths escaping the import root are rejected.
+	outside := filepath.Join(t.TempDir(), "outside.ini")
+	if err := os.WriteFile(outside, []byte("[custom]\n"), 0o600); err != nil {
+		t.Fatalf("write outside: %v", err)
+	}
+	code, _, stderr = runCLI(t, "import-ini", "--entry", outside, "--import-root", dir)
+	if code != 4 || !strings.Contains(stderr, "escapes the import root") {
+		t.Fatalf("escaping entry = %d %q", code, stderr)
 	}
 }
 

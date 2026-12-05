@@ -1,6 +1,8 @@
 // Command subfusion is the single runtime binary: it serves the admin API, the
 // subscription/provider endpoints and the static SPA, and owns process-level
-// shutdown.
+// shutdown. It also provides the documented build/validate/import-ini/admin
+// subcommands; commands whose generation engine is not wired report an explicit
+// failure instead of pretending to succeed.
 package main
 
 import (
@@ -16,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"subfusion/internal/app"
 	"subfusion/internal/auth"
 	"subfusion/internal/config"
 	"subfusion/internal/domain"
@@ -28,32 +31,32 @@ const usage = `SubFusion — fuse airport mihomo configurations with user routin
 
 Usage:
   subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]
-  subfusion build -p bundle.yaml -o config.yaml [--validate]
+  subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--public-base-url url]
   subfusion validate -f config.yaml [--mihomo path] [--geodata dir]
-  subfusion import-ini --entry main.ini [-o routing.yaml]
+  subfusion import-ini --entry main.ini [--layer overrides.ini]... [--file path=local.ini]... [--zip bundle.zip] [--url URL]... [--import-root dir] [-o routing.yaml]
   subfusion admin set-password [--data-dir dir]
   subfusion subscription-token rotate [--data-dir dir]
   subfusion --version
 
-Exit codes: 0 success, 1 failure, 2 usage error, 3 validation failure,
+All commands accept --help and --version and support --json for machine-readable
+results. Exit codes: 0 success, 1 failure, 2 usage error, 3 validation failure,
 4 not found or not initialized, 5 authentication failure.
 `
 
-// command describes one CLI subcommand; unimplemented commands stay registered
-// with a clear error instead of disappearing from the interface.
+// command describes one CLI subcommand.
 type command struct {
-	name        string
-	synopsis    string
-	implemented bool
+	name     string
+	synopsis string
+	run      func(args []string, stdout, stderr io.Writer, env []string) int
 }
 
 var commands = []command{
-	{"serve", "subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]", true},
-	{"build", "subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--public-base-url url]", false},
-	{"validate", "subfusion validate -f config.yaml [--mihomo path] [--geodata dir]", false},
-	{"import-ini", "subfusion import-ini --entry main.ini [--layer overrides.ini] [--import-root dir] [-o routing.yaml]", false},
-	{"admin", "subfusion admin set-password [--data-dir dir]", false},
-	{"subscription-token", "subfusion subscription-token rotate [--data-dir dir]", false},
+	{"serve", "subfusion serve [--config path] [--listen addr] [--data-dir dir] [--web-dir dir]", runServe},
+	{"build", "subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--public-base-url url] [--json]", runBuild},
+	{"validate", "subfusion validate -f config.yaml [--mihomo path] [--geodata dir] [--json]", runValidate},
+	{"import-ini", "subfusion import-ini --entry main.ini [-o routing.yaml] [--json]", runImportINI},
+	{"admin", "subfusion admin set-password [--data-dir dir] [--json]", runAdmin},
+	{"subscription-token", "subfusion subscription-token rotate [--data-dir dir] [--json]", runSubscriptionToken},
 }
 
 func main() {
@@ -65,38 +68,33 @@ func main() {
 func run(args []string, stdout, stderr io.Writer, env []string) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
-		return 2
+		return exitUsage
 	}
 	switch args[0] {
 	case "--version", "-version":
 		fmt.Fprintln(stdout, version.String())
-		return 0
+		return exitOK
 	case "--help", "-h", "help":
 		fmt.Fprint(stdout, usage)
-		return 0
+		return exitOK
 	}
-
 	cmd := findCommand(args[0])
 	if cmd == nil {
 		fmt.Fprintf(stderr, "subfusion: unknown command %q\n\n%s", args[0], usage)
-		return 2
+		return exitUsage
 	}
 	rest := args[1:]
 	for _, arg := range rest {
 		switch arg {
 		case "--version", "-version":
 			fmt.Fprintln(stdout, version.String())
-			return 0
+			return exitOK
 		case "--help", "-h":
 			fmt.Fprintln(stdout, cmd.synopsis)
-			return 0
+			return exitOK
 		}
 	}
-	if !cmd.implemented {
-		fmt.Fprintf(stderr, "subfusion: %s: not implemented yet\n", cmd.name)
-		return 1
-	}
-	return runServe(rest, stderr, env)
+	return cmd.run(rest, stdout, stderr, env)
 }
 
 func findCommand(name string) *command {
@@ -113,32 +111,34 @@ var errNotInitialized = errors.New("not initialized")
 
 // runServe loads the startup configuration, opens the database, initializes
 // first-start state and serves HTTP until SIGINT/SIGTERM.
-func runServe(args []string, stderr io.Writer, env []string) int {
-	app, err := config.Load(args, env)
+func runServe(args []string, stdout, stderr io.Writer, env []string) int {
+	_ = stdout
+	startup, err := config.Load(args, env)
 	if err != nil {
 		fmt.Fprintf(stderr, "subfusion serve: %v\n", err)
 		if errors.Is(err, config.ErrUsage) {
-			return 2
+			return exitUsage
 		}
-		return 1
+		return exitFailure
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	if err := serve(app, logger); err != nil {
+	if err := serve(startup, logger); err != nil {
 		if errors.Is(err, errNotInitialized) {
 			logger.Error("startup failed", "error", err)
-			return 4
+			return exitNotFound
 		}
 		logger.Error("server stopped with error", "error", err)
-		return 1
+		return exitFailure
 	}
-	return 0
+	return exitOK
 }
 
-// serve wires storage, authentication and HTTP around the resolved startup
-// configuration. It returns after a graceful shutdown triggered by a signal.
-func serve(app config.App, logger *slog.Logger) error {
+// serve wires storage, authentication, use-case services and HTTP around the
+// resolved startup configuration. It returns after a graceful shutdown
+// triggered by a signal.
+func serve(startup config.App, logger *slog.Logger) error {
 	ctx := context.Background()
-	paths, err := prepareDataDir(app.DataDir)
+	paths, err := prepareDataDir(startup.DataDir)
 	if err != nil {
 		return err
 	}
@@ -154,16 +154,25 @@ func serve(app config.App, logger *slog.Logger) error {
 	if err := database.Migrate(ctx); err != nil {
 		return err
 	}
-	if err := initializeData(ctx, database, app.AdminInit); err != nil {
+	if err := initializeData(ctx, database, startup.AdminInit); err != nil {
 		return err
 	}
-	if info, err := os.Stat(app.WebDir); err != nil || !info.IsDir() {
-		logger.Warn("static web directory is unavailable; admin UI disabled", "web_dir", app.WebDir)
+	if info, err := os.Stat(startup.WebDir); err != nil || !info.IsDir() {
+		logger.Warn("static web directory is unavailable; admin UI disabled", "web_dir", startup.WebDir)
 	}
+	authService := auth.New(database)
+	service, err := app.New(app.Deps{Store: database, Auth: authService})
+	if err != nil {
+		return err
+	}
+	// Real fusion/validate/source/legacyini wiring belongs to the integration
+	// step: without it, preview/refresh/source test/import are explicit
+	// unavailable errors rather than fabricated results.
+	logger.Warn("generation seams are not wired; preview/refresh/source test/INI import are unavailable")
 
-	srv := &server.Server{WebDir: app.WebDir, Logger: logger}
+	srv := &server.Server{WebDir: startup.WebDir, Logger: logger, App: service, Auth: authService}
 	httpServer := &http.Server{
-		Addr:              app.Listen,
+		Addr:              startup.Listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -174,7 +183,7 @@ func serve(app config.App, logger *slog.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", app.Listen)
+		logger.Info("listening", "addr", startup.Listen)
 		errCh <- httpServer.ListenAndServe()
 	}()
 	select {

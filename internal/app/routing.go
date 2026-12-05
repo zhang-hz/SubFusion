@@ -1,0 +1,367 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"subfusion/internal/domain"
+	"subfusion/internal/store"
+)
+
+// defaultRoutingParser is the built-in strict routing decoder used when the
+// routing compiler package is not wired yet. It rejects unknown fields and
+// duplicate keys, then applies the domain model invariants; it is a strict
+// schema check, not a generation substitute.
+func defaultRoutingParser(_ context.Context, modelYAML []byte) (domain.Routing, error) {
+	if strings.TrimSpace(string(modelYAML)) == "" {
+		return domain.Routing{}, fmt.Errorf("%w: routing model must not be empty", domain.ErrInvalid)
+	}
+	routing := domain.NewRouting()
+	decoder := yaml.NewDecoder(bytes.NewReader(modelYAML))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&routing); err != nil {
+		if errors.Is(err, io.EOF) {
+			return domain.Routing{}, fmt.Errorf("%w: routing model document is empty", domain.ErrInvalid)
+		}
+		return domain.Routing{}, fmt.Errorf("%w: routing model: %v", domain.ErrInvalid, err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return domain.Routing{}, fmt.Errorf("%w: routing model trailing document: %v", domain.ErrInvalid, err)
+		}
+		return domain.Routing{}, fmt.Errorf("%w: routing model must be a single YAML document", domain.ErrInvalid)
+	}
+	if err := routing.Validate(); err != nil {
+		return domain.Routing{}, err
+	}
+	return routing, nil
+}
+
+// parseRouting parses a stored routing model through the wired parser or the
+// built-in strict decoder.
+func (s *Service) parseRouting(ctx context.Context, modelYAML string) (domain.Routing, error) {
+	parser := s.RoutingParser
+	if parser == nil {
+		return defaultRoutingParser(ctx, []byte(modelYAML))
+	}
+	routing, err := parser.Parse(ctx, []byte(modelYAML))
+	if err != nil {
+		return domain.Routing{}, err
+	}
+	if err := routing.Validate(); err != nil {
+		return domain.Routing{}, err
+	}
+	return routing, nil
+}
+
+// marshalRouting renders a routing model back to YAML for storage and the
+// import preview response.
+func marshalRouting(routing domain.Routing) (string, error) {
+	if routing.CompileOptions == (domain.CompileOptions{}) {
+		routing.CompileOptions = domain.DefaultCompileOptions()
+	}
+	if routing.Version == 0 {
+		routing.Version = 1
+	}
+	data, err := yaml.Marshal(routing)
+	if err != nil {
+		return "", fmt.Errorf("app: encode routing model: %w", err)
+	}
+	return string(data), nil
+}
+
+// countRouting summarizes the native routing model.
+func countRouting(routing domain.Routing) RoutingCounts {
+	return RoutingCounts{Groups: len(routing.Groups), Rulesets: len(routing.Rulesets), Rules: len(routing.Rules)}
+}
+
+// validRoutingModel validates the native routing model and wraps the failure
+// as an API diagnostic.
+func (s *Service) validateRoutingModel(ctx context.Context, modelYAML string) (domain.Routing, RoutingCounts, error) {
+	routing, err := s.parseRouting(ctx, modelYAML)
+	if err != nil {
+		diag := errDiagnostic("RTE_INVALID", domain.ScopeRouting, err.Error())
+		return domain.Routing{}, RoutingCounts{}, invalid("ROUTING_INVALID", "routing model is invalid", diag)
+	}
+	return routing, countRouting(routing), nil
+}
+
+// routingSummary builds the list representation of one stored routing.
+func (s *Service) routingSummary(ctx context.Context, record domain.RoutingRecord) (RoutingSummary, error) {
+	counts := RoutingCounts{}
+	if routing, err := s.parseRouting(ctx, record.ModelYAML); err == nil {
+		counts = countRouting(routing)
+	}
+	return RoutingSummary{
+		ID:        record.ID,
+		Name:      record.Name,
+		Counts:    counts,
+		CreatedAt: record.CreatedAt,
+		UpdatedAt: record.UpdatedAt,
+	}, nil
+}
+
+// Routings returns every routing ordered by display name.
+func (s *Service) Routings(ctx context.Context) ([]RoutingSummary, error) {
+	records, err := s.Store.ListRoutings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]RoutingSummary, 0, len(records))
+	for _, record := range records {
+		summary, err := s.routingSummary(ctx, record)
+		if err != nil {
+			return nil, err
+		}
+		summaries = append(summaries, summary)
+	}
+	return summaries, nil
+}
+
+// Routing returns one routing including its model.
+func (s *Service) Routing(ctx context.Context, id string) (RoutingDetail, error) {
+	record, err := s.Store.GetRouting(ctx, id)
+	if err != nil {
+		return RoutingDetail{}, err
+	}
+	summary, err := s.routingSummary(ctx, record)
+	if err != nil {
+		return RoutingDetail{}, err
+	}
+	return RoutingDetail{RoutingSummary: summary, Model: record.ModelYAML}, nil
+}
+
+// CreateRouting creates a routing either from a direct model or from a pending
+// import preview. The converted model is validated before it reaches storage.
+func (s *Service) CreateRouting(ctx context.Context, in RoutingCreateInput) (RoutingDetail, error) {
+	var (
+		modelYAML  string
+		importMeta string
+		name       = strings.TrimSpace(in.Name)
+	)
+	if in.ImportID != "" {
+		pending, ok := s.imports.take(in.ImportID, s.now().UTC())
+		if !ok {
+			return RoutingDetail{}, invalid("IMPORT_NOT_FOUND", "import preview does not exist or expired")
+		}
+		modelYAML = pending.routingYAML
+		importMeta = pending.importMeta
+		if name == "" {
+			name = pending.name
+		}
+	} else {
+		modelYAML = in.Model
+	}
+	if strings.TrimSpace(modelYAML) == "" {
+		return RoutingDetail{}, badRequest("MODEL_REQUIRED", "either model or import_id is required")
+	}
+	if _, _, err := s.validateRoutingModel(ctx, modelYAML); err != nil {
+		return RoutingDetail{}, err
+	}
+	id := strings.TrimSpace(in.ID)
+	if id == "" {
+		generated, err := newID("rt")
+		if err != nil {
+			return RoutingDetail{}, err
+		}
+		id = generated
+	}
+	if !domain.ValidID(id) {
+		return RoutingDetail{}, invalid("ID_INVALID", "routing id does not match the identifier format")
+	}
+	if name == "" {
+		name = id
+	}
+	if existing, err := s.Store.GetRouting(ctx, id); err == nil {
+		_ = existing
+		return RoutingDetail{}, invalid("ROUTING_EXISTS", "routing "+id+" already exists")
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return RoutingDetail{}, err
+	}
+	if err := s.Store.CreateRouting(ctx, domain.RoutingRecord{ID: id, Name: name, ModelYAML: modelYAML, ImportMeta: importMeta}); err != nil {
+		return RoutingDetail{}, err
+	}
+	return s.Routing(ctx, id)
+}
+
+// UpdateRouting replaces the routing model. The id and import metadata are
+// immutable.
+func (s *Service) UpdateRouting(ctx context.Context, id string, in RoutingPatchInput) (RoutingDetail, error) {
+	record, err := s.Store.GetRouting(ctx, id)
+	if err != nil {
+		return RoutingDetail{}, err
+	}
+	if in.Model == nil {
+		return RoutingDetail{}, badRequest("MODEL_REQUIRED", "model is required")
+	}
+	if _, _, err := s.validateRoutingModel(ctx, *in.Model); err != nil {
+		return RoutingDetail{}, err
+	}
+	record.ModelYAML = *in.Model
+	if err := s.Store.UpdateRouting(ctx, record); err != nil {
+		return RoutingDetail{}, err
+	}
+	return s.Routing(ctx, id)
+}
+
+// DeleteRouting deletes a routing; profiles referencing it block deletion with
+// a conflict.
+func (s *Service) DeleteRouting(ctx context.Context, id string) error {
+	return s.Store.DeleteRouting(ctx, id)
+}
+
+// PreviewImport converts one import request. Converted failures stay a
+// successful preview with diagnostics and no import id, as documented.
+func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportPreview, error) {
+	if s.Importer == nil {
+		return ImportPreview{}, unavailable("IMPORT_UNAVAILABLE", "INI import engine is not wired")
+	}
+	result, err := s.Importer.Preview(ctx, req)
+	if err != nil {
+		diags := diagnosticsFromError(err)
+		if len(diags) == 0 {
+			var failure *Failure
+			if errors.As(err, &failure) {
+				return ImportPreview{}, failure
+			}
+			diags = domain.Diagnostics{errDiagnostic("INI_IMPORT", domain.ScopeRouting, err.Error())}
+		}
+		return ImportPreview{
+			ImportID:    nil,
+			Diagnostics: diags,
+		}, nil
+	}
+	diags := append(domain.Diagnostics{}, result.Diagnostics...)
+	if diags.HasErrors() {
+		return ImportPreview{ImportID: nil, Diagnostics: diags}, nil
+	}
+	modelYAML, err := marshalRouting(result.Routing)
+	if err != nil {
+		return ImportPreview{}, err
+	}
+	importMetaJSON, err := json.Marshal(map[string]any{"tree": result.Tree, "report": result.Report})
+	if err != nil {
+		return ImportPreview{}, fmt.Errorf("app: encode import metadata: %w", err)
+	}
+	importID, err := newID("imp")
+	if err != nil {
+		return ImportPreview{}, err
+	}
+	s.imports.put(importID, pendingImport{
+		routingYAML: modelYAML,
+		importMeta:  string(importMetaJSON),
+		name:        importDefaultName(req.Entry),
+		createdAt:   s.now().UTC(),
+	})
+	id := importID
+	return ImportPreview{
+		ImportID:    &id,
+		Routing:     ImportPreviewRouting{Model: modelYAML, Counts: countRouting(result.Routing)},
+		Tree:        result.Tree,
+		Report:      result.Report,
+		Diagnostics: diags,
+	}, nil
+}
+
+// importDefaultName derives a display name from the import entry point.
+func importDefaultName(entry string) string {
+	base := strings.TrimSpace(entry)
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	base = strings.TrimSuffix(base, ".ini")
+	if base == "" {
+		return "imported"
+	}
+	return base
+}
+
+// TestGroup expands one routing group against a profile's node pool. It needs
+// the source parser and the routing compiler; it never publishes.
+func (s *Service) TestGroup(ctx context.Context, routingID string, in GroupTestInput) (GroupTestResult, error) {
+	if s.GroupTester == nil {
+		return GroupTestResult{}, unavailable("GROUP_TEST_UNAVAILABLE", "group test engine is not wired")
+	}
+	if strings.TrimSpace(in.ProfileID) == "" || strings.TrimSpace(in.Group) == "" {
+		return GroupTestResult{}, badRequest("GROUP_TEST_INPUT", "profile_id and group are required")
+	}
+	profile, err := s.Store.GetProfile(ctx, in.ProfileID)
+	if err != nil {
+		return GroupTestResult{}, err
+	}
+	record, err := s.Store.GetRouting(ctx, routingID)
+	if err != nil {
+		return GroupTestResult{}, err
+	}
+	routing, err := s.parseRouting(ctx, record.ModelYAML)
+	if err != nil {
+		diag := errDiagnostic("RTE_INVALID", domain.ScopeRouting, err.Error())
+		return GroupTestResult{}, invalid("ROUTING_INVALID", "routing model is invalid", diag)
+	}
+	ctx, cancel := s.operationContext(ctx)
+	defer cancel()
+	sources, _, diags, err := s.loadProfileSources(ctx, profile)
+	if err != nil {
+		return GroupTestResult{}, err
+	}
+	if diags.HasErrors() {
+		return GroupTestResult{}, diagnosticFailure("GEN_FAILED", "sources could not be resolved", diags)
+	}
+	result, err := s.GroupTester.TestGroup(ctx, GroupTestRequest{
+		Profile: profile,
+		Routing: routing,
+		Sources: sources,
+		Group:   in.Group,
+	})
+	if err != nil {
+		diags := diagnosticsFromError(err)
+		if len(diags) > 0 {
+			return GroupTestResult{}, diagnosticFailure("GROUP_TEST_FAILED", "group test failed", diags)
+		}
+		return GroupTestResult{}, Classify(err)
+	}
+	if result.Members == nil {
+		result.Members = []GroupTestMember{}
+	}
+	return result, nil
+}
+
+// ImportINI converts one INI import into the native routing model for CLI use.
+// It creates no pending commit state: the returned preview never carries an
+// import_id. Import failures stay a successful conversion with diagnostics; a
+// missing importer seam is an explicit unavailable failure.
+func ImportINI(ctx context.Context, importer Importer, req ImportRequest) (ImportPreview, error) {
+	if importer == nil {
+		return ImportPreview{}, unavailable("IMPORT_UNAVAILABLE", "INI import engine is not wired")
+	}
+	result, err := importer.Preview(ctx, req)
+	if err != nil {
+		diags := diagnosticsFromError(err)
+		if len(diags) == 0 {
+			return ImportPreview{}, Classify(err)
+		}
+		return ImportPreview{Diagnostics: diags}, nil
+	}
+	diags := append(domain.Diagnostics{}, result.Diagnostics...)
+	if diags.HasErrors() {
+		return ImportPreview{Diagnostics: diags}, nil
+	}
+	modelYAML, err := marshalRouting(result.Routing)
+	if err != nil {
+		return ImportPreview{}, err
+	}
+	return ImportPreview{
+		Routing:     ImportPreviewRouting{Model: modelYAML, Counts: countRouting(result.Routing)},
+		Tree:        result.Tree,
+		Report:      result.Report,
+		Diagnostics: diags,
+	}, nil
+}

@@ -1,0 +1,561 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"subfusion/internal/domain"
+	"subfusion/internal/store"
+)
+
+// validSourceURL reports whether rawURL is an absolute http(s) URL.
+func validSourceURL(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return parsed.Host != ""
+}
+
+// sourceDefaults fills the documented defaults for a new source definition.
+func sourceDefaults(in SourceInput, settings domain.Settings) domain.Source {
+	name := ""
+	if in.Name != nil {
+		name = strings.TrimSpace(*in.Name)
+	}
+	src := domain.Source{
+		Name:         name,
+		Format:       domain.SourceFormatAuto,
+		Headers:      map[string]string{},
+		HostsPolicy:  domain.HostsPolicyMerge,
+		Enabled:      true,
+		TimeoutMS:    settings.FetchTimeoutMS,
+		PseudoFilter: []string{},
+	}
+	if in.ID != nil {
+		src.ID = strings.TrimSpace(*in.ID)
+	}
+	if in.Format != nil {
+		src.Format = domain.SourceFormat(*in.Format)
+	}
+	if in.URL != nil {
+		src.URL = strings.TrimSpace(*in.URL)
+	}
+	if in.Content != nil {
+		src.Content = *in.Content
+	}
+	if in.Headers != nil {
+		src.Headers = in.Headers
+	}
+	if in.Prefix != nil {
+		src.Prefix = *in.Prefix
+	} else {
+		src.Prefix = "[" + name + "] "
+	}
+	if in.Include != nil {
+		src.Include = *in.Include
+	}
+	if in.Exclude != nil {
+		src.Exclude = *in.Exclude
+	}
+	if in.PseudoFilter != nil {
+		src.PseudoFilter = *in.PseudoFilter
+	}
+	if in.DisablePseudoFilter != nil {
+		src.DisablePseudoFilter = *in.DisablePseudoFilter
+	}
+	if in.Hosts != nil {
+		src.HostsPolicy = domain.HostsPolicy(*in.Hosts)
+	}
+	if in.Enabled != nil {
+		src.Enabled = *in.Enabled
+	}
+	if in.TimeoutMS != nil {
+		src.TimeoutMS = *in.TimeoutMS
+	}
+	return src
+}
+
+// applySourcePatch merges the provided fields over an existing source.
+func applySourcePatch(src domain.Source, in SourceInput) domain.Source {
+	if in.Name != nil {
+		src.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.URL != nil {
+		src.URL = strings.TrimSpace(*in.URL)
+	}
+	if in.Content != nil {
+		src.Content = *in.Content
+	}
+	if in.Format != nil {
+		src.Format = domain.SourceFormat(*in.Format)
+	}
+	if in.Headers != nil {
+		src.Headers = in.Headers
+	}
+	if in.Prefix != nil {
+		src.Prefix = *in.Prefix
+	}
+	if in.Include != nil {
+		src.Include = *in.Include
+	}
+	if in.Exclude != nil {
+		src.Exclude = *in.Exclude
+	}
+	if in.PseudoFilter != nil {
+		src.PseudoFilter = *in.PseudoFilter
+	}
+	if in.DisablePseudoFilter != nil {
+		src.DisablePseudoFilter = *in.DisablePseudoFilter
+	}
+	if in.Hosts != nil {
+		src.HostsPolicy = domain.HostsPolicy(*in.Hosts)
+	}
+	if in.Enabled != nil {
+		src.Enabled = *in.Enabled
+	}
+	if in.TimeoutMS != nil {
+		src.TimeoutMS = *in.TimeoutMS
+	}
+	return src
+}
+
+// invalidSource builds a 422 failure with the matching source diagnostic.
+func invalidSource(code, message string) *Failure {
+	return invalid(code, message, errDiagnostic(domain.DiagnosticCode(code), domain.ScopeSource, message))
+}
+
+// validateSource checks the documented source-definition invariants that the
+// store does not cover (content/url exclusivity and URL scheme).
+func validateSource(src domain.Source) error {
+	if !domain.ValidID(src.ID) {
+		return invalidSource("SOURCE_ID_INVALID", "source id does not match the identifier format")
+	}
+	if strings.TrimSpace(src.Name) == "" {
+		return invalidSource("SOURCE_NAME", "source name must not be empty")
+	}
+	if !src.Format.Valid() {
+		return invalidSource("SOURCE_FORMAT", "source format is not supported")
+	}
+	if !src.HostsPolicy.Valid() {
+		return invalidSource("SOURCE_HOSTS", "source hosts policy is not supported")
+	}
+	hasURL := strings.TrimSpace(src.URL) != ""
+	hasContent := strings.TrimSpace(src.Content) != ""
+	switch {
+	case hasURL && hasContent:
+		return invalidSource("SOURCE_LOCATION", "source must define either url or content, not both")
+	case !hasURL && !hasContent:
+		return invalidSource("SOURCE_LOCATION", "source must define url or content")
+	}
+	if hasURL && !validSourceURL(src.URL) {
+		return invalidSource("SOURCE_URL", "source url must be an absolute http(s) URL")
+	}
+	if src.TimeoutMS <= 0 {
+		return invalidSource("SOURCE_TIMEOUT", "source timeout_ms must be positive")
+	}
+	return nil
+}
+
+// sourceSummary converts a stored source to its list representation.
+func sourceSummary(src domain.Source) SourceSummary {
+	return SourceSummary{
+		ID:            src.ID,
+		Name:          src.Name,
+		URL:           src.URL,
+		Format:        src.Format,
+		Prefix:        src.Prefix,
+		Enabled:       src.Enabled,
+		LastStatus:    src.LastStatus,
+		LastError:     src.LastError,
+		LastFetchedAt: src.LastFetchedAt,
+	}
+}
+
+// sourceDetail converts a stored source to its detail representation.
+func sourceDetail(src domain.Source) SourceDetail {
+	headers := make(map[string]string, len(src.Headers))
+	for key, value := range src.Headers {
+		headers[key] = value
+	}
+	pseudo := append([]string{}, src.PseudoFilter...)
+	return SourceDetail{
+		SourceSummary:       sourceSummary(src),
+		Content:             src.Content,
+		Headers:             headers,
+		Include:             src.Include,
+		Exclude:             src.Exclude,
+		PseudoFilter:        pseudo,
+		DisablePseudoFilter: src.DisablePseudoFilter,
+		Hosts:               src.HostsPolicy,
+		TimeoutMS:           src.TimeoutMS,
+	}
+}
+
+// Sources returns every source as a summary: content and header values stay
+// out of the list response.
+func (s *Service) Sources(ctx context.Context) ([]SourceSummary, error) {
+	sources, err := s.Store.ListSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]SourceSummary, 0, len(sources))
+	for _, src := range sources {
+		summaries = append(summaries, sourceSummary(src))
+	}
+	return summaries, nil
+}
+
+// Source returns one source with content and headers.
+func (s *Service) Source(ctx context.Context, id string) (SourceDetail, error) {
+	src, err := s.Store.GetSource(ctx, id)
+	if err != nil {
+		return SourceDetail{}, err
+	}
+	return sourceDetail(src), nil
+}
+
+// CreateSource stores a new source definition.
+func (s *Service) CreateSource(ctx context.Context, in SourceInput) (SourceDetail, error) {
+	if in.Name == nil {
+		return SourceDetail{}, badRequest("NAME_REQUIRED", "source name is required")
+	}
+	settings, err := s.settingsSnapshot(ctx)
+	if err != nil {
+		return SourceDetail{}, err
+	}
+	src := sourceDefaults(in, settings)
+	if src.ID == "" {
+		generated, err := newID("src")
+		if err != nil {
+			return SourceDetail{}, err
+		}
+		src.ID = generated
+	}
+	src.LastStatus = domain.FetchStatusNever
+	if err := validateSource(src); err != nil {
+		return SourceDetail{}, err
+	}
+	if _, err := s.Store.GetSource(ctx, src.ID); err == nil {
+		return SourceDetail{}, invalid("SOURCE_EXISTS", "source "+src.ID+" already exists")
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return SourceDetail{}, err
+	}
+	if err := s.Store.CreateSource(ctx, src); err != nil {
+		return SourceDetail{}, err
+	}
+	return s.Source(ctx, src.ID)
+}
+
+// UpdateSource merges the provided fields over an existing source. Fetch
+// metadata is preserved and the source id is immutable.
+func (s *Service) UpdateSource(ctx context.Context, id string, in SourceInput) (SourceDetail, error) {
+	existing, err := s.Store.GetSource(ctx, id)
+	if err != nil {
+		return SourceDetail{}, err
+	}
+	if in.ID != nil && strings.TrimSpace(*in.ID) != id {
+		return SourceDetail{}, invalid("SOURCE_ID_IMMUTABLE", "source id is immutable")
+	}
+	updated := applySourcePatch(existing, in)
+	if err := validateSource(updated); err != nil {
+		return SourceDetail{}, err
+	}
+	if err := s.Store.UpdateSource(ctx, updated); err != nil {
+		return SourceDetail{}, err
+	}
+	return s.Source(ctx, id)
+}
+
+// DeleteSource deletes a source; profiles selecting it block deletion with a
+// conflict.
+func (s *Service) DeleteSource(ctx context.Context, id string) error {
+	return s.Store.DeleteSource(ctx, id)
+}
+
+// TestSource fetches and parses a draft source without writing storage.
+func (s *Service) TestSource(ctx context.Context, in SourceInput) (SourceTest, error) {
+	if in.Name == nil {
+		return SourceTest{}, badRequest("NAME_REQUIRED", "source name is required")
+	}
+	settings, err := s.settingsSnapshot(ctx)
+	if err != nil {
+		return SourceTest{}, err
+	}
+	draft := sourceDefaults(in, settings)
+	draft.ID = "draft"
+	draft.LastStatus = domain.FetchStatusNever
+	if err := validateSource(draft); err != nil {
+		return SourceTest{}, err
+	}
+	ctx, cancel := s.operationContext(ctx)
+	defer cancel()
+	parsed, _, diags, err := s.loadSource(ctx, draft, settings, false)
+	if err != nil {
+		return SourceTest{}, err
+	}
+	return buildSourceTest(parsed, diags), nil
+}
+
+// buildSourceTest renders a source test response with stable, non-nil arrays.
+func buildSourceTest(parsed *ParsedSource, diags domain.Diagnostics) SourceTest {
+	test := SourceTest{
+		OK:          !diags.HasErrors(),
+		Nodes:       NodeSummary{Types: map[string]int{}},
+		Domains:     []string{},
+		Resolver:    ResolverSummary{Servers: []string{}, Warnings: []string{}},
+		Hosts:       []map[string]any{},
+		Ignored:     []string{},
+		Diagnostics: diags,
+	}
+	if test.Diagnostics == nil {
+		test.Diagnostics = domain.Diagnostics{}
+	}
+	if parsed == nil {
+		return test
+	}
+	test.Nodes = parsed.Nodes
+	if test.Nodes.Types == nil {
+		test.Nodes.Types = map[string]int{}
+	}
+	if parsed.Domains != nil {
+		test.Domains = parsed.Domains
+	}
+	test.Resolver = parsed.Resolver
+	if test.Resolver.Servers == nil {
+		test.Resolver.Servers = []string{}
+	}
+	if test.Resolver.Warnings == nil {
+		test.Resolver.Warnings = []string{}
+	}
+	if parsed.Hosts != nil {
+		test.Hosts = parsed.Hosts
+	} else if len(parsed.Snapshot.Hosts) > 0 {
+		keys := make([]string, 0, len(parsed.Snapshot.Hosts))
+		for key := range parsed.Snapshot.Hosts {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		hosts := make([]map[string]any, 0, len(keys))
+		for _, key := range keys {
+			hosts = append(hosts, map[string]any{key: parsed.Snapshot.Hosts[key]})
+		}
+		test.Hosts = hosts
+	}
+	if parsed.Snapshot.IgnoredSections != nil {
+		test.Ignored = parsed.Snapshot.IgnoredSections
+	}
+	return test
+}
+
+// FetchSource refreshes one source's fetch cache and reports the parse summary.
+func (s *Service) FetchSource(ctx context.Context, id string) (SourceTest, error) {
+	src, err := s.Store.GetSource(ctx, id)
+	if err != nil {
+		return SourceTest{}, err
+	}
+	settings, err := s.settingsSnapshot(ctx)
+	if err != nil {
+		return SourceTest{}, err
+	}
+	ctx, cancel := s.operationContext(ctx)
+	defer cancel()
+	parsed, _, diags, err := s.loadSource(ctx, src, settings, true)
+	if err != nil {
+		return SourceTest{}, err
+	}
+	return buildSourceTest(parsed, diags), nil
+}
+
+// loadSource resolves one source body: inline content is parsed directly, a URL
+// source goes through the fetch cache with conditional revalidation. Failures
+// fall back to cached content and mark the source stale; without cache they stay
+// blocking diagnostics. persist controls the source-row status update (never
+// done for drafts).
+func (s *Service) loadSource(ctx context.Context, src domain.Source, settings domain.Settings, persist bool) (*ParsedSource, bool, domain.Diagnostics, error) {
+	if s.Parser == nil {
+		return nil, false, nil, unavailable("PARSER_UNAVAILABLE", "source parser is not wired")
+	}
+	content := []byte(src.Content)
+	stale := false
+	diags := domain.Diagnostics{}
+	update := func(status domain.FetchStatus, lastErr, etag, lastModified string, fetchedAt *time.Time) {
+		if !persist {
+			return
+		}
+		src.LastStatus = status
+		src.LastError = lastErr
+		src.ETag = etag
+		src.LastModified = lastModified
+		src.LastFetchedAt = fetchedAt
+		if err := s.Store.UpdateSource(ctx, src); err != nil {
+			diags = append(diags, warnDiagnostic("SRC_STATUS", domain.ScopeSource, "source fetch status could not be stored: "+err.Error()))
+		}
+	}
+	if strings.TrimSpace(src.Content) == "" {
+		cache, cacheErr := s.Store.GetFetchCache(ctx, domain.FetchKindSource, src.ID)
+		hasCache := cacheErr == nil
+		if cacheErr != nil && !errors.Is(cacheErr, store.ErrNotFound) {
+			return nil, false, nil, cacheErr
+		}
+		if s.Fetcher == nil {
+			if hasCache {
+				content = cache.Content
+				stale = true
+				diags = append(diags, warnDiagnostic("SRC_FETCH_CACHE", domain.ScopeSource, "fetcher is not wired; using cached source content"))
+			} else {
+				diags = append(diags, errDiagnostic("SRC_FETCH", domain.ScopeSource, "fetcher is not wired and source "+src.ID+" has no cached content"))
+				return nil, false, diags, nil
+			}
+		} else {
+			now := s.now().UTC()
+			timeout := time.Duration(src.TimeoutMS) * time.Millisecond
+			if src.TimeoutMS <= 0 {
+				timeout = time.Duration(settings.FetchTimeoutMS) * time.Millisecond
+			}
+			req := FetchRequest{
+				URL:          src.URL,
+				Headers:      mergedFetchHeaders(settings, src.Headers),
+				Timeout:      timeout,
+				AllowPrivate: settings.AllowPrivateSources,
+				MaxBody:      settings.FetchMaxBodyBytes,
+			}
+			if hasCache {
+				req.ETag = cache.ETag
+				req.LastModified = cache.LastModified
+			}
+			result, fetchErr := s.Fetcher.Fetch(ctx, req)
+			diags = append(diags, result.Warnings...)
+			switch {
+			case fetchErr != nil:
+				if hasCache {
+					content = cache.Content
+					stale = true
+					diags = append(diags, warnDiagnostic("SRC_FETCH_CACHE", domain.ScopeSource, "source "+src.ID+" fetch failed; using cached content: "+fetchErr.Error()))
+					update(domain.FetchStatusStale, fetchErr.Error(), cache.ETag, cache.LastModified, &cache.FetchedAt)
+				} else {
+					diags = append(diags, errDiagnostic("SRC_FETCH", domain.ScopeSource, "source "+src.ID+" fetch failed: "+fetchErr.Error()))
+					update(domain.FetchStatusError, fetchErr.Error(), "", "", nil)
+					return nil, false, diags, nil
+				}
+			case result.NotModified:
+				if hasCache {
+					content = cache.Content
+					if persist {
+						if err := s.Store.TouchFetchCache(ctx, domain.FetchKindSource, src.ID, now); err != nil {
+							diags = append(diags, warnDiagnostic("SRC_CACHE", domain.ScopeSource, "source cache timestamp could not be updated: "+err.Error()))
+						}
+					}
+					update(domain.FetchStatusOK, "", cache.ETag, cache.LastModified, &now)
+				} else {
+					diags = append(diags, errDiagnostic("SRC_CACHE", domain.ScopeSource, "source "+src.ID+" reported not-modified without cached content"))
+					return nil, false, diags, nil
+				}
+			default:
+				if len(result.Content) == 0 {
+					diags = append(diags, errDiagnostic("SRC_EMPTY", domain.ScopeSource, "source "+src.ID+" returned an empty body"))
+					update(domain.FetchStatusError, "empty response body", "", "", nil)
+					return nil, false, diags, nil
+				}
+				content = result.Content
+				if persist {
+					if err := s.Store.PutFetchCache(ctx, domain.FetchCache{
+						Kind:         domain.FetchKindSource,
+						CacheKey:     src.ID,
+						Content:      result.Content,
+						ETag:         result.ETag,
+						LastModified: result.LastModified,
+						FetchedAt:    now,
+					}); err != nil {
+						diags = append(diags, warnDiagnostic("SRC_CACHE", domain.ScopeSource, "source cache could not be stored: "+err.Error()))
+					}
+				}
+				update(domain.FetchStatusOK, "", result.ETag, result.LastModified, &now)
+			}
+		}
+	}
+	parsed, parseErr := s.Parser.Parse(ctx, content)
+	if parseErr != nil {
+		diags = append(diags, errDiagnostic("SRC_PARSE", domain.ScopeSource, "source "+src.ID+" could not be parsed: "+parseErr.Error()))
+		update(domain.FetchStatusError, parseErr.Error(), src.ETag, src.LastModified, src.LastFetchedAt)
+		return nil, stale, diags, nil
+	}
+	if src.LastStatus == "" {
+		src.LastStatus = domain.FetchStatusNever
+	}
+	return &parsed, stale, diags, nil
+}
+
+// loadProfileSources resolves the enabled sources of a profile in profile
+// order, reporting per-source diagnostics and whether cached content was used.
+func (s *Service) loadProfileSources(ctx context.Context, profile domain.Profile) ([]domain.SourceSnapshot, bool, domain.Diagnostics, error) {
+	settings, err := s.settingsSnapshot(ctx)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	diags := domain.Diagnostics{}
+	snapshots := make([]domain.SourceSnapshot, 0, len(profile.SourceIDs))
+	stale := false
+	for _, sourceID := range profile.SourceIDs {
+		src, err := s.Store.GetSource(ctx, sourceID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				diags = append(diags, errDiagnostic("SRC_MISSING", domain.ScopeSource, "profile references missing source "+sourceID))
+				continue
+			}
+			return nil, false, nil, err
+		}
+		if !src.Enabled {
+			continue
+		}
+		parsed, sourceStale, sourceDiags, err := s.loadSource(ctx, src, settings, true)
+		if err != nil {
+			return nil, false, nil, err
+		}
+		diags = append(diags, sourceDiags...)
+		if parsed == nil {
+			continue
+		}
+		if sourceStale {
+			stale = true
+		}
+		snapshot := parsed.Snapshot
+		if snapshot.SourceID == "" {
+			snapshot.SourceID = src.ID
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	return snapshots, stale, diags, nil
+}
+
+// mergedFetchHeaders builds the effective request headers: default UA and
+// default headers first, per-source headers overriding case-insensitively.
+func mergedFetchHeaders(settings domain.Settings, source map[string]string) map[string]string {
+	headers := make(map[string]string, len(settings.DefaultHeaders)+len(source)+1)
+	set := func(key, value string) {
+		lower := strings.ToLower(key)
+		for existing := range headers {
+			if strings.ToLower(existing) == lower {
+				delete(headers, existing)
+			}
+		}
+		headers[key] = value
+	}
+	if settings.DefaultUserAgent != "" {
+		set("User-Agent", settings.DefaultUserAgent)
+	}
+	for key, value := range settings.DefaultHeaders {
+		set(key, value)
+	}
+	for key, value := range source {
+		set(key, value)
+	}
+	return headers
+}

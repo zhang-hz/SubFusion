@@ -1,8 +1,8 @@
 // Package server is SubFusion's HTTP surface: routing priorities, the panic-safe
-// error envelope, the health endpoint and static SPA delivery. Business
-// orchestration lives outside this package; unimplemented admin, subscription
-// and provider handlers return an explicit envelope instead of pretending to
-// succeed.
+// error envelope, the health endpoint, the admin API, the subscription/provider
+// endpoints and static SPA delivery. Business orchestration lives in internal/app;
+// this package only performs protocol conversion, authentication context and
+// error mapping.
 package server
 
 import (
@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 
+	"subfusion/internal/app"
+	"subfusion/internal/auth"
 	"subfusion/internal/domain"
 )
 
@@ -21,11 +23,21 @@ const (
 	CodeInternal         = "INTERNAL"
 	CodeNotFound         = "NOT_FOUND"
 	CodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
+	CodeBadRequest       = "BAD_REQUEST"
+	CodeUnauthorized     = "UNAUTHORIZED"
+	CodeCSRF             = "CSRF_INVALID"
+	CodePayloadTooLarge  = "PAYLOAD_TOO_LARGE"
+	CodeRateLimited      = "RATE_LIMITED"
 )
 
+// DefaultMaxBodyBytes bounds admin API request bodies when no explicit limit is
+// configured. Larger bodies are rejected with 413 instead of being buffered.
+const DefaultMaxBodyBytes int64 = 10 << 20
+
 // Server holds the HTTP dependencies. The handler seams (API, Subscriptions,
-// Providers) stay nil until the corresponding workstream provides real
-// implementations; nil seams answer with the explicit not-implemented envelope.
+// Providers) override the built-in handlers when set; otherwise an App-backed
+// handler is used. Nil seams with no App answer with the explicit
+// not-implemented envelope.
 type Server struct {
 	// WebDir is the built Ant Design SPA directory served with index.html
 	// fallback. Empty or missing means the admin UI is unavailable while
@@ -39,6 +51,12 @@ type Server struct {
 	Subscriptions http.Handler
 	// Providers handles /p/*.
 	Providers http.Handler
+	// App backs the built-in admin, subscription and provider handlers.
+	App *app.Service
+	// Auth is the admin authentication service used by the built-in admin API.
+	Auth *auth.Auth
+	// MaxBodyBytes bounds admin API request bodies. Zero selects the default.
+	MaxBodyBytes int64
 }
 
 // Handler returns the fully wired HTTP handler.
@@ -47,12 +65,28 @@ func (s *Server) Handler() http.Handler {
 	health := http.HandlerFunc(s.handleHealthz)
 	mux.Handle("/healthz", health)
 	mux.Handle("/healthz/", health)
-	mux.Handle("/api", s.seam(s.API, "admin api"))
-	mux.Handle("/api/", s.seam(s.API, "admin api"))
-	mux.Handle("/sub", s.seam(s.Subscriptions, "subscription"))
-	mux.Handle("/sub/", s.seam(s.Subscriptions, "subscription"))
-	mux.Handle("/p", s.seam(s.Providers, "provider"))
-	mux.Handle("/p/", s.seam(s.Providers, "provider"))
+
+	api := s.API
+	if api == nil && s.App != nil && s.Auth != nil {
+		api = newAPIHandler(s)
+	}
+	mux.Handle("/api", s.seam(api, "admin api"))
+	mux.Handle("/api/", s.seam(api, "admin api"))
+
+	subscriptions := s.Subscriptions
+	if subscriptions == nil && s.App != nil {
+		subscriptions = &subscriptionHTTP{service: s.App, logger: s.logger()}
+	}
+	mux.Handle("/sub", s.seam(subscriptions, "subscription"))
+	mux.Handle("/sub/", s.seam(subscriptions, "subscription"))
+
+	providers := s.Providers
+	if providers == nil && s.App != nil {
+		providers = &providerHTTP{service: s.App, logger: s.logger()}
+	}
+	mux.Handle("/p", s.seam(providers, "provider"))
+	mux.Handle("/p/", s.seam(providers, "provider"))
+
 	mux.Handle("/", http.HandlerFunc(s.serveStatic))
 	return s.recoverPanics(mux)
 }

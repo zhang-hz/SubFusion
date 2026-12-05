@@ -167,3 +167,22 @@ func (db *DB) ReplaceCurrentConfig(ctx context.Context, current domain.CurrentCo
 	}
 	return nil
 }
+
+// SetCurrentConfigStale marks the stored configuration of one profile as stale
+// (or fresh again). A failed refresh uses this to record that the served
+// generation no longer matches the latest upstream state; profiles without a
+// current configuration report ErrNotFound and are left untouched.
+func (db *DB) SetCurrentConfigStale(ctx context.Context, profileID string, stale bool) error {
+	result, err := db.db.ExecContext(ctx,
+		`UPDATE current_configs SET stale = ? WHERE profile_id = ?`, boolInt(stale), profileID,
+	)
+	if err != nil {
+		return fmt.Errorf("store: mark current config of profile %q stale: %w", profileID, err)
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("store: mark current config of profile %q stale: %w", profileID, err)
+	} else if affected == 0 {
+		return notFound("current config of profile %q", profileID)
+	}
+	return nil
+}
