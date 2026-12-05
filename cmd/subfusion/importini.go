@@ -128,7 +128,12 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 		}
 		return exitValidation
 	}
-	model := preview.Routing.Model
+	model := ""
+	counts := app.RoutingCounts{}
+	if preview.Routing != nil {
+		model = preview.Routing.Model
+		counts = preview.Routing.Counts
+	}
 	if outputPath != "" {
 		if err := os.WriteFile(outputPath, []byte(model), 0o600); err != nil {
 			fmt.Fprintf(stderr, "subfusion import-ini: write %s: %v\n", outputPath, err)
@@ -138,7 +143,7 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 	if jsonOutput {
 		payload := map[string]any{
 			"ok":          true,
-			"routing":     map[string]any{"model": model, "counts": preview.Routing.Counts},
+			"routing":     map[string]any{"model": model, "counts": counts},
 			"report":      preview.Report,
 			"tree":        preview.Tree,
 			"diagnostics": preview.Diagnostics,

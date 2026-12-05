@@ -34,7 +34,7 @@ INI 是 ACL4SSR/subconverter 路由配置的导入来源，不是运行时格式
 | zip bundle | 上传包含 `main.ini` 与片段的 zip，选择 entrypoint |
 | 原生 YAML imports | routing 的 `imports:` 列表混合引用 `.ini` 与 `.yaml` |
 
-导入接口返回 ImportTree、routing 预览、计数与诊断；确认后保存为原生 routing。重新导入不修改运行中的当前配置，只有之后的生成才使用新 routing。
+导入接口返回 ImportTree、结构化的 routing 中间模型摘要（组/规则集/规则）、计数与诊断；规则集保留 URL/GEOSITE/GEOIP/内联来源，只有 Profile 生成时才按已批准内容内联为最终 rules。确认后保存为原生 routing；重新导入不修改运行中的当前配置，只有之后的生成才使用新 routing。
 
 ## 解析模型
 

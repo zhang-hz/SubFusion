@@ -106,9 +106,23 @@ test('重新导入展示 diff 并在整体替换前确认手工修改丢失', as
     'POST /api/routings/import/preview': {
       body: {
         import_id: 'imp-e2e',
-        routing: { model: 'version: 1\n', counts: { groups: 1, rulesets: 0, rules: 1 } },
-        tree: { ref: 'main.ini' },
-        report: { groups: 1 },
+        routing: {
+          model: 'version: 1\n',
+          counts: { groups: 1, rulesets: 1, rules: 1 },
+          groups: [{ name: '新组', type: 'select', members: [{ kind: 'all', value: 'true' }] }],
+          rulesets: [
+            {
+              group: '新组',
+              kind: 'url',
+              url: 'https://example.test/rules.list',
+              format: 'auto',
+              items: 0,
+            },
+          ],
+          rules: [{ rule: 'MATCH,新组', type: 'MATCH' }],
+        },
+        tree: { ref: 'main.ini', kind: 'entry', source: 'file', hash: 'abc123', items: 3 },
+        report: { groups: 1, rulesets: 1, rules: 1, unsupported: [], diagnostics: [] },
         diff: {
           target_routing_id: 'rt-old',
           changed: true,
@@ -141,10 +155,18 @@ test('重新导入展示 diff 并在整体替换前确认手工修改丢失', as
   await page.getByRole('button', { name: '解析并预览' }).click()
   await expect(page.getByText('INI 解析成功')).toBeVisible()
 
+  // 解析结果以导入树 + 计数 + 诊断结构化展示，不再倾倒 tree/report JSON。
+  await expect(page.getByText('导入树')).toBeVisible()
+  await expect(page.getByText('main.ini').first()).toBeVisible()
+  await expect(page.getByText('策略组', { exact: true })).toBeVisible()
+
   await page.getByRole('button', { name: '下一步' }).click()
-  await expect(page.getByText('重新导入会整体替换现有 routing')).toBeVisible()
+  await expect(page.getByText('规则集在最终配置生成时展开为内联 rules')).toBeVisible()
+  await page.getByRole('tab', { name: /规则集（/ }).click()
+  await expect(page.getByText('https://example.test/rules.list')).toBeVisible()
   await page.getByRole('tab', { name: '与现有 routing 的差异' }).click()
-  await expect(page.getByText('新组')).toBeVisible()
+  await expect(page.getByText('重新导入会整体替换现有 routing')).toBeVisible()
+  await expect(page.getByText('新组').first()).toBeVisible()
   await expect(page.getByText('DOMAIN,new.example.test,Proxy')).toBeVisible()
 
   await page.getByRole('button', { name: '下一步' }).click()

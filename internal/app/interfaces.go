@@ -136,12 +136,11 @@ type ImportRequest struct {
 }
 
 // ImportResult is the converted native routing plus import metadata. Tree and
-// Report are the documented ImportTree/ImportReport values; they are kept
-// opaque here so app does not duplicate their schema.
+// Report are the documented ImportTree/ImportReport domain values.
 type ImportResult struct {
 	Routing     domain.Routing
-	Tree        any
-	Report      any
+	Tree        domain.ImportTree
+	Report      domain.ImportReport
 	Diagnostics domain.Diagnostics
 }
 

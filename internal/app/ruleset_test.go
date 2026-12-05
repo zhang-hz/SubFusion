@@ -206,14 +206,14 @@ func TestImportPreviewAndCommit(t *testing.T) {
 
 	env.service.Importer = &fakeImporter{result: ImportResult{
 		Routing: newImportTestRouting(t),
-		Tree:    map[string]any{"ref": "main.ini"},
-		Report:  map[string]any{"groups": 1},
+		Tree:    domain.ImportNode{Ref: "main.ini", Kind: "entry"},
+		Report:  domain.ImportReport{Groups: 1},
 	}}
 	preview, err := env.service.PreviewImport(ctx, ImportRequest{Entry: "main.ini"})
 	if err != nil {
 		t.Fatalf("PreviewImport: %v", err)
 	}
-	if preview.ImportID == nil || preview.Routing.Model == "" || preview.Routing.Counts.Groups != 1 {
+	if preview.ImportID == nil || preview.Routing == nil || preview.Routing.Model == "" || preview.Routing.Counts.Groups != 1 {
 		t.Fatalf("preview = %+v", preview)
 	}
 	// Remote import URLs inherit the instance-wide private-network policy.

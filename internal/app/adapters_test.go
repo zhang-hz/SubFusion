@@ -364,8 +364,8 @@ func TestLegacyImporterAdapter(t *testing.T) {
 	if len(result.Routing.Groups) == 0 || len(result.Routing.Rulesets) == 0 || len(result.Routing.Rules) == 0 {
 		t.Fatalf("converted routing = %+v", result.Routing)
 	}
-	if result.Tree == nil || result.Report == nil {
-		t.Fatalf("import metadata is missing: tree=%v report=%v", result.Tree, result.Report)
+	if result.Tree.Ref == "" || result.Report.Groups == 0 {
+		t.Fatalf("import metadata is missing: tree=%+v report=%+v", result.Tree, result.Report)
 	}
 
 	_, err = NewLegacyINIImporter().Preview(context.Background(), ImportRequest{

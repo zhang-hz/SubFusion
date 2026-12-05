@@ -665,15 +665,92 @@ components:
       properties:
         import_id: {type: [string, 'null']}
         routing:
-          type: object
-          properties:
-            model: {type: string}
-            counts: {type: object, additionalProperties: {type: integer}}
-        tree: {type: object, additionalProperties: true}
-        report: {type: object, additionalProperties: true}
+          allOf: [{$ref: '#/components/schemas/ImportPreviewRouting'}]
+          description: 导入后的路由中间模型；导入失败时不返回
+        tree:
+          allOf: [{$ref: '#/components/schemas/ImportTree'}]
+          description: 导入层与引用层级；导入失败时不返回
+        report:
+          allOf: [{$ref: '#/components/schemas/ImportReport'}]
+          description: 导入报告（计数、重复、未支持语法、诊断）；导入失败时不返回
         diff:
           allOf: [{$ref: '#/components/schemas/ImportDiff'}]
           description: 仅 target_routing_id 非空时返回
+        diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    ImportCounts:
+      type: object
+      required: [groups, rulesets, rules]
+      properties:
+        groups: {type: integer}
+        rulesets: {type: integer}
+        rules: {type: integer}
+    ImportPreviewMember:
+      type: object
+      required: [kind, value]
+      properties:
+        kind: {type: string, enum: [all, match, ref, literal, group_id, insert_group_id, source_group, node_type, port, server]}
+        value: {type: string}
+    ImportPreviewGroup:
+      type: object
+      required: [name, type, members]
+      properties:
+        name: {type: string}
+        type: {type: string, enum: [select, url-test, fallback, load-balance]}
+        members: {type: array, items: {$ref: '#/components/schemas/ImportPreviewMember'}}
+    ImportPreviewRuleset:
+      type: object
+      required: [group, kind, items]
+      properties:
+        group: {type: string}
+        kind: {type: string, enum: [url, geosite, geoip, inline]}
+        url: {type: string}
+        geosite: {type: string}
+        geoip: {type: string}
+        format: {type: string, enum: [auto, classical, domain, ipcidr]}
+        interval: {type: integer}
+        items: {type: integer, description: inline 规则集条目数；其余类型为 0}
+    ImportPreviewRule:
+      type: object
+      required: [rule, type]
+      properties:
+        rule: {type: string}
+        type: {type: string}
+    ImportPreviewRouting:
+      type: object
+      required: [model, counts, groups, rulesets, rules]
+      properties:
+        model: {type: string, description: 中间模型 YAML；规则集来源保留，展开发生在 Profile 生成阶段}
+        counts: {$ref: '#/components/schemas/ImportCounts'}
+        groups: {type: array, items: {$ref: '#/components/schemas/ImportPreviewGroup'}}
+        rulesets: {type: array, items: {$ref: '#/components/schemas/ImportPreviewRuleset'}}
+        rules: {type: array, items: {$ref: '#/components/schemas/ImportPreviewRule'}}
+    ImportTree:
+      type: object
+      properties:
+        ref: {type: string}
+        kind: {type: string, enum: [entry, layer, fragment, document]}
+        source: {type: string, enum: [file, url, zip]}
+        hash: {type: string}
+        items: {type: integer}
+        children: {type: array, items: {$ref: '#/components/schemas/ImportTree'}}
+        warnings: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
+    ImportReport:
+      type: object
+      properties:
+        tree: {$ref: '#/components/schemas/ImportTree'}
+        groups: {type: integer}
+        rulesets: {type: integer}
+        rules: {type: integer}
+        duplicates:
+          type: array
+          items:
+            type: object
+            required: [kind, name]
+            properties:
+              kind: {type: string, enum: [group, ruleset, rule]}
+              name: {type: string}
+              location: {type: object, additionalProperties: true}
+        unsupported: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
         diagnostics: {type: array, items: {$ref: '#/components/schemas/Diagnostic'}}
     ImportDiffOperation:
       type: string

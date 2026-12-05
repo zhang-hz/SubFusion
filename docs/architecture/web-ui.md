@@ -95,6 +95,7 @@ Layout
 **Rulesets**：
 
 - `Table`：顺序、目标组、类型、URL/伪规则、状态、条数、interval。
+- 规则集来源（URL/GEOSITE/GEOIP/内联）是路由中间模型引用，不是可路由规则；最终配置由 Profile 生成时展开为内联 `rules`，路由编辑器不展示最终展开结果。
 - 上移/下移；行内预览用居中 `Modal` 展示解析后的规则摘要。
 - 待确认用顶部 `Alert` 与 pending `Table`；不放到全局 header。
 
@@ -124,9 +125,11 @@ Layout
 `Steps` 四步：
 
 1. **Input**：上传 `.ini`、粘贴、URL、zip、多 layer；选择 entrypoint。只填 URL 时第一个 URL 即入口、其余 URL 为层，提交确认页展示实际生效的入口。
-2. **Resolve**：`Tree` + `Table` 展示 ImportTree、计数、引用状态、循环/越界/不支持语法。
-3. **Preview**：`Tabs` 展示组、规则集、规则；目标缺失用 `Alert`。
-4. **Commit**：`Modal` 确认，保存原生 routing + import_meta。
+2. **Resolve**：`Tree` 展示 ImportTree 层级（`ref`/`kind`/`source`/`items`/`hash`/`warnings`）；`Descriptions` 展示 import_id、入口与组/规则集/显式规则计数；不支持语法（INI013）用 `Alert` 汇总，诊断与重复定义用 `Table` 展示。不展示 `tree`/`report` 原始 JSON。
+3. **Preview**：`Alert` 说明这里是路由中间模型——规则集保留 URL/GEOSITE/GEOIP/内联来源；提交后在 Profile 预览或订阅生成时按已批准内容展开为内联 `rules`，不生成 rule-providers，最终配置不含规则集 URL。`Tabs` 用 `Table` 展示组（名称/类型/成员选择器）、规则集（目标组/来源类型/来源/格式）、显式规则、诊断与 routing YAML；重新导入时附 diff。
+4. **Commit**：`Modal` 确认，保存原生 routing + import_meta。提交成功的 `notification` 提供“去 Profiles 预览最终配置”入口，因为最终 `rules` 只在 Profile 生成时产生。
+
+向导不生成最终配置，也不把中间模型伪装成最终 rules；最终展开结果以 Profile 预览/订阅为准。
 
 重新导入走同一向导；完成前展示与当前 routing 的 diff，并提示整体替换会丢失手工修改。
 

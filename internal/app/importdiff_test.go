@@ -79,8 +79,8 @@ func installImportResult(t *testing.T, env *testEnv, modelYAML string) {
 	t.Helper()
 	env.service.Importer = &fakeImporter{result: ImportResult{
 		Routing: mustParseRoutingYAML(t, modelYAML),
-		Tree:    map[string]any{"ref": "main.ini"},
-		Report:  map[string]any{"groups": 2, "rulesets": 2, "rules": 3},
+		Tree:    domain.ImportNode{Ref: "main.ini", Kind: "entry"},
+		Report:  domain.ImportReport{Groups: 2, Rulesets: 2, Rules: 3},
 	}}
 }
 
@@ -276,8 +276,8 @@ func TestCommitImportReplacesRouting(t *testing.T) {
 	if replaced.ID != "rt" || replaced.Name != "ACL4SSR DIY" {
 		t.Fatalf("replacement changed identity: %+v", replaced)
 	}
-	if replaced.Model != preview.Routing.Model {
-		t.Fatalf("replacement model = %q, want %q", replaced.Model, preview.Routing.Model)
+	if preview.Routing == nil || replaced.Model != preview.Routing.Model {
+		t.Fatalf("replacement model = %q, want %+v", replaced.Model, preview.Routing)
 	}
 	after, err := env.store.GetRouting(ctx, "rt")
 	if err != nil {

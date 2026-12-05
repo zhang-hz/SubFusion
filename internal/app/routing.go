@@ -83,6 +83,61 @@ func countRouting(routing domain.Routing) RoutingCounts {
 	return RoutingCounts{Groups: len(routing.Groups), Rulesets: len(routing.Rulesets), Rules: len(routing.Rules)}
 }
 
+// importPreviewRouting summarizes the converted model for a structured import
+// preview. The summary mirrors the intermediate model: rulesets keep their
+// source reference (URL/GEOSITE/GEOIP/inline) and are inlined only when a
+// profile is generated, so their expanded rules are intentionally absent here.
+func importPreviewRouting(routing domain.Routing, modelYAML string) ImportPreviewRouting {
+	summary := ImportPreviewRouting{
+		Model:    modelYAML,
+		Counts:   countRouting(routing),
+		Groups:   make([]ImportPreviewGroup, 0, len(routing.Groups)),
+		Rulesets: make([]ImportPreviewRuleset, 0, len(routing.Rulesets)),
+		Rules:    make([]ImportPreviewRule, 0, len(routing.Rules)),
+	}
+	for _, group := range routing.Groups {
+		preview := ImportPreviewGroup{
+			Name:    group.Name,
+			Type:    group.Type,
+			Members: make([]ImportPreviewMember, 0, len(group.Members)),
+		}
+		for _, member := range group.Members {
+			kind, ok := member.Kind()
+			if !ok {
+				continue
+			}
+			preview.Members = append(preview.Members, ImportPreviewMember{Kind: string(kind), Value: member.Value()})
+		}
+		summary.Groups = append(summary.Groups, preview)
+	}
+	for _, ruleset := range routing.Rulesets {
+		preview := ImportPreviewRuleset{
+			Group:    ruleset.Group,
+			URL:      ruleset.URL,
+			Geosite:  ruleset.Geosite,
+			Geoip:    ruleset.Geoip,
+			Format:   ruleset.Format,
+			Interval: ruleset.Interval,
+			Items:    len(ruleset.Inline),
+		}
+		switch {
+		case ruleset.URL != "":
+			preview.Kind = "url"
+		case ruleset.Geosite != "":
+			preview.Kind = "geosite"
+		case ruleset.Geoip != "":
+			preview.Kind = "geoip"
+		default:
+			preview.Kind = "inline"
+		}
+		summary.Rulesets = append(summary.Rulesets, preview)
+	}
+	for _, rule := range routing.Rules {
+		summary.Rules = append(summary.Rules, ImportPreviewRule{Rule: string(rule), Type: rule.Type()})
+	}
+	return summary
+}
+
 // validRoutingModel validates the native routing model and wraps the failure
 // as an API diagnostic.
 func (s *Service) validateRoutingModel(ctx context.Context, modelYAML string) (domain.Routing, RoutingCounts, error) {
@@ -320,11 +375,12 @@ func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportP
 		createdAt:   s.now().UTC(),
 	})
 	id := importID
+	summary := importPreviewRouting(result.Routing, modelYAML)
 	return ImportPreview{
 		ImportID:    &id,
-		Routing:     ImportPreviewRouting{Model: modelYAML, Counts: countRouting(result.Routing)},
-		Tree:        result.Tree,
-		Report:      result.Report,
+		Routing:     &summary,
+		Tree:        &result.Tree,
+		Report:      &result.Report,
 		Diff:        diff,
 		Diagnostics: diags,
 	}, nil
@@ -418,10 +474,11 @@ func ImportINI(ctx context.Context, importer Importer, req ImportRequest) (Impor
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	summary := importPreviewRouting(result.Routing, modelYAML)
 	return ImportPreview{
-		Routing:     ImportPreviewRouting{Model: modelYAML, Counts: countRouting(result.Routing)},
-		Tree:        result.Tree,
-		Report:      result.Report,
+		Routing:     &summary,
+		Tree:        &result.Tree,
+		Report:      &result.Report,
 		Diagnostics: diags,
 	}, nil
 }

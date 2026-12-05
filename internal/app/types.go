@@ -221,20 +221,62 @@ type GroupTestResult struct {
 }
 
 // ImportPreview is the documented response of the INI import preview endpoint.
-// Diff is set only for a re-import with target_routing_id.
+// Tree and Report carry the typed import hierarchy and report; Diff is set only
+// for a re-import with target_routing_id. A failed preview omits all of them and
+// returns diagnostics only, so nothing here is ever fabricated.
 type ImportPreview struct {
-	ImportID    *string              `json:"import_id"`
-	Routing     ImportPreviewRouting `json:"routing"`
-	Tree        any                  `json:"tree,omitempty"`
-	Report      any                  `json:"report,omitempty"`
-	Diff        *ImportDiff          `json:"diff,omitempty"`
-	Diagnostics domain.Diagnostics   `json:"diagnostics"`
+	ImportID    *string               `json:"import_id"`
+	Routing     *ImportPreviewRouting `json:"routing,omitempty"`
+	Tree        *domain.ImportTree    `json:"tree,omitempty"`
+	Report      *domain.ImportReport  `json:"report,omitempty"`
+	Diff        *ImportDiff           `json:"diff,omitempty"`
+	Diagnostics domain.Diagnostics    `json:"diagnostics"`
 }
 
-// ImportPreviewRouting is the routing block of an import preview.
+// ImportPreviewRouting is the routing block of an import preview. Model is the
+// intermediate native routing YAML; Groups, Rulesets and Rules summarize that
+// same model for structured previews. They describe the routing model, not the
+// final configuration: ruleset contents are inlined into final rules only when
+// a profile is generated.
 type ImportPreviewRouting struct {
-	Model  string        `json:"model"`
-	Counts RoutingCounts `json:"counts"`
+	Model    string                 `json:"model"`
+	Counts   RoutingCounts          `json:"counts"`
+	Groups   []ImportPreviewGroup   `json:"groups"`
+	Rulesets []ImportPreviewRuleset `json:"rulesets"`
+	Rules    []ImportPreviewRule    `json:"rules"`
+}
+
+// ImportPreviewGroup is one converted policy group.
+type ImportPreviewGroup struct {
+	Name    string                `json:"name"`
+	Type    domain.GroupType      `json:"type"`
+	Members []ImportPreviewMember `json:"members"`
+}
+
+// ImportPreviewMember is one group member selector as a kind/value pair.
+type ImportPreviewMember struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+// ImportPreviewRuleset is one converted ruleset reference. Kind is url, geosite,
+// geoip or inline; URL/Geosite/Geoip carry the corresponding source and Items is
+// the inline item count.
+type ImportPreviewRuleset struct {
+	Group    string               `json:"group"`
+	Kind     string               `json:"kind"`
+	URL      string               `json:"url,omitempty"`
+	Geosite  string               `json:"geosite,omitempty"`
+	Geoip    string               `json:"geoip,omitempty"`
+	Format   domain.RulesetFormat `json:"format,omitempty"`
+	Interval int                  `json:"interval,omitempty"`
+	Items    int                  `json:"items"`
+}
+
+// ImportPreviewRule is one explicit rule of the intermediate routing model.
+type ImportPreviewRule struct {
+	Rule string `json:"rule"`
+	Type string `json:"type"`
 }
 
 // ProfileOutput is the output block of a profile.

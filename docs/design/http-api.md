@@ -260,9 +260,19 @@ Content-Type 二选一：
 ```json
 {
   "import_id": "...",
-  "routing": {"model": "version: 1\n...", "counts": {}},
-  "tree": {"ref": "main.ini", "kind": "entry", "children": []},
-  "report": {"groups": 55, "rulesets": 47, "rules": 651, "duplicates": []},
+  "routing": {
+    "model": "version: 1\n...",
+    "counts": {"groups": 55, "rulesets": 46, "rules": 1},
+    "groups": [{"name": "🚀 SubProxy", "type": "select",
+                "members": [{"kind": "all", "value": "true"}]}],
+    "rulesets": [{"group": "🚀 SubProxy", "kind": "url",
+                  "url": "https://example.com/Siliconeer.list", "format": "auto", "items": 0}],
+    "rules": [{"rule": "MATCH,🐟 Default", "type": "MATCH"}]
+  },
+  "tree": {"ref": "main.ini", "kind": "entry", "source": "file", "hash": "...", "items": 106, "children": []},
+  "report": {"groups": 55, "rulesets": 46, "rules": 1, "duplicates": [],
+             "unsupported": [{"severity": "warning", "code": "INI013", "message": "..."}],
+             "diagnostics": []},
   "diff": {
     "target_routing_id": "acl4ssr",
     "changed": true,
@@ -288,7 +298,8 @@ Content-Type 二选一：
 
 - 不传 `target_routing_id` 时不返回 `diff`；目标不存在返回 404 `ROUTING_NOT_FOUND`；目标模型不可解析返回 422 `ROUTING_INVALID`。
 - diff 是模型级摘要：组按名称匹配，规则集按“目标组 + 规则集来源（url/geosite/geoip/inline）”匹配，规则按文本匹配；`changes` 按组、规则集、规则、编译选项、节点操作的顺序输出，`op` 为 `add`/`remove`/`modify`，`before`/`after` 是修改项的紧凑 JSON。`reordered` 表示该集合只有顺序变化。`node_ops` 也在 diff 中，因为替换会覆盖它。
-- 导入失败仍返回 200 + diagnostics + `import_id: null`；请求格式错误 400。
+- `routing` 是路由中间模型：`model` 是原生 routing YAML，`groups`/`rulesets`/`rules` 是同一模型的结构化摘要，供 UI 直接展示。规则集来源保留为 `rulesets[].kind`（`url`/`geosite`/`geoip`/`inline`）与 `url`/`geosite`/`geoip` 字段，规则集内容不在预览阶段展开；最终配置生成（Profile 预览/订阅）时才按已批准内容内联为 `rules`，最终 mihomo 配置不含规则集 URL，也不生成 rule-providers。
+- `routing`/`tree`/`report` 只在转换成功时返回：`tree`/`report` 是结构化的 ImportTree/ImportReport。导入失败仍返回 200 + diagnostics + `import_id: null`，不携带半成品模型；请求格式错误 400。
 - `import_id` 只能提交一次；提交失败后需要重新预览。
 
 ### `POST /api/routings`（import 提交）

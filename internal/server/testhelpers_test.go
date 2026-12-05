@@ -422,11 +422,11 @@ func (i *fakeImporter) Preview(_ context.Context, _ app.ImportRequest) (app.Impo
 		}
 		i.result.Routing = routing
 	}
-	if i.result.Tree == nil {
-		i.result.Tree = map[string]any{"ref": "main.ini"}
+	if i.result.Tree.Ref == "" {
+		i.result.Tree = domain.ImportNode{Ref: "main.ini", Kind: "entry"}
 	}
-	if i.result.Report == nil {
-		i.result.Report = map[string]any{"groups": 1, "rulesets": 0, "rules": 1}
+	if i.result.Report.Groups == 0 && i.result.Report.Rulesets == 0 && i.result.Report.Rules == 0 {
+		i.result.Report = domain.ImportReport{Groups: 1, Rulesets: 0, Rules: 1}
 	}
 	return i.result, nil
 }

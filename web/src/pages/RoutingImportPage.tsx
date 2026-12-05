@@ -13,29 +13,19 @@ import {
   Select,
   Space,
   Steps,
-  Table,
-  Tabs,
-  Tag,
   Typography,
   Upload,
-  type TableProps,
   type UploadFile,
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import { useCreateRouting, useImportPreview, useRoutings } from '../api/routings'
-import type {
-  ImportDiff,
-  ImportDiffCounts,
-  ImportDiffEntry,
-  ImportPreview,
-  ImportPreviewRequest,
-  RoutingSummary,
-} from '../api/types'
-import { CodeEditor } from '../components/CodeEditor'
+import type { ImportPreview, ImportPreviewRequest } from '../api/types'
 import { DiagnosticsTable } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
+import { ImportModelPreview, ImportSummary } from '../components/ImportPreview'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { errorMessage } from '../utils/errors'
+import { summarizeDiff } from '../utils/importDiff'
 
 interface ImportFormValues {
   entry?: string
@@ -71,221 +61,11 @@ function resolveImportEntry(values: ImportFormValues): { entry: string; urls: st
   return { entry: urls[0] ?? '', urls: urls.slice(1) }
 }
 
-const diffKinds = [
-  { key: 'groups', label: '组' },
-  { key: 'rulesets', label: '规则集' },
-  { key: 'rules', label: '规则' },
-  { key: 'compile_options', label: '编译选项' },
-  { key: 'node_ops', label: '节点操作' },
-] as const
-
-const diffKindLabels: Record<string, string> = Object.fromEntries(
-  diffKinds.map((item) => [item.key, item.label]),
-)
-
-const diffOpLabels: Record<string, { label: string; color: string }> = {
-  add: { label: '新增', color: 'green' },
-  remove: { label: '删除', color: 'red' },
-  modify: { label: '修改', color: 'gold' },
-}
-
-/** summarizeDiff 把差异汇总成一行中文，供提交确认展示。 */
-function summarizeDiff(diff: ImportDiff): string {
-  const total = diff.summary.total
-  if (!total) {
-    return diff.changed ? '有差异' : '无差异'
-  }
-  const parts: string[] = []
-  if (total.added) {
-    parts.push(`新增 ${total.added}`)
-  }
-  if (total.removed) {
-    parts.push(`删除 ${total.removed}`)
-  }
-  if (total.modified) {
-    parts.push(`修改 ${total.modified}`)
-  }
-  if (total.reordered) {
-    parts.push('顺序变化')
-  }
-  return parts.length ? parts.join('，') : '无差异'
-}
-
-interface ImportSummaryProps {
-  preview: ImportPreview
-}
-
-function ImportSummary({ preview }: ImportSummaryProps) {
-  const counts = preview.routing?.counts
-  return (
-    <Flex vertical gap="middle">
-      <Alert
-        type={preview.import_id ? 'success' : 'error'}
-        showIcon
-        title={preview.import_id ? 'INI 解析成功' : 'INI 导入失败'}
-        description={
-          preview.import_id
-            ? `import_id：${preview.import_id}`
-            : '服务端返回了诊断信息，修正输入后重试。'
-        }
-      />
-      {counts ? (
-        <Space wrap>
-          {Object.entries(counts).map(([key, value]) => (
-            <Tag key={key}>
-              {key}: {value}
-            </Tag>
-          ))}
-        </Space>
-      ) : null}
-      <Typography.Title level={5}>导入树 / 报告</Typography.Title>
-      <CodeEditor
-        value={JSON.stringify(
-          { tree: preview.tree ?? null, report: preview.report ?? null },
-          null,
-          2,
-        )}
-        language="json"
-        readOnly
-        ariaLabel="导入树与报告"
-      />
-      <Typography.Title level={5}>诊断</Typography.Title>
-      <DiagnosticsTable diagnostics={preview.diagnostics ?? []} />
-    </Flex>
-  )
-}
-
-interface ImportDiffSectionProps {
-  diff: ImportDiff
-  target?: RoutingSummary
-}
-
-// ImportDiffRow 为行补一个稳定 key，避免 Table 把无 key 的行当作重复 key。
-interface ImportDiffRow extends ImportDiffEntry {
-  rowKey: string
-}
-
-/** ImportDiffSection 展示重新导入的模型级差异摘要与行级变更。 */
-function ImportDiffSection({ diff, target }: ImportDiffSectionProps) {
-  const targetLabel = target?.name ?? target?.id ?? diff.target_routing_id ?? '现有 routing'
-  const columns: TableProps<ImportDiffRow>['columns'] = [
-    {
-      title: '类型',
-      dataIndex: 'kind',
-      width: 110,
-      render: (value: string | undefined) => (
-        <Tag>{diffKindLabels[value ?? ''] ?? value ?? '—'}</Tag>
-      ),
-    },
-    {
-      title: '操作',
-      dataIndex: 'op',
-      width: 90,
-      render: (value: string | undefined) => {
-        const op = diffOpLabels[value ?? '']
-        return op ? <Tag color={op.color}>{op.label}</Tag> : (value ?? '—')
-      },
-    },
-    {
-      title: '标识',
-      dataIndex: 'name',
-      render: (value: string | undefined) =>
-        value ? (
-          <Typography.Text ellipsis={{ tooltip: value }}>{value}</Typography.Text>
-        ) : (
-          '—'
-        ),
-    },
-    {
-      title: '变更前',
-      dataIndex: 'before',
-      width: 220,
-      render: (value: string | undefined) =>
-        value ? (
-          <Typography.Text ellipsis={{ tooltip: value }} code>
-            {value}
-          </Typography.Text>
-        ) : (
-          '—'
-        ),
-    },
-    {
-      title: '变更后',
-      dataIndex: 'after',
-      width: 220,
-      render: (value: string | undefined) =>
-        value ? (
-          <Typography.Text ellipsis={{ tooltip: value }} code>
-            {value}
-          </Typography.Text>
-        ) : (
-          '—'
-        ),
-    },
-  ]
-
-  return (
-    <Flex vertical gap="middle">
-      <Alert
-        type={diff.changed ? 'warning' : 'success'}
-        showIcon
-        title={diff.changed ? '重新导入会整体替换现有 routing' : '导入结果与现有 routing 完全一致'}
-        description={
-          diff.changed
-            ? `目标：${targetLabel}。提交后当前模型与所有手工修改都会被导入结果替换，且不保留历史版本。`
-            : `目标：${targetLabel}。内容没有差异，提交仍会整体替换。`
-        }
-      />
-      <Space wrap>
-        {diffKinds.map(({ key, label }) => {
-          const counts: ImportDiffCounts | undefined = diff.summary[key]
-          if (!counts) {
-            return null
-          }
-          const parts: string[] = []
-          if (counts.added) {
-            parts.push(`新增 ${counts.added}`)
-          }
-          if (counts.removed) {
-            parts.push(`删除 ${counts.removed}`)
-          }
-          if (counts.modified) {
-            parts.push(`修改 ${counts.modified}`)
-          }
-          if (counts.reordered) {
-            parts.push('顺序变化')
-          }
-          if (parts.length === 0) {
-            return null
-          }
-          return (
-            <Tag key={key}>
-              {label}：{parts.join(' / ')}
-            </Tag>
-          )
-        })}
-      </Space>
-      <Table<ImportDiffRow>
-        size="small"
-        rowKey="rowKey"
-        columns={columns}
-        dataSource={(diff.changes ?? []).map((change, index) => ({
-          ...change,
-          rowKey: `${index}-${change.kind}-${change.op}-${change.name}`,
-        }))}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: '没有增删改；请检查“顺序变化”标记' }}
-      />
-    </Flex>
-  )
-}
-
 /** INI 导入向导：Input → Resolve → Preview → Commit；可选择现有 routing 重新导入并整体替换。 */
 export function RoutingImportPage() {
   const navigate = useNavigate()
   const isMobile = useIsMobile()
-  const { message } = AntdApp.useApp()
+  const { message, notification } = AntdApp.useApp()
   const routings = useRoutings()
   const importPreview = useImportPreview()
   const createRouting = useCreateRouting()
@@ -416,9 +196,23 @@ export function RoutingImportPage() {
         message.error('服务未返回新路由 id，无法进入编辑器')
         return
       }
-      message.success(
-        replacing ? '导入已提交，已整体替换 routing' : '导入已提交，已创建原生 routing',
-      )
+      notification.success({
+        title: replacing ? '导入已提交，已整体替换 routing' : '导入已提交，已创建原生 routing',
+        description:
+          '最终配置由 Profile 生成：到 Profiles 新建/打开 Profile 并绑定该 routing，刷新预览即可查看规则集展开后的内联 rules；系统不生成 rule-providers。',
+        actions: (
+          <Button
+            type="primary"
+            size="small"
+            onClick={() => {
+              navigate('/profiles')
+            }}
+          >
+            去 Profiles 预览最终配置
+          </Button>
+        ),
+        duration: 0,
+      })
       navigate(`/routing/${routing.id}`)
     } catch (error) {
       setConfirmOpen(false)
@@ -618,55 +412,7 @@ export function RoutingImportPage() {
 
         {step === 2 && preview ? (
           <Flex vertical gap="middle">
-            {preview.diagnostics?.length ? (
-              <Alert
-                type="warning"
-                showIcon
-                title="导入诊断包含告警，请确认后再提交"
-              />
-            ) : null}
-            <Tabs
-              items={[
-                ...(preview.diff
-                  ? [
-                      {
-                        key: 'diff',
-                        label: '与现有 routing 的差异',
-                        children: <ImportDiffSection diff={preview.diff} target={targetRouting} />,
-                      },
-                    ]
-                  : []),
-                {
-                  key: 'model',
-                  label: 'routing YAML 预览',
-                  children: (
-                    <CodeEditor
-                      value={preview.routing?.model ?? ''}
-                      language="yaml"
-                      readOnly
-                      ariaLabel="导入预览 routing YAML"
-                    />
-                  ),
-                },
-                {
-                  key: 'diagnostics',
-                  label: '诊断',
-                  children: <DiagnosticsTable diagnostics={preview.diagnostics ?? []} />,
-                },
-                {
-                  key: 'report',
-                  label: '导入报告',
-                  children: (
-                    <CodeEditor
-                      value={JSON.stringify(preview.report ?? {}, null, 2)}
-                      language="json"
-                      readOnly
-                      ariaLabel="导入报告"
-                    />
-                  ),
-                },
-              ]}
-            />
+            <ImportModelPreview preview={preview} target={targetRouting} />
             <Space>
               <Button
                 onClick={() => {

@@ -1556,20 +1556,82 @@ export interface components {
         };
         ImportPreview: {
             import_id?: string | null;
-            routing?: {
-                model?: string;
-                counts?: {
-                    [key: string]: number;
-                };
-            };
-            tree?: {
-                [key: string]: unknown;
-            };
-            report?: {
-                [key: string]: unknown;
-            };
+            /** @description 导入后的路由中间模型；导入失败时不返回 */
+            routing?: components["schemas"]["ImportPreviewRouting"];
+            /** @description 导入层与引用层级；导入失败时不返回 */
+            tree?: components["schemas"]["ImportTree"];
+            /** @description 导入报告（计数、重复、未支持语法、诊断）；导入失败时不返回 */
+            report?: components["schemas"]["ImportReport"];
             /** @description 仅 target_routing_id 非空时返回 */
             diff?: components["schemas"]["ImportDiff"];
+            diagnostics?: components["schemas"]["Diagnostic"][];
+        };
+        ImportCounts: {
+            groups: number;
+            rulesets: number;
+            rules: number;
+        };
+        ImportPreviewMember: {
+            /** @enum {string} */
+            kind: "all" | "match" | "ref" | "literal" | "group_id" | "insert_group_id" | "source_group" | "node_type" | "port" | "server";
+            value: string;
+        };
+        ImportPreviewGroup: {
+            name: string;
+            /** @enum {string} */
+            type: "select" | "url-test" | "fallback" | "load-balance";
+            members: components["schemas"]["ImportPreviewMember"][];
+        };
+        ImportPreviewRuleset: {
+            group: string;
+            /** @enum {string} */
+            kind: "url" | "geosite" | "geoip" | "inline";
+            url?: string;
+            geosite?: string;
+            geoip?: string;
+            /** @enum {string} */
+            format?: "auto" | "classical" | "domain" | "ipcidr";
+            interval?: number;
+            /** @description inline 规则集条目数；其余类型为 0 */
+            items: number;
+        };
+        ImportPreviewRule: {
+            rule: string;
+            type: string;
+        };
+        ImportPreviewRouting: {
+            /** @description 中间模型 YAML；规则集来源保留，展开发生在 Profile 生成阶段 */
+            model: string;
+            counts: components["schemas"]["ImportCounts"];
+            groups: components["schemas"]["ImportPreviewGroup"][];
+            rulesets: components["schemas"]["ImportPreviewRuleset"][];
+            rules: components["schemas"]["ImportPreviewRule"][];
+        };
+        ImportTree: {
+            ref?: string;
+            /** @enum {string} */
+            kind?: "entry" | "layer" | "fragment" | "document";
+            /** @enum {string} */
+            source?: "file" | "url" | "zip";
+            hash?: string;
+            items?: number;
+            children?: components["schemas"]["ImportTree"][];
+            warnings?: components["schemas"]["Diagnostic"][];
+        };
+        ImportReport: {
+            tree?: components["schemas"]["ImportTree"];
+            groups?: number;
+            rulesets?: number;
+            rules?: number;
+            duplicates?: {
+                /** @enum {string} */
+                kind: "group" | "ruleset" | "rule";
+                name: string;
+                location?: {
+                    [key: string]: unknown;
+                };
+            }[];
+            unsupported?: components["schemas"]["Diagnostic"][];
             diagnostics?: components["schemas"]["Diagnostic"][];
         };
         /** @enum {string} */

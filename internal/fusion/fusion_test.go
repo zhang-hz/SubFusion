@@ -800,6 +800,71 @@ func TestRulesetContentKeyNormalization(t *testing.T) {
 	}
 }
 
+// TestRulesetURLExpandsToInlineFinalRule is the regression test for a routing
+// model that references a remote ruleset by URL: the generated configuration must
+// contain the ruleset's inlined rule and must not contain the ruleset URL or a
+// rule-provider section.
+func TestRulesetURLExpandsToInlineFinalRule(t *testing.T) {
+	const rulesetURL = "https://raw.githubusercontent.com/zhang-hz/ACL4SSR/master/Clash/Siliconeer.list"
+	const targetGroup = "🚀 SubProxy"
+	wantRule := "DOMAIN-SUFFIX,siliconeer.tech," + targetGroup
+
+	model := domain.NewRouting()
+	model.Groups = []domain.Group{{
+		Name:    targetGroup,
+		Type:    domain.GroupTypeSelect,
+		Members: []domain.Member{{All: boolPtr(true)}},
+	}}
+	model.Rulesets = []domain.Ruleset{{
+		Group:  targetGroup,
+		URL:    rulesetURL,
+		Format: domain.RulesetFormatAuto,
+	}}
+	model.Rules = []domain.Rule{"MATCH," + targetGroup}
+
+	input := minimalInput(t, "src", model)
+	input.Rulesets = map[string][]byte{rulesetURL: []byte("DOMAIN-SUFFIX,siliconeer.tech\n")}
+	result, err := (fusion.Builder{}).Build(context.Background(), input)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	text := string(result.Config)
+	if !strings.Contains(text, wantRule) {
+		t.Fatalf("inlined ruleset rule %q missing from the generated configuration:\n%s", wantRule, text)
+	}
+	if strings.Contains(text, rulesetURL) {
+		t.Fatalf("ruleset URL leaked into the generated configuration:\n%s", text)
+	}
+	if strings.Contains(text, "rule-providers") {
+		t.Fatalf("generated configuration contains a rule-provider section:\n%s", text)
+	}
+
+	doc := decodeGenerated(t, result.Config)
+	if _, ok := doc["rule-providers"]; ok {
+		t.Fatalf("decoded configuration contains rule-providers: %v", doc["rule-providers"])
+	}
+	rules, ok := doc["rules"].([]any)
+	if !ok || len(rules) == 0 {
+		t.Fatalf("rules = %v, want the inlined final rules", doc["rules"])
+	}
+	matched := false
+	for _, raw := range rules {
+		rule, ok := raw.(string)
+		if !ok {
+			t.Fatalf("rule entry is not a string: %T", raw)
+		}
+		if rule == wantRule {
+			matched = true
+		}
+		if strings.Contains(rule, ".list") {
+			t.Fatalf("ruleset reference leaked into final rules: %q", rule)
+		}
+	}
+	if !matched {
+		t.Fatalf("final rules do not contain %q: %v", wantRule, rules)
+	}
+}
+
 // TestProviderURLWiringOverride verifies the HTTP-layer provider URL seam wins
 // over the default URL builder (it carries the subscription token).
 func TestProviderURLWiringOverride(t *testing.T) {

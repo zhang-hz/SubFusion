@@ -83,13 +83,42 @@ func newURLImportServer(t *testing.T) *testServer {
 	return env
 }
 
+// urlImportPreviewRouting is the structured routing block of an import preview.
+type urlImportPreviewRouting struct {
+	Model  string `json:"model"`
+	Counts struct {
+		Groups   int `json:"groups"`
+		Rulesets int `json:"rulesets"`
+		Rules    int `json:"rules"`
+	} `json:"counts"`
+	Groups []struct {
+		Name    string `json:"name"`
+		Type    string `json:"type"`
+		Members []struct {
+			Kind  string `json:"kind"`
+			Value string `json:"value"`
+		} `json:"members"`
+	} `json:"groups"`
+	Rulesets []struct {
+		Group  string `json:"group"`
+		Kind   string `json:"kind"`
+		URL    string `json:"url"`
+		Format string `json:"format"`
+	} `json:"rulesets"`
+	Rules []struct {
+		Rule string `json:"rule"`
+		Type string `json:"type"`
+	} `json:"rules"`
+}
+
 // urlImportPreviewResponse is the decoded part of the import preview body used by
 // the URL import tests.
 type urlImportPreviewResponse struct {
-	ImportID    *string             `json:"import_id"`
-	Tree        *domain.ImportNode  `json:"tree"`
-	Diff        map[string]any      `json:"diff"`
-	Diagnostics []domain.Diagnostic `json:"diagnostics"`
+	ImportID    *string                 `json:"import_id"`
+	Routing     urlImportPreviewRouting `json:"routing"`
+	Tree        *domain.ImportNode      `json:"tree"`
+	Diff        map[string]any          `json:"diff"`
+	Diagnostics []domain.Diagnostic     `json:"diagnostics"`
 }
 
 // postImportPreview sends one authenticated JSON import preview request.
@@ -146,6 +175,47 @@ func TestImportPreviewURLOnlyJSON(t *testing.T) {
 	}
 	if got := strings.Join(fixture.fetched(), "|"); got != "/imports/main.ini|/imports/fragments/base.ini" {
 		t.Fatalf("fetched paths = %s", got)
+	}
+
+	// The routing block is a structured intermediate model: group, ruleset and
+	// rule summaries are served as typed arrays instead of raw JSON.
+	routing := response.Routing
+	if routing.Model == "" {
+		t.Fatal("preview routing block has no model")
+	}
+	if routing.Counts.Groups != len(routing.Groups) || routing.Counts.Rulesets != len(routing.Rulesets) ||
+		routing.Counts.Rules != len(routing.Rules) {
+		t.Fatalf("routing counts %+v do not match the structured arrays", routing.Counts)
+	}
+	if routing.Counts.Groups < 2 || routing.Counts.Rulesets != 1 {
+		t.Fatalf("routing counts = %+v, want the fixture groups and ruleset", routing.Counts)
+	}
+	var hasProxyGroup bool
+	for _, group := range routing.Groups {
+		if group.Name == "🚀 节点选择" && group.Type == "select" && len(group.Members) > 0 {
+			hasProxyGroup = true
+		}
+	}
+	if !hasProxyGroup {
+		t.Fatalf("routing groups = %+v, want the fixture select group", routing.Groups)
+	}
+	var hasURLRuleset bool
+	for _, ruleset := range routing.Rulesets {
+		if ruleset.URL != "https://cfg.example.test/rules.list" {
+			continue
+		}
+		if ruleset.Group != "🚀 节点选择" || ruleset.Kind != "url" || ruleset.Format != "auto" {
+			t.Fatalf("ruleset = %+v, want the fixture URL ruleset", ruleset)
+		}
+		hasURLRuleset = true
+	}
+	if !hasURLRuleset {
+		t.Fatalf("routing rulesets = %+v, want the fixture URL ruleset", routing.Rulesets)
+	}
+	for _, rule := range routing.Rules {
+		if rule.Rule == "" || rule.Type == "" {
+			t.Fatalf("rule summary = %+v, want rule text and type", rule)
+		}
 	}
 }
 
