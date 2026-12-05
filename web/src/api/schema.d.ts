@@ -1539,6 +1539,7 @@ export interface components {
             }[];
         };
         ImportPreviewRequest: {
+            /** @description 省略时取 layers 第一项；没有 layers 时取 urls 第一项 */
             entry?: string;
             layers?: {
                 name: string;
@@ -1547,6 +1548,7 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
+            /** @description 无 entry 且无 layers 时第一项作为入口，其余按顺序作为入口之前的层；每个 URL 只拉取一次 */
             urls?: string[];
             import_root?: string;
             /** @description 非空时与现有 routing 做模型 diff；目标不存在返回 404 */

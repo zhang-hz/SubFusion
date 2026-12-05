@@ -141,22 +141,30 @@ type importInput struct {
 }
 
 // inputs orders the request inputs: remote layers, explicit layers, entry last.
+// When the request has no entry and no explicit layer, the first URL is the
+// entrypoint and the remaining URLs are layers merged before it; a URL is
+// fetched at most once.
 func (r *resolver) inputs() ([]importInput, error) {
 	request := r.request
-	if strings.TrimSpace(request.Entry) == "" && len(request.Layers) == 0 {
-		return nil, newError(errorDiag(CodeMissingEntry,
-			"import request needs an entry file, URL or the first layer as entrypoint"))
-	}
-	inputs := make([]importInput, 0, len(request.URLs)+len(request.Layers)+1)
+	urls := make([]string, 0, len(request.URLs))
 	for _, raw := range request.URLs {
-		reference := strings.TrimSpace(raw)
-		if reference == "" {
-			continue
+		if reference := strings.TrimSpace(raw); reference != "" {
+			urls = append(urls, reference)
 		}
-		inputs = append(inputs, importInput{kind: nodeKindLayer, label: reference, ref: reference})
 	}
 	layers := request.Layers
 	entry := strings.TrimSpace(request.Entry)
+	if entry == "" && len(layers) == 0 {
+		if len(urls) == 0 {
+			return nil, newError(errorDiag(CodeMissingEntry,
+				"import request needs an entry file, URL or the first layer as entrypoint"))
+		}
+		entry, urls = urls[0], urls[1:]
+	}
+	inputs := make([]importInput, 0, len(urls)+len(layers)+1)
+	for _, reference := range urls {
+		inputs = append(inputs, importInput{kind: nodeKindLayer, label: reference, ref: reference})
+	}
 	var entryInput importInput
 	if entry == "" {
 		first := layers[0]

@@ -253,6 +253,8 @@ Content-Type 二选一：
 
 `target_routing_id` 可选：非空表示重新导入，服务端读取该 routing 并把导入模型与现有模型做 diff；为空或不传为新建模式。
 
+`entry` 可省略：有 `layers` 时第一个 layer 作为入口；没有 `layers` 时第一个 `urls` 作为入口，其余 URL 按数组顺序作为入口之前的层，每个 URL 只拉取一次。纯 URL 导入不需要 `import_root`，URL 内的相对引用按 URL 所在目录解析，URL 拉取仍受 SSRF 校验；同一语义对 multipart 的 `url[]` 生效。
+
 响应：
 
 ```json

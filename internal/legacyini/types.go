@@ -48,9 +48,12 @@ type Layer struct {
 }
 
 // ImportRequest is the complete INI import input. Layers merge left to right
-// before the entry (later definitions win). Files is a virtual file system
-// resolved before the local import root; Zip is a bundle that contributes zip
-// members relative to the bundle root. ImportRoot limits every local reference.
+// before the entry (later definitions win). URLs are remote layers; when Entry
+// is empty and no Layer is supplied, the first URL becomes the entrypoint and
+// the remaining URLs stay layers, so a URL-only request needs no import root.
+// Files is a virtual file system resolved before the local import root; Zip is
+// a bundle that contributes zip members relative to the bundle root. ImportRoot
+// limits every local reference.
 type ImportRequest struct {
 	Entry      string
 	Layers     []Layer

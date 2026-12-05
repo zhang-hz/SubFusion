@@ -17,7 +17,7 @@ type ImportRequest struct {
     Entry      string                 // 入口文件名或 URL
     Layers     []Layer                // 有序层；每层是完整 INI
     Files      map[string][]byte      // 上传/zip 解出的虚拟文件
-    URLs       []string               // 远程入口/层
+    URLs       []string               // 远程层；无 Entry 且无 Layers 时第一项是入口
     ImportRoot string                 // 本地导入根目录
 }
 
@@ -28,7 +28,9 @@ type Layer struct {
 }
 ```
 
-- `Entry` 为空时，`Layers[0]` 作为入口。
+- `Entry` 为空时，入口取 `Layers[0]`；没有 `Layers` 时取 `URLs[0]`。
+- 纯 URL 导入只有一个 URL 时，该 URL 即入口；多个 URL 时第一个为入口，其余按列表顺序作为入口之前的层。每个 URL 只拉取一次，入口不重复作为层出现。
+- 纯 URL 导入不需要 `ImportRoot`：URL 内的相对引用按 URL 所在目录解析，URL 拉取受 SSRF 校验。
 - `Files` 是虚拟文件系统；zip 解压后填入。
 - 本地引用必须落在 `ImportRoot` 内；URL 引用必须通过 SSRF 校验。
 - 同一请求的层按数组顺序合并；后者覆盖前者。

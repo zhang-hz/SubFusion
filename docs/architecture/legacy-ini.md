@@ -27,6 +27,7 @@ INI 是 ACL4SSR/subconverter 路由配置的导入来源，不是运行时格式
 | 形态 | 说明 |
 |---|---|
 | 单文件 | 上传 `.ini`、粘贴文本或提供 URL |
+| URL-only | 只提供 URL 列表；第一个 URL 作为入口，其余作为入口之前的层 |
 | 条目级片段 | `!!import:` 引用的 `.txt`/`.list` 片段 |
 | 整文件级联 | `[custom] import=` / `include=` / `imports=` 引用另一个完整 INI |
 | 多 layer | 按顺序添加多个 INI；等价于逐层整文件导入 |

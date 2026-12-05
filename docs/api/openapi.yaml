@@ -644,7 +644,7 @@ components:
     ImportPreviewRequest:
       type: object
       properties:
-        entry: {type: string}
+        entry: {type: string, description: 省略时取 layers 第一项；没有 layers 时取 urls 第一项}
         layers:
           type: array
           items:
@@ -654,7 +654,10 @@ components:
               name: {type: string}
               content: {type: string}
         files: {type: object, additionalProperties: {type: string}}
-        urls: {type: array, items: {type: string, format: uri}}
+        urls:
+          type: array
+          items: {type: string, format: uri}
+          description: 无 entry 且无 layers 时第一项作为入口，其余按顺序作为入口之前的层；每个 URL 只拉取一次
         import_root: {type: string}
         target_routing_id: {type: string, description: 非空时与现有 routing 做模型 diff；目标不存在返回 404}
     ImportPreview:

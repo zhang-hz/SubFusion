@@ -52,6 +52,25 @@ const stepItems = [
   { title: '确认提交' },
 ]
 
+/**
+ * resolveImportEntry 决定本次导入的入口：显式 entry 优先，其余 URL 都是层；
+ * entry 留空时与后端一致：有粘贴 layer 时由第一个 layer 作入口，没有 layer 时把
+ * 第一个 URL 作为入口，剩余 URL 作为入口之前的层，同一 URL 不会既当入口又当层
+ * 被拉取两次。
+ */
+function resolveImportEntry(values: ImportFormValues): { entry: string; urls: string[] } {
+  const entry = values.entry?.trim() ?? ''
+  const urls = (values.urls ?? []).map((url) => url.trim()).filter(Boolean)
+  if (entry) {
+    return { entry, urls }
+  }
+  const hasLayer = (values.layers ?? []).some((layer) => layer?.content)
+  if (hasLayer) {
+    return { entry: '', urls }
+  }
+  return { entry: urls[0] ?? '', urls: urls.slice(1) }
+}
+
 const diffKinds = [
   { key: 'groups', label: '组' },
   { key: 'rulesets', label: '规则集' },
@@ -275,6 +294,7 @@ export function RoutingImportPage() {
   const [fileList, setFileList] = useState<UploadFile[]>([])
   const [step, setStep] = useState(0)
   const [preview, setPreview] = useState<ImportPreview | null>(null)
+  const [previewEntry, setPreviewEntry] = useState('')
   const [targetRoutingId, setTargetRoutingId] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
 
@@ -284,6 +304,7 @@ export function RoutingImportPage() {
 
   const resetPreview = () => {
     setPreview(null)
+    setPreviewEntry('')
     setConfirmOpen(false)
     setStep(0)
   }
@@ -297,10 +318,11 @@ export function RoutingImportPage() {
         files[file.name] = await raw.text()
       }
     }
+    const { entry, urls } = resolveImportEntry(values)
     const request: ImportPreviewRequest = {
-      entry: values.entry,
+      entry: entry || undefined,
       import_root: values.import_root,
-      urls: (values.urls ?? []).filter(Boolean),
+      urls,
       layers: layers.map((layer, index) => ({
         name: layer.name || `layer-${index + 1}`,
         content: layer.content ?? '',
@@ -315,13 +337,12 @@ export function RoutingImportPage() {
 
   const buildFormRequest = (values: ImportFormValues): FormData => {
     const formData = new FormData()
-    if (values.entry) {
-      formData.append('entry', values.entry)
+    const { entry, urls } = resolveImportEntry(values)
+    if (entry) {
+      formData.append('entry', entry)
     }
-    for (const url of values.urls ?? []) {
-      if (url) {
-        formData.append('url', url)
-      }
+    for (const url of urls) {
+      formData.append('url', url)
     }
     if (values.target_routing_id) {
       formData.append('target_routing_id', values.target_routing_id)
@@ -362,6 +383,7 @@ export function RoutingImportPage() {
       }
       setTargetRoutingId(values.target_routing_id ?? '')
       setPreview(result)
+      setPreviewEntry(resolveImportEntry(values).entry)
       if (result.import_id) {
         setStep(1)
       }
@@ -482,15 +504,26 @@ export function RoutingImportPage() {
                 />
               </Form.Item>
               <Flex wrap gap="middle">
-                <Form.Item name="entry" label="entrypoint" tooltip="默认使用第一个导入文件">
+                <Form.Item
+                  name="entry"
+                  label="entrypoint"
+                  tooltip="留空时取第一个导入 URL；没有 URL 时取第一个 layer"
+                >
                   <Input placeholder="例如 main.ini" />
                 </Form.Item>
                 <Form.Item name="import_root" label="import_root" tooltip="限制本地引用的根目录">
                   <Input placeholder="例如 main" />
                 </Form.Item>
               </Flex>
-              <Form.Item name="urls" label="导入 URL">
-                <Select mode="tags" placeholder="输入 URL 后回车；受 SSRF 规则约束" />
+              <Form.Item
+                name="urls"
+                label="导入 URL"
+                tooltip="只填 URL 也能解析：第一个 URL 作为入口，其余 URL 作为入口之前的层；受 SSRF 规则约束"
+              >
+                <Select
+                  mode="tags"
+                  placeholder="输入 URL 后回车；第一个 URL 即入口，其余为层"
+                />
               </Form.Item>
               <Form.Item label="上传 INI / 片段 / zip">
                 <Upload.Dragger
@@ -699,7 +732,7 @@ export function RoutingImportPage() {
                 {
                   key: 'entry',
                   label: 'entry',
-                  children: form.getFieldValue('entry') ?? '（默认）',
+                  children: previewEntry || '（默认）',
                 },
               ]}
             />

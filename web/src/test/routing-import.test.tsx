@@ -215,4 +215,36 @@ describe('INI 导入向导', () => {
     expect(await screen.findByText(/目标 routing 不存在/)).toBeInTheDocument()
     expect(screen.queryByText('INI 解析成功')).not.toBeInTheDocument()
   })
+
+  it('只填 URL 时第一个 URL 作为入口，其余作为层且不重复提交', async () => {
+    const user = userEvent.setup()
+    const { requests } = installApiMock([
+      { match: '/api/routings', body: [] },
+      { match: '/api/routings/import/preview', method: 'POST', body: newPreview },
+    ])
+    renderApp(importRouteTree(), { route: '/routing/import' })
+
+    const entryURL = 'https://raw.example.test/main.ini'
+    const layerURL = 'https://raw.example.test/override.ini'
+    const urlInput = screen.getByLabelText('导入 URL')
+    // tags 模式在输入框失焦时把当前输入提交为标签。
+    await user.click(urlInput)
+    await user.type(urlInput, entryURL)
+    await user.keyboard('{Tab}')
+    await user.click(urlInput)
+    await user.type(urlInput, layerURL)
+    await user.click(screen.getByRole('button', { name: '解析并预览' }))
+    await screen.findByText('INI 解析成功')
+
+    const previewRequest = requests.find((request) => request.url === '/api/routings/import/preview')
+    expect(JSON.parse(previewRequest?.body ?? '{}')).toMatchObject({
+      entry: entryURL,
+      urls: [layerURL],
+    })
+
+    await user.click(screen.getByRole('button', { name: '下一步' }))
+    await user.click(screen.getByRole('button', { name: '下一步' }))
+    // 提交确认页展示实际生效的入口，而不是只显示空表单占位。
+    expect(await screen.findByText(entryURL)).toBeInTheDocument()
+  })
 })

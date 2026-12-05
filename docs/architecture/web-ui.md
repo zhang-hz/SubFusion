@@ -123,7 +123,7 @@ Layout
 
 `Steps` 四步：
 
-1. **Input**：上传 `.ini`、粘贴、URL、zip、多 layer；选择 entrypoint。
+1. **Input**：上传 `.ini`、粘贴、URL、zip、多 layer；选择 entrypoint。只填 URL 时第一个 URL 即入口、其余 URL 为层，提交确认页展示实际生效的入口。
 2. **Resolve**：`Tree` + `Table` 展示 ImportTree、计数、引用状态、循环/越界/不支持语法。
 3. **Preview**：`Tabs` 展示组、规则集、规则；目标缺失用 `Alert`。
 4. **Commit**：`Modal` 确认，保存原生 routing + import_meta。
