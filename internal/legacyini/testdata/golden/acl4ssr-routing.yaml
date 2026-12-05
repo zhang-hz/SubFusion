@@ -1,0 +1,114 @@
+version: 1
+node_ops:
+    include:
+        - (香港|日本|新加坡|美国)
+        - (港|日|新|美)
+    exclude:
+        - (剩余流量|到期时间)
+        - (重置|套餐|官网)
+    rename:
+        - match: \s*\[[0-9.]+[xX]\]\s*
+          replace: ""
+        - match: (?i)\b(hk)\b
+          replace: 香港
+    emoji:
+        add: true
+        remove_old: true
+        rules:
+            - match: (港|HK|Hong Kong)
+              emoji: "\U0001F1ED\U0001F1F0"
+            - match: (日|JP|Japan)
+              emoji: "\U0001F1EF\U0001F1F5"
+            - match: (新|SG|Singapore)
+              emoji: "\U0001F1F8\U0001F1EC"
+            - match: (美|US|United States)
+              emoji: "\U0001F1FA\U0001F1F8"
+compile_options:
+    enable_rules: true
+    overwrite_base_rules: true
+groups:
+    - name: "\U0001F680 节点选择"
+      type: select
+      members:
+        - match: .*
+        - ref: DIRECT
+    - name: "\U0001F6D1 广告拦截"
+      type: select
+      members:
+        - ref: REJECT
+    - name: "\U0001F9EC ChatGPT"
+      type: select
+      members:
+        - ref: "\U0001F1FA\U0001F1F8 美国节点"
+        - ref: DIRECT
+    - name: "\U0001F1ED\U0001F1F0 香港节点"
+      type: url-test
+      members:
+        - match: (香港|港|HK|Hong Kong)
+      url: https://cp.example.test/generate_204
+      interval: 300
+      tolerance: 50
+    - name: "\U0001F3AF 全球直连"
+      type: select
+      members:
+        - ref: DIRECT
+    - name: "\U0001F527 高级匹配"
+      type: fallback
+      members:
+        - source_group: VPN1
+        - node_type: anytls
+        - port: 35000-35999
+        - server: vpn1-node
+        - group_id: "0"
+        - insert_group_id: "1"
+      url: https://cp.example.test/generate_204
+      interval: 300
+      timeout: 5
+    - name: ♻️ 自动选择
+      type: url-test
+      members:
+        - match: .*
+      url: https://cp.example.test/generate_204
+      interval: 300
+      tolerance: 50
+    - name: "\U0001F1F8\U0001F1EC 新加坡节点"
+      type: url-test
+      members:
+        - match: (新加坡|SG|Singapore)
+      url: https://cp.example.test/generate_204
+      interval: 300
+      tolerance: 50
+    - name: "\U0001F1FA\U0001F1F8 美国节点"
+      type: url-test
+      members:
+        - match: (美国|US|United States)
+      url: https://cp.example.test/generate_204
+      interval: 300
+      tolerance: 50
+    - name: "\U0001F1EF\U0001F1F5 日本节点"
+      type: url-test
+      members:
+        - match: (日本|JP|Japan)
+      url: https://cp.example.test/generate_204
+      interval: 300
+      tolerance: 50
+rulesets:
+    - group: "\U0001F3AF 全球直连"
+      url: https://rules.example.test/direct.list
+      format: auto
+    - group: "\U0001F6D1 广告拦截"
+      geosite: category-ads-all
+    - group: "\U0001F9EC ChatGPT"
+      geosite: openai
+    - group: "\U0001F3AF 全球直连"
+      geoip: CN
+    - group: "\U0001F3AF 全球直连"
+      url: https://rules.example.test/domain.yaml
+      format: domain
+    - group: "\U0001F680 节点选择"
+      geosite: gfw
+    - group: "\U0001F6D1 广告拦截"
+      url: https://rules.example.test/ads.list
+      format: auto
+rules:
+    - "MATCH,\U0001F680 节点选择"
