@@ -40,6 +40,9 @@ func (s *Service) Subscription(ctx context.Context, profileID, token string) (Su
 	if err != nil {
 		return Subscription{}, err
 	}
+	if err := disabledProfileFailure(profile); err != nil {
+		return Subscription{}, err
+	}
 	ctx, cancel := s.operationContext(ctx)
 	defer cancel()
 	outcome, generateErr := s.generateSaved(ctx, profile)
@@ -98,9 +101,18 @@ func (s *Service) Subscription(ctx context.Context, profileID, token string) (Su
 
 // Provider returns one provider document of the current generation. It never
 // triggers a generation: rows of an older generation are gone and are reported
-// as not found, which keeps provider URLs generation-scoped.
+// as not found, which keeps provider URLs generation-scoped. A disabled profile
+// is a conflict: its subscription output is stopped as a whole, provider
+// documents included.
 func (s *Service) Provider(ctx context.Context, profileID string, generation domain.Generation, sourceID, token string) (ProviderContent, error) {
 	if err := s.verifySubscriptionToken(ctx, token); err != nil {
+		return ProviderContent{}, err
+	}
+	profile, err := s.Store.GetProfile(ctx, profileID)
+	if err != nil {
+		return ProviderContent{}, err
+	}
+	if err := disabledProfileFailure(profile); err != nil {
 		return ProviderContent{}, err
 	}
 	provider, err := s.Store.GetProviderCurrent(ctx, profileID, generation, sourceID)

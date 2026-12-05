@@ -28,6 +28,9 @@ type generationOutcome struct {
 // never publishes; callers decide whether the candidate is served, returned as
 // a preview or written to current_configs.
 func (s *Service) generate(ctx context.Context, profile domain.Profile) (generationOutcome, error) {
+	if err := disabledProfileFailure(profile); err != nil {
+		return generationOutcome{}, err
+	}
 	diags := domain.Diagnostics{}
 	settings, err := s.settingsSnapshot(ctx)
 	if err != nil {
@@ -107,7 +110,7 @@ func (s *Service) generate(ctx context.Context, profile domain.Profile) (generat
 	if s.Validator == nil {
 		return generationOutcome{}, unavailable("VALIDATOR_UNAVAILABLE", "configuration validator is not wired")
 	}
-	validation, validateErr := s.Validator.Validate(ctx, Candidate{
+	validation, validateErr := s.validateCandidate(ctx, Candidate{
 		Config:     result.Config,
 		Providers:  result.Providers,
 		OutputMode: profile.OutputMode,
@@ -209,6 +212,13 @@ func previewFromOutcome(outcome generationOutcome) Preview {
 	if preview.Providers == nil {
 		preview.Providers = []ProviderSummary{}
 	}
+	// Provider URLs address one immutable generation. A preview candidate is
+	// never published, so its URL would 404 by construction; preview providers
+	// stay metadata-only (source, size, hash, validity) and no clickable URL is
+	// fabricated.
+	for index := range preview.Providers {
+		preview.Providers[index].URL = ""
+	}
 	if outcome.ok {
 		preview.Config = string(outcome.config)
 	}
@@ -279,14 +289,16 @@ func (s *Service) publishOutcome(ctx context.Context, profileID string, outcome 
 			ContentHash:  domain.HashContent(provider.YAML),
 		})
 	}
-	if err := s.Store.ReplaceCurrentConfig(ctx, domain.CurrentConfig{
-		ProfileID:   profileID,
-		Generation:  outcome.generation,
-		ConfigYAML:  outcome.config,
-		Status:      domain.ConfigStatusPublished,
-		Diagnostics: ensureDiagnostics(outcome.diagnostics),
-		Stale:       outcome.staleInputs,
-	}, providers); err != nil {
+	if err := retrySQLiteBusy(ctx, func() error {
+		return s.Store.ReplaceCurrentConfig(ctx, domain.CurrentConfig{
+			ProfileID:   profileID,
+			Generation:  outcome.generation,
+			ConfigYAML:  outcome.config,
+			Status:      domain.ConfigStatusPublished,
+			Diagnostics: ensureDiagnostics(outcome.diagnostics),
+			Stale:       outcome.staleInputs,
+		}, providers)
+	}); err != nil {
 		return false, err
 	}
 	return outcome.staleInputs, nil

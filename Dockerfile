@@ -52,8 +52,7 @@ COPY scripts/prepare-assets.sh /usr/local/bin/prepare-assets.sh
 RUN chmod 0755 /usr/local/bin/prepare-assets.sh \
  && prepare-assets.sh --arch "${TARGETARCH:-amd64}" --dest /out \
  && cp /out/mihomo-linux-"${TARGETARCH:-amd64}" /out/mihomo \
- && mkdir -p /out/rootfs/usr/local/bin /out/data \
- && ln -s /app/mihomo /out/rootfs/usr/local/bin/mihomo \
+ && mkdir -p /out/data \
  && touch /out/data/.keep
 
 # ---- Go builder ------------------------------------------------------------
@@ -101,12 +100,8 @@ COPY --from=web /src/web/dist/ /app/web/
 COPY --from=assets /out/mihomo /app/mihomo
 COPY --from=assets /out/geodata/ /app/geodata/
 
-# The runtime setting default is /usr/local/bin/mihomo while the image contract
-# exposes /app/mihomo; keep the documented image path and make the default
-# setting resolve to the same immutable binary. The symlink is staged in a
-# directory and copied as a directory: a dangling symlink copied on its own
-# would be resolved (and rejected) by BuildKit.
-COPY --from=assets /out/rootfs/usr/local/bin/ /usr/local/bin/
+# The runtime default for mihomo_binary is /app/mihomo, the same immutable
+# binary path this image exposes; no PATH symlink is needed.
 
 # /data is the only writable location: SQLite plus imports/tmp. The nonroot user
 # owns it so a freshly created named volume is writable without root help.
@@ -119,3 +114,10 @@ EXPOSE 8080
 USER nonroot:nonroot
 ENTRYPOINT ["/app/subfusion"]
 CMD ["serve", "--web-dir", "/app/web"]
+
+# The healthcheck runs the same binary against the loopback listener, so the
+# distroless image needs neither a shell nor curl. The probe writes nothing,
+# which keeps the documented --read-only rootfs usable. Override the target with
+# SUBFUSION_HEALTH_URL when the listener is not 127.0.0.1:8080.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/app/subfusion", "healthcheck"]

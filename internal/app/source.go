@@ -515,48 +515,77 @@ func parseFailureDiagnostics(sourceID string, err error) domain.Diagnostics {
 	return domain.Diagnostics{errDiagnostic("SRC_PARSE", domain.ScopeSource, "source "+sourceID+" could not be parsed: "+err.Error())}
 }
 
+// sourceLoad is one per-source slot of a generation run. Definitions are read
+// in profile order, pulls run concurrently, and results are flattened in slot
+// order afterwards so snapshot/diagnostic ordering stays deterministic.
+type sourceLoad struct {
+	definition domain.Source
+	missing    bool
+	parsed     *ParsedSource
+	stale      bool
+	diags      domain.Diagnostics
+	err        error
+}
+
 // loadProfileSources resolves the enabled sources of a profile in profile
 // order, reporting per-source diagnostics and whether cached content was used.
-// The stored source definitions are returned alongside the parsed snapshots
-// because the generation stages need their prefix, filters and hosts policy.
+// Source pulls run in bounded parallel (settings.fetch_concurrency) but every
+// result — snapshot, diagnostic and stale flag — is collected back in profile
+// order. The stored source definitions are returned alongside the parsed
+// snapshots because the generation stages need their prefix, filters and hosts
+// policy.
 func (s *Service) loadProfileSources(ctx context.Context, profile domain.Profile) ([]domain.SourceSnapshot, map[string]domain.Source, bool, domain.Diagnostics, error) {
 	settings, err := s.settingsSnapshot(ctx)
 	if err != nil {
 		return nil, nil, false, nil, err
 	}
-	diags := domain.Diagnostics{}
-	snapshots := make([]domain.SourceSnapshot, 0, len(profile.SourceIDs))
-	definitions := make(map[string]domain.Source, len(profile.SourceIDs))
-	stale := false
-	for _, sourceID := range profile.SourceIDs {
+	loads := make([]sourceLoad, len(profile.SourceIDs))
+	active := make([]int, 0, len(profile.SourceIDs))
+	for index, sourceID := range profile.SourceIDs {
 		src, err := s.Store.GetSource(ctx, sourceID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				diags = append(diags, errDiagnostic("SRC_MISSING", domain.ScopeSource, "profile references missing source "+sourceID))
+				loads[index].missing = true
 				continue
 			}
 			return nil, nil, false, nil, err
 		}
-		if !src.Enabled {
+		loads[index].definition = src
+		if src.Enabled {
+			active = append(active, index)
+		}
+	}
+	forEachBounded(ctx, len(active), fetchConcurrency(settings.FetchConcurrency), func(position int) {
+		index := active[position]
+		loads[index].parsed, loads[index].stale, loads[index].diags, loads[index].err =
+			s.loadSource(ctx, loads[index].definition, settings, true)
+	})
+	diags := domain.Diagnostics{}
+	snapshots := make([]domain.SourceSnapshot, 0, len(profile.SourceIDs))
+	definitions := make(map[string]domain.Source, len(profile.SourceIDs))
+	stale := false
+	for index := range loads {
+		load := &loads[index]
+		if load.err != nil {
+			return nil, nil, false, nil, load.err
+		}
+		if load.missing {
+			diags = append(diags, errDiagnostic("SRC_MISSING", domain.ScopeSource, "profile references missing source "+profile.SourceIDs[index]))
 			continue
 		}
-		parsed, sourceStale, sourceDiags, err := s.loadSource(ctx, src, settings, true)
-		if err != nil {
-			return nil, nil, false, nil, err
-		}
-		diags = append(diags, sourceDiags...)
-		if parsed == nil {
+		diags = append(diags, load.diags...)
+		if load.parsed == nil {
 			continue
 		}
-		if sourceStale {
+		if load.stale {
 			stale = true
 		}
-		snapshot := parsed.Snapshot
+		snapshot := load.parsed.Snapshot
 		if snapshot.SourceID == "" {
-			snapshot.SourceID = src.ID
+			snapshot.SourceID = load.definition.ID
 		}
 		snapshots = append(snapshots, snapshot)
-		definitions[src.ID] = src
+		definitions[load.definition.ID] = load.definition
 	}
 	return snapshots, definitions, stale, diags, nil
 }

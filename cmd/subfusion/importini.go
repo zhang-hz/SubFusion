@@ -73,12 +73,17 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 		URLs:       append([]string{}, urls...),
 		Files:      map[string][]byte{},
 	}
-	entryContent, err := readLocalWithin(rootAbs, entry)
-	if err != nil {
-		fmt.Fprintf(stderr, "subfusion import-ini: read entry: %v\n", err)
+	// The entry may live only inside --zip: pre-reading it from the import root
+	// is an optimization, not a requirement. A missing local entry is left for
+	// the resolver, which looks it up in the zip bundle before the local root.
+	entryContent, entryErr := readLocalWithin(rootAbs, entry)
+	switch {
+	case entryErr == nil:
+		request.Files[filepath.ToSlash(entry)] = entryContent
+	case zipPath == "":
+		fmt.Fprintf(stderr, "subfusion import-ini: read entry: %v\n", entryErr)
 		return exitNotFound
 	}
-	request.Files[filepath.ToSlash(entry)] = entryContent
 	for _, layer := range layers {
 		content, err := readLocalWithin(rootAbs, layer)
 		if err != nil {

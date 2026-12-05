@@ -41,7 +41,7 @@ func DefaultSettings() Settings {
 		FetchMaxBodyBytes:   10485760,
 		FetchConcurrency:    4,
 		AllowPrivateSources: false,
-		MihomoBinary:        "/usr/local/bin/mihomo",
+		MihomoBinary:        "/app/mihomo",
 		MihomoTimeoutMS:     10000,
 		GeodataDir:          "/app/geodata",
 		SessionTTLSeconds:   86400,

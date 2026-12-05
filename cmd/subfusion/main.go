@@ -36,6 +36,7 @@ Usage:
   subfusion import-ini --entry main.ini [--layer overrides.ini]... [--file path=local.ini]... [--zip bundle.zip] [--url URL]... [--import-root dir] [-o routing.yaml]
   subfusion admin set-password [--data-dir dir]
   subfusion subscription-token rotate [--data-dir dir]
+  subfusion healthcheck [--json]
   subfusion --version
 
 All commands accept --help and --version and support --json for machine-readable
@@ -57,6 +58,7 @@ var commands = []command{
 	{"import-ini", "subfusion import-ini --entry main.ini [-o routing.yaml] [--json]", runImportINI},
 	{"admin", "subfusion admin set-password [--data-dir dir] [--json]", runAdmin},
 	{"subscription-token", "subfusion subscription-token rotate [--data-dir dir] [--json]", runSubscriptionToken},
+	{"healthcheck", "subfusion healthcheck [--json]  (GET SUBFUSION_HEALTH_URL, default http://127.0.0.1:8080/healthz)", runHealthcheck},
 }
 
 func main() {

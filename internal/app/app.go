@@ -18,6 +18,12 @@ import (
 // run, as documented for long operations.
 const DefaultOperationTimeout = 30 * time.Second
 
+// validationConcurrency bounds concurrent `mihomo -t` validation runs across
+// profiles. It is deliberately independent of fetch_concurrency: the fetch
+// setting sizes network fan-out, while this limit caps spawned validator
+// processes and their temporary files.
+const validationConcurrency = 4
+
 // Deps wires the use-case layer. Store and Auth are required for the admin and
 // subscription use cases; the generation seams are optional so the HTTP surface
 // can run before fusion/validation are wired. A nil seam produces an explicit
@@ -54,6 +60,9 @@ type Service struct {
 	timeout time.Duration
 	flights *flights
 	imports *importCache
+
+	// validateSem bounds concurrent validator runs (see validationConcurrency).
+	validateSem chan struct{}
 }
 
 // New validates the dependency set and returns the service.
@@ -83,6 +92,7 @@ func New(deps Deps) (*Service, error) {
 		timeout:       timeout,
 		flights:       newFlights(),
 		imports:       newImportCache(30*time.Minute, 32),
+		validateSem:   make(chan struct{}, validationConcurrency),
 	}, nil
 }
 

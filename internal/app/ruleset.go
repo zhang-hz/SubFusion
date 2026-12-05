@@ -11,25 +11,43 @@ import (
 	"subfusion/internal/store"
 )
 
+// rulesetLoad is one per-ruleset slot of a generation run. URL rulesets are
+// pulled in bounded parallel and flattened back in routing order so the
+// approved-content map and diagnostics stay deterministic.
+type rulesetLoad struct {
+	rulesetID string
+	rawURL    string
+	content   []byte
+	diags     domain.Diagnostics
+	err       error
+}
+
 // loadRulesets resolves the approved content of every URL ruleset referenced by
 // the routing. New upstream content becomes pending and never enters the
-// current generation; missing approved content is a blocking diagnostic.
+// current generation; missing approved content is a blocking diagnostic. Pulls
+// use the same fetch_concurrency bound as source pulls.
 func (s *Service) loadRulesets(ctx context.Context, routing domain.Routing, settings domain.Settings) (map[string][]byte, domain.Diagnostics, error) {
-	contents := make(map[string][]byte)
-	diags := domain.Diagnostics{}
+	loads := make([]rulesetLoad, 0, len(routing.Rulesets))
 	for _, ruleset := range routing.Rulesets {
 		rawURL := strings.TrimSpace(ruleset.URL)
 		if rawURL == "" {
 			continue
 		}
-		rulesetID := domain.RulesetID(rawURL)
-		content, rulesetDiags, err := s.rulesetContent(ctx, rulesetID, rawURL, settings)
-		if err != nil {
+		loads = append(loads, rulesetLoad{rulesetID: domain.RulesetID(rawURL), rawURL: rawURL})
+	}
+	forEachBounded(ctx, len(loads), fetchConcurrency(settings.FetchConcurrency), func(index int) {
+		loads[index].content, loads[index].diags, loads[index].err =
+			s.rulesetContent(ctx, loads[index].rulesetID, loads[index].rawURL, settings)
+	})
+	contents := make(map[string][]byte, len(loads))
+	diags := domain.Diagnostics{}
+	for index := range loads {
+		if err := loads[index].err; err != nil {
 			return nil, nil, err
 		}
-		diags = append(diags, rulesetDiags...)
-		if content != nil {
-			contents[rulesetID] = content
+		diags = append(diags, loads[index].diags...)
+		if loads[index].content != nil {
+			contents[loads[index].rulesetID] = loads[index].content
 		}
 	}
 	return contents, diags, nil
@@ -125,7 +143,9 @@ func (s *Service) rulesetContent(ctx context.Context, rulesetID, rawURL string, 
 // changed hash becomes pending) and returns the approved content generation uses.
 func (s *Service) recordRulesetFetch(ctx context.Context, rulesetID, rawURL string, content []byte) ([]byte, domain.Diagnostics, error) {
 	diags := domain.Diagnostics{}
-	if err := s.Store.SaveRulesetFetch(ctx, rulesetID, rawURL, content, domain.HashContent(content)); err != nil {
+	if err := retrySQLiteBusy(ctx, func() error {
+		return s.Store.SaveRulesetFetch(ctx, rulesetID, rawURL, content, domain.HashContent(content))
+	}); err != nil {
 		return nil, nil, err
 	}
 	snapshot, err := s.Store.GetRulesetSnapshot(ctx, rulesetID)

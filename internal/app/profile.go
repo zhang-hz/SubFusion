@@ -114,6 +114,19 @@ func applyProfilePatch(profile domain.Profile, in ProfileInput) domain.Profile {
 	return profile
 }
 
+// disabledProfileFailure reports a stopped profile as the documented conflict:
+// a disabled profile may be edited but must not be generated, published or
+// served. It is checked on the effective (possibly draft-merged) definition so
+// a preview that re-enables the profile in its draft can still validate it.
+func disabledProfileFailure(profile domain.Profile) error {
+	if profile.Enabled {
+		return nil
+	}
+	message := "profile " + profile.ID + " is disabled"
+	return conflict("PROFILE_DISABLED", message,
+		errDiagnostic("PROFILE_DISABLED", domain.ScopeProfile, "profile is disabled; enable it before preview, refresh or subscription"))
+}
+
 // validateProfileDefinition enforces the cross-entity profile invariants: the
 // referenced sources and routing must exist, the base must be valid YAML and
 // provider mode requires a public base URL.

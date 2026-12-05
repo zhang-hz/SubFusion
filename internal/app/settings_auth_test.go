@@ -22,6 +22,11 @@ func TestSettingsUpdatePartial(t *testing.T) {
 	if settings.DefaultUserAgent != "clash-verge/v2.6.0" || settings.FetchConcurrency != 4 {
 		t.Fatalf("defaults = %+v", settings)
 	}
+	// The deployment defaults match the runtime image contract: the pinned
+	// mihomo binary and geodata live under /app.
+	if settings.MihomoBinary != "/app/mihomo" || settings.GeodataDir != "/app/geodata" {
+		t.Fatalf("deployment defaults = %+v", settings)
+	}
 
 	updated, err := env.service.UpdateSettings(ctx, SettingsPatch{
 		PublicBaseURL: ptr("https://sub.example.test"),
@@ -49,6 +54,18 @@ func TestSettingsUpdatePartial(t *testing.T) {
 	}
 	if _, err := env.service.UpdateSettings(ctx, SettingsPatch{MihomoBinary: ptr(filepath.Join(t.TempDir(), "missing-mihomo"))}); err == nil {
 		t.Fatalf("missing mihomo binary accepted")
+	}
+	// A local mihomo binary can still override the image default.
+	binary := filepath.Join(t.TempDir(), "mihomo")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatalf("write local mihomo: %v", err)
+	}
+	overridden, err := env.service.UpdateSettings(ctx, SettingsPatch{MihomoBinary: ptr(binary)})
+	if err != nil {
+		t.Fatalf("local mihomo override: %v", err)
+	}
+	if overridden.MihomoBinary != binary {
+		t.Fatalf("mihomo override = %q, want %q", overridden.MihomoBinary, binary)
 	}
 	geodata := filepath.Join(t.TempDir(), "geodata")
 	if _, err := env.service.UpdateSettings(ctx, SettingsPatch{GeodataDir: ptr(geodata)}); err != nil {
