@@ -75,11 +75,12 @@ func runImportINI(args []string, stdout, stderr io.Writer, _ []string) int {
 		return usageError(stderr, "import-ini", "invalid --import-root: "+err.Error())
 	}
 	request := app.ImportRequest{
-		Entry:              entry,
-		ImportRoot:         rootAbs,
-		URLs:               append([]string{}, urls...),
-		Files:              map[string][]byte{},
-		GitHubMirrorPrefix: mirrorPrefix.String(),
+		Entry:               entry,
+		ImportRoot:          rootAbs,
+		URLs:                append([]string{}, urls...),
+		Files:               map[string][]byte{},
+		GitHubMirrorPrefix:  mirrorPrefix.String(),
+		GitHubMirrorTargets: githubmirror.DefaultTargets(),
 	}
 	// The entry may live only inside --zip: pre-reading it from the import root
 	// is an optimization, not a requirement. A missing local entry is left for

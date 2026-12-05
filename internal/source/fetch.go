@@ -52,6 +52,9 @@ type FetchRequest struct {
 	// (prefix + original URL) at this transport boundary. Other URLs, the
 	// cache key and the reported target stay the original URL.
 	GitHubMirrorPrefix string
+	// GitHubMirrorTargets is the host scope of the mirror. A nil list means the
+	// built-in defaults; an explicit empty list disables every rewrite.
+	GitHubMirrorTargets []string
 }
 
 // FetchResult is one successful source pull.
@@ -198,6 +201,22 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, req FetchRequest) (FetchResult,
 			Hint:    "fix github_mirror_prefix in settings",
 		}
 	}
+	// A request without a target list comes from a caller that predates the
+	// configurable scope, so it keeps the built-in default hosts. An explicit
+	// empty list disables mirroring for every host even when the prefix is set.
+	targets := req.GitHubMirrorTargets
+	if targets == nil {
+		targets = githubmirror.DefaultTargets()
+	}
+	targets, targetsErr := githubmirror.ParseTargets(targets)
+	if targetsErr != nil {
+		return FetchResult{}, &FetchError{
+			Code:    CodeURL,
+			Target:  redactedURL(target),
+			Message: githubmirror.InvalidTargetsError(targetsErr).Error(),
+			Hint:    "fix github_mirror_targets in settings",
+		}
+	}
 	safeURL := redactedURL(target)
 	requestURL, authorization := requestURLAndAuth(target)
 	// Mirroring is a transport hop only: the GitHub URL stays the identity of
@@ -206,7 +225,7 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, req FetchRequest) (FetchResult,
 	// mirror host because that is the address actually dialed. A failed mirror
 	// request is reported as a normal fetch failure; it never falls back to a
 	// direct request.
-	if effective, applied := mirror.Apply(requestURL); applied {
+	if effective, applied := githubmirror.Apply(mirror, targets, requestURL); applied {
 		effectiveTarget, effectiveErr := parseTargetURL(effective)
 		if effectiveErr != nil {
 			return FetchResult{}, &FetchError{

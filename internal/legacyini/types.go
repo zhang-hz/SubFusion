@@ -69,6 +69,9 @@ type ImportRequest struct {
 	// mirror prefix at the import fetch boundary. The import reference identity
 	// (dedupe, tree, diagnostics) stays the original URL.
 	GitHubMirrorPrefix string
+	// GitHubMirrorTargets is the host scope of the mirror. A nil list means the
+	// built-in defaults; an explicit empty list disables every rewrite.
+	GitHubMirrorTargets []string
 }
 
 // ImportPreview is the documented result of an INI import: the converted native
@@ -171,8 +174,21 @@ func (i Importer) Preview(ctx context.Context, req ImportRequest) (ImportPreview
 			"fix github_mirror_prefix in settings"))
 		return ImportPreview{Diagnostics: diagnosticsOf(importErr)}, importErr
 	}
+	// A request without a target list predates the configurable scope and keeps
+	// the built-in default hosts; an explicit empty list disables mirroring.
+	targets := req.GitHubMirrorTargets
+	if targets == nil {
+		targets = githubmirror.DefaultTargets()
+	}
+	targets, targetsErr := githubmirror.ParseTargets(targets)
+	if targetsErr != nil {
+		importErr := newError(withHint(
+			errorDiag(CodeFetch, githubmirror.InvalidTargetsError(targetsErr).Error()),
+			"fix github_mirror_targets in settings"))
+		return ImportPreview{Diagnostics: diagnosticsOf(importErr)}, importErr
+	}
 	if mirrorPrefix.Enabled() {
-		fetcher = mirrorFetcher{fetcher: fetcher, prefix: mirrorPrefix}
+		fetcher = mirrorFetcher{fetcher: fetcher, prefix: mirrorPrefix, targets: targets}
 	}
 	resolved, err := newResolver(req, fetcher).resolve(ctx)
 	preview := ImportPreview{}

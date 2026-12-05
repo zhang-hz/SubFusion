@@ -462,6 +462,7 @@ type SettingsPatch struct {
 	FetchConcurrency    *int               `json:"fetch_concurrency"`
 	AllowPrivateSources *bool              `json:"allow_private_sources"`
 	GitHubMirrorPrefix  *string            `json:"github_mirror_prefix"`
+	GitHubMirrorTargets *[]string          `json:"github_mirror_targets"`
 	MihomoBinary        *string            `json:"mihomo_binary"`
 	MihomoTimeoutMS     *int               `json:"mihomo_timeout_ms"`
 	GeodataDir          *string            `json:"geodata_dir"`

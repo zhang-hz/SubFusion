@@ -74,7 +74,7 @@ subfusion import-ini \
 - `--entry` 可以只存在于 `--zip`：本地导入根没有入口时，由解析器在 zip 内查找入口；`--zip` 文件本身必须位于 `--import-root` 内。
 - 本地引用限制在 `--import-root`；zip 作为虚拟文件来源参与解析，zip 内的相对引用在 bundle 内解析，不出 bundle 根。
 - URL 受 SSRF 规则约束。
-- `--github-mirror` 设置 GitHub 文件镜像前缀（规则同设置项 `github_mirror_prefix`：绝对 http(s)、不允许 query/fragment、自动补结尾 `/`）；只有 GitHub 文件 URL 的实际请求变为「前缀 + 原始 URL」，导入引用、去重标识与 ImportTree 仍是原始 URL。
+- `--github-mirror` 设置 GitHub 文件镜像前缀（规则同设置项 `github_mirror_prefix`：绝对 http(s)、不允许 query/fragment、自动补结尾 `/`）；CLI 没有设置库，替换范围使用内置默认 host 集合（`raw.githubusercontent.com`、`gist.githubusercontent.com`、`objects.githubusercontent.com`、`codeload.github.com`、`media.githubusercontent.com`、`github.com` 的 raw/blob 文件路径）。只有命中范围的 GitHub 文件 URL 的实际请求变为「前缀 + 原始 URL」，导入引用、去重标识与 ImportTree 仍是原始 URL。
 
 ## admin
 

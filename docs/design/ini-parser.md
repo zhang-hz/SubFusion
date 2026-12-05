@@ -131,7 +131,7 @@ resolve(entry, base):
 - 本地路径规范化后必须仍在 `import_root` 内；禁止 `..` 逃逸、绝对路径逃逸、symlink 逃逸。
 - zip 内路径必须规范化且不越出 bundle 根；禁止 zip slip。
 - URL 默认拒绝私网/回环/链路本地地址；受 `allow_private_sources` 控制。
-- 配置 `github_mirror_prefix` 时，GitHub 文件 URL 的实际请求为「前缀 + 原始 URL」，SSRF 校验作用于实际 mirror 主机；引用 canonical key、ImportTree 与诊断仍使用原始 URL，镜像失败不静默回退直连。
+- 配置 `github_mirror_prefix` 且 host 命中 `github_mirror_targets` 时，GitHub 文件 URL 的实际请求为「前缀 + 原始 URL」，SSRF 校验作用于实际 mirror 主机；引用 canonical key、ImportTree 与诊断仍使用原始 URL，镜像失败不静默回退直连。
 - 资源上限：深度 8、单文件 5MiB、单次总 20MiB、条目 10,000；超限报 `INI003`。
 - 循环检测按规范化路径/URL 的 canonical key；循环报 `INI002`。
 

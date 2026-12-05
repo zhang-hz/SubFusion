@@ -478,12 +478,13 @@ func (s *Service) loadSource(ctx context.Context, src domain.Source, settings do
 				timeout = time.Duration(settings.FetchTimeoutMS) * time.Millisecond
 			}
 			req := FetchRequest{
-				URL:                src.URL,
-				Headers:            mergedFetchHeaders(settings, src.Headers),
-				Timeout:            timeout,
-				AllowPrivate:       settings.AllowPrivateSources,
-				MaxBody:            settings.FetchMaxBodyBytes,
-				GitHubMirrorPrefix: settings.GitHubMirrorPrefix,
+				URL:                 src.URL,
+				Headers:             mergedFetchHeaders(settings, src.Headers),
+				Timeout:             timeout,
+				AllowPrivate:        settings.AllowPrivateSources,
+				MaxBody:             settings.FetchMaxBodyBytes,
+				GitHubMirrorPrefix:  settings.GitHubMirrorPrefix,
+				GitHubMirrorTargets: settings.GitHubMirrorTargets,
 			}
 			if hasCache {
 				req.ETag = cache.ETag

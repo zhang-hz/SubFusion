@@ -173,3 +173,79 @@ func TestImportMirrorErrorDoesNotLeakPrefixCredentials(t *testing.T) {
 	}
 	requireCode(t, preview.Diagnostics, CodeFetch)
 }
+
+// TestImportMirrorTargetsControl pins the import-side scope: a custom host is
+// rewritten only when listed, and an explicit empty list disables every rewrite
+// even with a prefix configured.
+func TestImportMirrorTargetsControl(t *testing.T) {
+	const prefix = "https://mirror.example/gh/"
+	entryContent := urlImportResponse(
+		"custom_proxy_group=Proxy`select`.*",
+		"ruleset=Proxy,[]FINAL")
+	cases := []struct {
+		name        string
+		url         string
+		targets     []string
+		wantFetched string
+	}{
+		{
+			name:        "custom host in scope is rewritten",
+			url:         "https://cfg.example.test/main.ini",
+			targets:     []string{"cfg.example.test"},
+			wantFetched: prefix + "https://cfg.example.test/main.ini",
+		},
+		{
+			name:        "empty scope disables every rewrite",
+			url:         "https://cfg.example.test/main.ini",
+			targets:     []string{},
+			wantFetched: "https://cfg.example.test/main.ini",
+		},
+		{
+			name:        "github default host is rewritten with nil scope",
+			url:         "https://raw.githubusercontent.com/o/r/main/main.ini",
+			targets:     nil,
+			wantFetched: prefix + "https://raw.githubusercontent.com/o/r/main/main.ini",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fetcher := &fakeFetcher{responses: map[string][]byte{
+				"https://cfg.example.test/main.ini":                            entryContent,
+				prefix + "https://cfg.example.test/main.ini":                   entryContent,
+				prefix + "https://raw.githubusercontent.com/o/r/main/main.ini": entryContent,
+			}}
+			preview, err := Importer{Fetcher: fetcher}.Preview(context.Background(), ImportRequest{
+				URLs:                []string{tc.url},
+				GitHubMirrorPrefix:  prefix,
+				GitHubMirrorTargets: tc.targets,
+			})
+			if err != nil {
+				t.Fatalf("Preview: %v\n%s", err, formatDiagnostics(preview.Diagnostics))
+			}
+			if len(fetcher.requested) != 1 || fetcher.requested[0] != tc.wantFetched {
+				t.Fatalf("fetched references = %v, want [%s]", fetcher.requested, tc.wantFetched)
+			}
+		})
+	}
+}
+
+// TestImportRejectsInvalidMirrorTargets verifies an invalid configured scope
+// fails the import with a blocking diagnostic instead of being ignored.
+func TestImportRejectsInvalidMirrorTargets(t *testing.T) {
+	fetcher := &fakeFetcher{responses: map[string][]byte{}}
+	preview, err := Importer{Fetcher: fetcher}.Preview(context.Background(), ImportRequest{
+		URLs:                []string{"https://raw.githubusercontent.com/o/r/main/main.ini"},
+		GitHubMirrorPrefix:  "https://mirror.example/gh/",
+		GitHubMirrorTargets: []string{"*.github.com"},
+	})
+	if err == nil {
+		t.Fatalf("invalid mirror targets = nil error")
+	}
+	diag := requireCode(t, preview.Diagnostics, CodeFetch)
+	if !strings.Contains(diag.Message, "github_mirror_targets") {
+		t.Fatalf("diagnostic = %+v, want the github_mirror_targets constraint", diag)
+	}
+	if len(fetcher.requested) != 0 {
+		t.Fatalf("invalid targets still fetched %v", fetcher.requested)
+	}
+}

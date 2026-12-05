@@ -55,11 +55,12 @@ func NewHTTPFetcher() *HTTPFetcher {
 type mirrorFetcher struct {
 	fetcher Fetcher
 	prefix  githubmirror.Prefix
+	targets []string
 }
 
 // Fetch implements Fetcher.
 func (f mirrorFetcher) Fetch(ctx context.Context, ref string, allowPrivate bool) ([]byte, error) {
-	effective, applied := f.prefix.Apply(ref)
+	effective, applied := githubmirror.Apply(f.prefix, f.targets, ref)
 	content, err := f.fetcher.Fetch(ctx, effective, allowPrivate)
 	if err != nil && applied {
 		return nil, errors.New(githubmirror.ScrubURL(err.Error(), effective))

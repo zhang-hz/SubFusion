@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -151,5 +152,70 @@ func TestSourceKind(t *testing.T) {
 	}
 	if SourceKind("inline").Valid() {
 		t.Fatalf("unknown source kind reported valid")
+	}
+}
+
+// TestSettingsGitHubMirrorTargets pins the target scope contract: nil means the
+// built-in defaults (old stored settings), an explicit empty list stays empty
+// (mirror nothing), and a present list is canonicalized or rejected.
+func TestSettingsGitHubMirrorTargets(t *testing.T) {
+	defaults := []string{
+		"raw.githubusercontent.com",
+		"gist.githubusercontent.com",
+		"objects.githubusercontent.com",
+		"codeload.github.com",
+		"media.githubusercontent.com",
+		"github.com",
+	}
+	settings := DefaultSettings()
+	if !reflect.DeepEqual(settings.GitHubMirrorTargets, defaults) {
+		t.Fatalf("default targets = %v, want %v", settings.GitHubMirrorTargets, defaults)
+	}
+
+	// nil is normalized to the built-in defaults, never to "mirror nothing".
+	nilTargets := DefaultSettings()
+	nilTargets.GitHubMirrorTargets = nil
+	if err := nilTargets.Normalize(); err != nil {
+		t.Fatalf("Normalize(nil targets): %v", err)
+	}
+	if !reflect.DeepEqual(nilTargets.GitHubMirrorTargets, defaults) {
+		t.Fatalf("nil targets normalized to %v, want defaults", nilTargets.GitHubMirrorTargets)
+	}
+
+	// An explicit empty list means no host is rewritten and survives Normalize.
+	empty := DefaultSettings()
+	empty.GitHubMirrorTargets = []string{}
+	if err := empty.Normalize(); err != nil {
+		t.Fatalf("Normalize(empty targets): %v", err)
+	}
+	if empty.GitHubMirrorTargets == nil || len(empty.GitHubMirrorTargets) != 0 {
+		t.Fatalf("empty targets normalized to %v, want an explicit empty list", empty.GitHubMirrorTargets)
+	}
+
+	// Hosts are trimmed, lowercased, deduplicated and keep their order.
+	custom := DefaultSettings()
+	custom.GitHubMirrorTargets = []string{" Files.GH.Example ", "raw.githubusercontent.com", "files.gh.example"}
+	if err := custom.Normalize(); err != nil {
+		t.Fatalf("Normalize(custom targets): %v", err)
+	}
+	want := []string{"files.gh.example", "raw.githubusercontent.com"}
+	if !reflect.DeepEqual(custom.GitHubMirrorTargets, want) {
+		t.Fatalf("custom targets = %v, want %v", custom.GitHubMirrorTargets, want)
+	}
+	if err := custom.Validate(); err != nil {
+		t.Fatalf("Validate(custom targets): %v", err)
+	}
+
+	// Invalid hosts are blocking settings errors.
+	bad := []string{"https://github.com", "github.com:443", "github.com/o/r", "*.github.com", "github .com"}
+	for _, raw := range bad {
+		settings := DefaultSettings()
+		settings.GitHubMirrorTargets = []string{raw}
+		if err := settings.Normalize(); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("Normalize(%q) = %v, want ErrInvalid", raw, err)
+		}
+		if err := settings.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("Validate(%q) = %v, want ErrInvalid", raw, err)
+		}
 	}
 }

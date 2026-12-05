@@ -87,14 +87,15 @@ func (s *Service) rulesetContent(ctx context.Context, rulesetID, rawURL string, 
 		timeout = settings.FetchTimeoutMS
 	}
 	result, fetchErr := s.Fetcher.Fetch(ctx, FetchRequest{
-		URL:                rawURL,
-		Headers:            mergedFetchHeaders(settings, nil),
-		Timeout:            durationMS(timeout),
-		AllowPrivate:       settings.AllowPrivateSources,
-		MaxBody:            settings.FetchMaxBodyBytes,
-		ETag:               cache.ETag,
-		LastModified:       cache.LastModified,
-		GitHubMirrorPrefix: settings.GitHubMirrorPrefix,
+		URL:                 rawURL,
+		Headers:             mergedFetchHeaders(settings, nil),
+		Timeout:             durationMS(timeout),
+		AllowPrivate:        settings.AllowPrivateSources,
+		MaxBody:             settings.FetchMaxBodyBytes,
+		ETag:                cache.ETag,
+		LastModified:        cache.LastModified,
+		GitHubMirrorPrefix:  settings.GitHubMirrorPrefix,
+		GitHubMirrorTargets: settings.GitHubMirrorTargets,
 	})
 	switch {
 	case fetchErr != nil:

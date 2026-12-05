@@ -28,12 +28,17 @@ type Settings struct {
 	// GitHubMirrorPrefix is the mirror prefix prepended to GitHub file
 	// download URLs. Empty disables mirroring; a configured value is
 	// canonicalized to an absolute http(s) URL ending in "/".
-	GitHubMirrorPrefix string            `json:"github_mirror_prefix"`
-	MihomoBinary       string            `json:"mihomo_binary"`
-	MihomoTimeoutMS    int               `json:"mihomo_timeout_ms"`
-	GeodataDir         string            `json:"geodata_dir"`
-	SessionTTLSeconds  int               `json:"session_ttl_seconds"`
-	SubscriptionToken  SubscriptionToken `json:"subscription_token"`
+	GitHubMirrorPrefix string `json:"github_mirror_prefix"`
+	// GitHubMirrorTargets is the host scope the mirror prefix applies to.
+	// nil means the built-in defaults (settings written before the scope
+	// existed); an empty list disables every rewrite even when the prefix is
+	// set. Values are canonicalized to bare lowercase hosts.
+	GitHubMirrorTargets []string          `json:"github_mirror_targets"`
+	MihomoBinary        string            `json:"mihomo_binary"`
+	MihomoTimeoutMS     int               `json:"mihomo_timeout_ms"`
+	GeodataDir          string            `json:"geodata_dir"`
+	SessionTTLSeconds   int               `json:"session_ttl_seconds"`
+	SubscriptionToken   SubscriptionToken `json:"subscription_token"`
 }
 
 // DefaultSettings returns the documented defaults. The subscription token and
@@ -47,6 +52,7 @@ func DefaultSettings() Settings {
 		FetchMaxBodyBytes:   10485760,
 		FetchConcurrency:    4,
 		AllowPrivateSources: false,
+		GitHubMirrorTargets: githubmirror.DefaultTargets(),
 		MihomoBinary:        "/app/mihomo",
 		MihomoTimeoutMS:     10000,
 		GeodataDir:          "/app/geodata",
@@ -57,13 +63,25 @@ func DefaultSettings() Settings {
 // Normalize canonicalizes settings values that have one canonical form and
 // fails on values the canonicalizer rejects. It runs before Validate so both
 // the admin API and the storage/startup boundaries persist the canonical value
-// (for example the trailing slash of github_mirror_prefix).
+// (for example the trailing slash of github_mirror_prefix and the lowercase,
+// deduplicated github_mirror_targets).
 func (s *Settings) Normalize() error {
 	prefix, err := githubmirror.Parse(s.GitHubMirrorPrefix)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, githubmirror.InvalidPrefixError(err))
 	}
 	s.GitHubMirrorPrefix = prefix.String()
+	// A nil list is a stored value from before the scope existed, so it takes
+	// the built-in defaults; an explicit empty list keeps mirroring off for
+	// every host.
+	if s.GitHubMirrorTargets == nil {
+		s.GitHubMirrorTargets = githubmirror.DefaultTargets()
+	}
+	targets, err := githubmirror.ParseTargets(s.GitHubMirrorTargets)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, githubmirror.InvalidTargetsError(err))
+	}
+	s.GitHubMirrorTargets = targets
 	return nil
 }
 
@@ -86,6 +104,13 @@ func (s Settings) Validate() error {
 	// so an invalid value is a blocking settings error.
 	if _, err := githubmirror.Parse(s.GitHubMirrorPrefix); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, githubmirror.InvalidPrefixError(err))
+	}
+	// nil targets mean the defaults and are valid; a present list must contain
+	// bare hosts only.
+	if s.GitHubMirrorTargets != nil {
+		if _, err := githubmirror.ParseTargets(s.GitHubMirrorTargets); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, githubmirror.InvalidTargetsError(err))
+		}
 	}
 	if s.FetchTimeoutMS <= 0 {
 		return fmt.Errorf("%w: fetch_timeout_ms must be positive", ErrInvalid)

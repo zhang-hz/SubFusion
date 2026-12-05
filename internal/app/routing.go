@@ -406,6 +406,7 @@ func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportP
 	// as source pulls.
 	req.AllowPrivate = settings.AllowPrivateSources
 	req.GitHubMirrorPrefix = settings.GitHubMirrorPrefix
+	req.GitHubMirrorTargets = settings.GitHubMirrorTargets
 	result, err := s.Importer.Preview(ctx, req)
 	if err != nil {
 		diags := diagnosticsFromError(err)

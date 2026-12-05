@@ -21,6 +21,7 @@ var settingsKeys = []string{
 	"fetch_concurrency",
 	"allow_private_sources",
 	"github_mirror_prefix",
+	"github_mirror_targets",
 	"mihomo_binary",
 	"mihomo_timeout_ms",
 	"geodata_dir",
@@ -49,7 +50,8 @@ func (db *DB) GetSettings(ctx context.Context) (domain.Settings, error) {
 		return domain.Settings{}, fmt.Errorf("store: read settings: %w", err)
 	}
 
-	settings := domain.DefaultSettings()
+	defaults := domain.DefaultSettings()
+	settings := defaults
 	decode := func(key string, dst any) error {
 		value, ok := raw[key]
 		if !ok {
@@ -69,6 +71,7 @@ func (db *DB) GetSettings(ctx context.Context) (domain.Settings, error) {
 		decode("fetch_concurrency", &settings.FetchConcurrency),
 		decode("allow_private_sources", &settings.AllowPrivateSources),
 		decode("github_mirror_prefix", &settings.GitHubMirrorPrefix),
+		decode("github_mirror_targets", &settings.GitHubMirrorTargets),
 		decode("mihomo_binary", &settings.MihomoBinary),
 		decode("mihomo_timeout_ms", &settings.MihomoTimeoutMS),
 		decode("geodata_dir", &settings.GeodataDir),
@@ -79,6 +82,11 @@ func (db *DB) GetSettings(ctx context.Context) (domain.Settings, error) {
 	}
 	if settings.DefaultHeaders == nil {
 		settings.DefaultHeaders = map[string]string{}
+	}
+	// A missing or null target list is a value from before the scope existed:
+	// it means the built-in defaults, never "disabled".
+	if settings.GitHubMirrorTargets == nil {
+		settings.GitHubMirrorTargets = defaults.GitHubMirrorTargets
 	}
 	return settings, nil
 }
@@ -104,6 +112,7 @@ func (db *DB) PutSettings(ctx context.Context, settings domain.Settings) error {
 		"fetch_concurrency":     settings.FetchConcurrency,
 		"allow_private_sources": settings.AllowPrivateSources,
 		"github_mirror_prefix":  settings.GitHubMirrorPrefix,
+		"github_mirror_targets": settings.GitHubMirrorTargets,
 		"mihomo_binary":         settings.MihomoBinary,
 		"mihomo_timeout_ms":     settings.MihomoTimeoutMS,
 		"geodata_dir":           settings.GeodataDir,

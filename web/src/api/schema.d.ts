@@ -1419,6 +1419,17 @@ export interface components {
              *     请求为「前缀 + 原始 URL」，其他 URL 不变。
              */
             github_mirror_prefix?: string;
+            /**
+             * @description GitHub 文件镜像替换范围：host 列表。host 精确匹配（小写、无
+             *     scheme/路径/端口/query/fragment/通配符），不做后缀匹配。默认内置
+             *     raw.githubusercontent.com、gist.githubusercontent.com、
+             *     objects.githubusercontent.com、codeload.github.com、
+             *     media.githubusercontent.com、github.com；其中 github.com 只匹配
+             *     /owner/repo/(raw|blob)/ref/file 文件路径，其他 host 匹配该 host 全部
+             *     路径。字段缺失（旧数据）加载内置默认；显式空数组表示全部不替换；前缀
+             *     为空时整个镜像功能关闭。
+             */
+            github_mirror_targets?: string[];
             mihomo_binary?: string;
             mihomo_timeout_ms?: number;
             geodata_dir?: string;
@@ -1440,6 +1451,17 @@ export interface components {
              *     "/" 结尾，不允许 query/fragment。非法值返回 422。
              */
             github_mirror_prefix?: string;
+            /**
+             * @description GitHub 文件镜像替换范围：host 列表。host 精确匹配（小写、无
+             *     scheme/路径/端口/query/fragment/通配符），不做后缀匹配。默认内置
+             *     raw.githubusercontent.com、gist.githubusercontent.com、
+             *     objects.githubusercontent.com、codeload.github.com、
+             *     media.githubusercontent.com、github.com；其中 github.com 只匹配
+             *     /owner/repo/(raw|blob)/ref/file 文件路径，其他 host 匹配该 host 全部
+             *     路径。字段缺失（旧数据）加载内置默认；显式空数组表示全部不替换；前缀
+             *     为空时整个镜像功能关闭。`github_mirror_targets` 非法值同样返回 422。
+             */
+            github_mirror_targets?: string[];
             mihomo_binary?: string;
             mihomo_timeout_ms?: number;
             geodata_dir?: string;

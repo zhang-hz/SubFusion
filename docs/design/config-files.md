@@ -59,6 +59,7 @@ web_dir: ./web
 | `fetch_concurrency` | int | `4` | 1..16 |
 | `allow_private_sources` | bool | `false` | 是否允许私网/回环源与导入 URL |
 | `github_mirror_prefix` | string | 空 | GitHub 文件镜像前缀；绝对 http(s) URL，不允许 query/fragment，保存时自动补全结尾 `/` |
+| `github_mirror_targets` | string[] | 内置 6 个 GitHub 文件 host | 镜像替换范围：host 列表；缺省字段按内置默认，显式空数组表示全部不替换 |
 | `mihomo_binary` | string | `/app/mihomo` | 校验二进制路径；与发布镜像中的路径一致 |
 | `mihomo_timeout_ms` | int | `10000` | > 0 |
 | `geodata_dir` | string | `/app/geodata` | `mihomo -d` 使用；部署提供 |
@@ -67,7 +68,9 @@ web_dir: ./web
 
 设置 API 更改后立即生效；进行中的生成使用各自开始时的只读快照。
 
-`github_mirror_prefix` 只改变 GitHub 文件下载的传输目标，不改变文件身份：配置后 `raw.githubusercontent.com`、`gist.githubusercontent.com`、`objects.githubusercontent.com`、`codeload.github.com`、`media.githubusercontent.com` 以及 `github.com` 的 raw/blob 文件地址实际请求为「前缀 + 原始 URL」；非 GitHub 文件地址（机场订阅、非 GitHub 规则集、任意 URL）与 `api.github.com` 完全不变。prefix 只作为传输层，抓取缓存的键、条件请求校验器与诊断目标仍是原始 URL；镜像请求失败返回真实错误，不静默回退直连。该设置不影响 provider URL 与 `public_base_url`。
+`github_mirror_prefix` 与 `github_mirror_targets` 共同决定镜像替换，且只改变文件下载的传输目标，不改变文件身份。host 精确匹配原始 URL 的 host（小写、无 scheme/路径/端口/query/fragment/通配符），不做后缀匹配，因此 `github.com.evil.test` 不会被当作 `github.com`。内置默认范围是 `raw.githubusercontent.com`、`gist.githubusercontent.com`、`objects.githubusercontent.com`、`codeload.github.com`、`media.githubusercontent.com`、`github.com`；`github.com` 只匹配 `/owner/repo/(raw|blob)/ref/file` 文件路径，仓库、tree、release 页面永不匹配；`api.github.com` 不在内置范围，默认不匹配，只有在显式加入范围后才会按自定义 host 匹配全部路径。其他 host（内置或自定义）匹配该 host 的全部路径。命中时实际请求为「前缀 + 原始 URL」；非 GitHub 文件地址（机场订阅、非 GitHub 规则集、任意 URL）完全不变。
+
+两个设置的关闭语义不同：`github_mirror_prefix` 为空时整个镜像功能关闭（无论范围如何）；前缀非空而 `github_mirror_targets` 显式为空数组时，所有地址都不替换。字段缺失（旧版本写入的数据）按内置默认处理，显式空数组保持为空。prefix 只作为传输层，抓取缓存的键、条件请求校验器与诊断目标仍是原始 URL；镜像请求失败返回真实错误，不静默回退直连。该设置不影响 provider URL 与 `public_base_url`。
 
 ## 源定义
 

@@ -47,7 +47,7 @@ Accept-Encoding: gzip
 - 每源 headers/cookies 覆盖全局默认；覆盖按 header 名大小写不敏感。
 - 只保证 header 集合与值，不承诺字节级顺序；不承诺 TLS/JA3/H2 指纹。
 - 重定向上限 10；默认超时 20s；可选忽略证书错误。
-- 配置 `github_mirror_prefix` 时，GitHub 文件地址（`raw.githubusercontent.com`、`gist.githubusercontent.com`、`objects.githubusercontent.com`、`codeload.github.com`、`media.githubusercontent.com`、`github.com` 的 raw/blob 文件路径）的实际请求为「前缀 + 原始 URL」；其他 URL 与 `api.github.com` 不变。镜像只是传输层：缓存键、条件请求与诊断目标仍是原始 URL，镜像失败按真实错误处理且不回退直连。
+- 配置 `github_mirror_prefix` 且 URL host 命中 `github_mirror_targets` 时，GitHub 文件地址的实际请求为「前缀 + 原始 URL」。范围默认内置 `raw.githubusercontent.com`、`gist.githubusercontent.com`、`objects.githubusercontent.com`、`codeload.github.com`、`media.githubusercontent.com`、`github.com`；`github.com` 只匹配 raw/blob 文件路径，其他 host（含自定义 host）匹配全部路径，host 精确匹配不做后缀匹配；显式空数组表示全部不替换，前缀为空时整个功能关闭。其他 URL 与 `api.github.com`（默认范围外）不变。镜像只是传输层：缓存键、条件请求与诊断目标仍是原始 URL，镜像失败按真实错误处理且不回退直连。
 - 源内容与 ETag/Last-Modified 进入抓取缓存；订阅请求触发条件拉取。
 
 源拉取失败时：有该源缓存则使用缓存并标记 stale；无缓存则无法生成新的完整配置，继续服务当前配置；没有当前配置时返回 503。

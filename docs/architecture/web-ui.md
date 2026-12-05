@@ -205,7 +205,8 @@ header 的“配置验证”入口跳转 `/profiles/:id/validate`；预览与验
 - 默认 User-Agent（默认 `clash-verge/v2.6.0`）、默认请求头。
 - mihomo 校验二进制路径/版本、geodata 目录。
 - SSRF 开关（是否允许私网源/导入 URL）。
-- `github_mirror_prefix`：GitHub 文件镜像前缀；留空关闭，仅作用于 GitHub 文件地址，实际请求为「前缀 + 原始地址」，保存时自动补结尾 `/`。
+- `github_mirror_prefix`：GitHub 镜像前缀；留空关闭整个功能，仅作用于镜像范围内命中 host 的 GitHub 文件地址，实际请求为「前缀 + 原始地址」，保存时自动补结尾 `/`。
+- `github_mirror_targets`：镜像替换范围，`Select mode="tags"` 编辑 host 列表；预填内置默认 host，可删除、回车新增，提供“恢复内置默认”按钮；说明 `github.com` 仅匹配 raw/blob 文件路径、其他 host 匹配全部路径、空列表表示全部不替换。
 - 数据目录与保留策略展示；不提供配置历史/回滚。
 
 ## 状态与数据流

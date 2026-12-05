@@ -30,6 +30,10 @@ type FetchRequest struct {
 	// fetch adapter rewrites GitHub file URLs through it; the request URL and
 	// the cache key stay the original URL.
 	GitHubMirrorPrefix string
+	// GitHubMirrorTargets is the configured host scope of the mirror. A nil
+	// list means the built-in defaults; an explicit empty list disables every
+	// rewrite.
+	GitHubMirrorTargets []string
 }
 
 // FetchResult is one fetch response. NotModified is set when a conditional
@@ -161,6 +165,10 @@ type ImportRequest struct {
 	// github_mirror_prefix setting (or the CLI flag) and never changes which
 	// reference is considered already imported.
 	GitHubMirrorPrefix string
+	// GitHubMirrorTargets is the host scope of the mirror, filled from the
+	// github_mirror_targets setting. Nil means the built-in defaults (what the
+	// CLI uses); an explicit empty list disables mirroring.
+	GitHubMirrorTargets []string
 }
 
 // ImportResult is the converted native routing plus import metadata. Tree and

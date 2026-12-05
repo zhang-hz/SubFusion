@@ -66,7 +66,7 @@ Internal: SQLite + /data, mihomo validation subprocess
   - URL userinfo → `Authorization: Basic ...`
 - 只保证 header 集合与值，不保证顺序；不承诺 TLS/JA3/H2 指纹。
 - 直连出口；不通过系统代理或上游节点抓取。
-- GitHub 文件镜像前缀只作用于 GitHub 文件地址，实际请求为「前缀 + 原始 URL」；SSRF 校验作用于实际请求的 mirror 主机，镜像失败返回真实错误且不回退直连；抓取缓存键仍是原始 URL。
+- GitHub 文件镜像前缀与替换范围共同决定镜像：只对范围内 host 的 GitHub 文件地址生效，实际请求为「前缀 + 原始 URL」；范围 host 精确匹配，拒绝 scheme/路径/端口/通配符，防止 `github.com.evil.test` 之类的后缀伪装。SSRF 校验作用于实际请求的 mirror 主机，镜像失败返回真实错误且不回退直连；抓取缓存键仍是原始 URL，前缀为空时整个功能关闭。
 
 ### 导入文件
 

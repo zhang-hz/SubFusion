@@ -41,6 +41,11 @@ func applySettingsPatch(settings domain.Settings, patch SettingsPatch) domain.Se
 	if patch.GitHubMirrorPrefix != nil {
 		settings.GitHubMirrorPrefix = strings.TrimSpace(*patch.GitHubMirrorPrefix)
 	}
+	// A present patch always replaces the whole scope: a nil element list is an
+	// explicit empty list ("mirror nothing") and never falls back to defaults.
+	if patch.GitHubMirrorTargets != nil {
+		settings.GitHubMirrorTargets = append([]string{}, *patch.GitHubMirrorTargets...)
+	}
 	if patch.MihomoBinary != nil {
 		settings.MihomoBinary = strings.TrimSpace(*patch.MihomoBinary)
 	}

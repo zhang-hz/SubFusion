@@ -146,15 +146,16 @@ type sourceFetcher struct {
 // structured fetch diagnostics when the pull fails.
 func (f sourceFetcher) Fetch(ctx context.Context, req FetchRequest) (FetchResult, error) {
 	result, err := f.fetcher.Fetch(ctx, source.FetchRequest{
-		URL:                req.URL,
-		Content:            req.Content,
-		Headers:            req.Headers,
-		Timeout:            req.Timeout,
-		AllowPrivate:       req.AllowPrivate,
-		MaxBody:            req.MaxBody,
-		ETag:               req.ETag,
-		LastModified:       req.LastModified,
-		GitHubMirrorPrefix: req.GitHubMirrorPrefix,
+		URL:                 req.URL,
+		Content:             req.Content,
+		Headers:             req.Headers,
+		Timeout:             req.Timeout,
+		AllowPrivate:        req.AllowPrivate,
+		MaxBody:             req.MaxBody,
+		ETag:                req.ETag,
+		LastModified:        req.LastModified,
+		GitHubMirrorPrefix:  req.GitHubMirrorPrefix,
+		GitHubMirrorTargets: req.GitHubMirrorTargets,
 	})
 	if err != nil {
 		return FetchResult{}, &DiagnosticError{Diagnostics: source.AsDiagnostics(err), Err: err}
@@ -343,14 +344,15 @@ func (i legacyImporter) Preview(ctx context.Context, req ImportRequest) (ImportR
 		layers = append(layers, legacyini.Layer{Name: layer.Name, Content: layer.Content})
 	}
 	preview, err := i.importer.Preview(ctx, legacyini.ImportRequest{
-		Entry:              req.Entry,
-		Layers:             layers,
-		Files:              req.Files,
-		Zip:                req.Zip,
-		URLs:               req.URLs,
-		ImportRoot:         req.ImportRoot,
-		AllowPrivate:       req.AllowPrivate,
-		GitHubMirrorPrefix: req.GitHubMirrorPrefix,
+		Entry:               req.Entry,
+		Layers:              layers,
+		Files:               req.Files,
+		Zip:                 req.Zip,
+		URLs:                req.URLs,
+		ImportRoot:          req.ImportRoot,
+		AllowPrivate:        req.AllowPrivate,
+		GitHubMirrorPrefix:  req.GitHubMirrorPrefix,
+		GitHubMirrorTargets: req.GitHubMirrorTargets,
 	})
 	if err != nil {
 		return ImportResult{}, &DiagnosticError{Diagnostics: diagnosticsFromError(err), Err: err}

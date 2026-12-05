@@ -9,6 +9,7 @@ import {
   Input,
   InputNumber,
   Popconfirm,
+  Select,
   Space,
   Switch,
   Tag,
@@ -40,6 +41,7 @@ interface SettingsFormValues {
   fetch_concurrency?: number
   allow_private_sources?: boolean
   github_mirror_prefix?: string
+  github_mirror_targets?: string[]
   mihomo_binary?: string
   mihomo_timeout_ms?: number
   geodata_dir?: string
@@ -59,6 +61,7 @@ function toFormValues(settings: SettingsPatch): SettingsFormValues {
     fetch_concurrency: settings.fetch_concurrency,
     allow_private_sources: settings.allow_private_sources,
     github_mirror_prefix: settings.github_mirror_prefix,
+    github_mirror_targets: settings.github_mirror_targets ?? [...GITHUB_MIRROR_DEFAULT_TARGETS],
     mihomo_binary: settings.mihomo_binary,
     mihomo_timeout_ms: settings.mihomo_timeout_ms,
     geodata_dir: settings.geodata_dir,
@@ -95,6 +98,9 @@ function toSettingsPatch(values: SettingsFormValues): SettingsPatch {
   if (values.github_mirror_prefix !== undefined) {
     patch.github_mirror_prefix = values.github_mirror_prefix
   }
+  if (values.github_mirror_targets !== undefined) {
+    patch.github_mirror_targets = values.github_mirror_targets
+  }
   if (values.mihomo_binary !== undefined) {
     patch.mihomo_binary = values.mihomo_binary
   }
@@ -126,6 +132,38 @@ function validateGitHubMirrorPrefix(_rule: unknown, value: string | undefined) {
   }
   if (parsed.search || parsed.hash) {
     return Promise.reject(new Error('镜像前缀不能包含 query 或 fragment'))
+  }
+  return Promise.resolve()
+}
+
+/**
+ * 内置 GitHub 文件镜像 host，与后端 githubmirror.DefaultTargets 保持一致：
+ * 预填设置页的替换范围，并作为“恢复内置默认”的值。
+ */
+const GITHUB_MIRROR_DEFAULT_TARGETS = [
+  'raw.githubusercontent.com',
+  'gist.githubusercontent.com',
+  'objects.githubusercontent.com',
+  'codeload.github.com',
+  'media.githubusercontent.com',
+  'github.com',
+]
+
+/**
+ * 镜像替换范围的单个 host：只允许小写字母、数字、点和连字符组成的 host，
+ * 拒绝 scheme、路径、端口、query/fragment、空格与通配符。
+ */
+const GITHUB_MIRROR_HOST_PATTERN =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
+
+/** 校验每个镜像 host；空列表合法（表示全部不替换）。 */
+function validateGitHubMirrorTargets(_rule: unknown, value: string[] | undefined) {
+  for (const target of value ?? []) {
+    if (!GITHUB_MIRROR_HOST_PATTERN.test(target)) {
+      return Promise.reject(
+        new Error(`镜像 host 不合法：${target}；只填 host，不带 scheme/路径/端口/空格/通配符`),
+      )
+    }
   }
   return Promise.resolve()
 }
@@ -298,11 +336,41 @@ export function SettingsPage() {
           <Form.Item
             name="github_mirror_prefix"
             label="GitHub 镜像前缀"
-            tooltip="留空关闭镜像；仅对 GitHub 文件地址（raw.githubusercontent.com、github.com 的 raw/blob 文件路径等）生效，其他 URL 完全不变。"
+            tooltip="留空关闭整个镜像功能（与替换范围无关）；前缀只作用于替换范围内的 GitHub 文件地址，其他 URL 完全不变。"
             extra="实际请求为「前缀 + 原始地址」，例如 https://ghproxy.example/https://raw.githubusercontent.com/...；保存时自动补全结尾 /，不允许 query 或 fragment。"
             rules={[{ validator: validateGitHubMirrorPrefix }]}
           >
             <Input placeholder="https://ghproxy.example/" allowClear />
+          </Form.Item>
+          <Form.Item
+            name="github_mirror_targets"
+            label="镜像替换范围"
+            tooltip="列表内 host 的 GitHub 文件地址才走镜像；host 精确匹配，不匹配子域名。"
+            extra={
+              <Flex vertical gap="small">
+                <Typography.Text type="secondary">
+                  预填内置默认值，可删除或输入 host 后回车新增。github.com 只匹配
+                  /owner/repo/(raw|blob)/... 文件路径，其他 host（含自定义 host）匹配该
+                  host 的全部路径；列表为空表示全部不做替换。
+                </Typography.Text>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    form.setFieldValue('github_mirror_targets', [...GITHUB_MIRROR_DEFAULT_TARGETS])
+                  }}
+                >
+                  恢复内置默认
+                </Button>
+              </Flex>
+            }
+            rules={[{ validator: validateGitHubMirrorTargets }]}
+          >
+            <Select
+              mode="tags"
+              allowClear
+              placeholder="输入 host 后回车，例如 raw.githubusercontent.com"
+              options={GITHUB_MIRROR_DEFAULT_TARGETS.map((host) => ({ value: host, label: host }))}
+            />
           </Form.Item>
           <Flex wrap gap="middle">
             <Form.Item

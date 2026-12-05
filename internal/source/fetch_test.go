@@ -660,3 +660,110 @@ func TestFetchMirrorAppliesSSRFPolicyToMirrorURL(t *testing.T) {
 		t.Fatalf("blocked mirror received %d requests", len(requests))
 	}
 }
+
+// TestFetchMirrorTargetsControl pins how the configured target scope changes the
+// actual request: nil means the built-in defaults, an explicit empty list
+// disables every rewrite even with a prefix set, and a custom host is matched
+// exactly and exclusively.
+func TestFetchMirrorTargetsControl(t *testing.T) {
+	mirrorRequests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &mirrorRequests, http.StatusOK, "proxies: []\n")
+	originRequests := []mirrorRequest{}
+	origin := newMirrorServer(t, &originRequests, http.StatusOK, "proxies: []\n")
+	fetcher := NewFetcher(FetcherOptions{})
+	prefix := mirror.URL + "/"
+	const githubURL = "https://raw.githubusercontent.com/o/r/main/sub.yaml"
+	originURL := origin.URL + "/sub?token=1"
+
+	cases := []struct {
+		name          string
+		url           string
+		targets       []string
+		wantMirrored  bool
+		wantOriginHit bool
+	}{
+		{
+			name:         "nil targets keep the built-in defaults",
+			url:          githubURL,
+			targets:      nil,
+			wantMirrored: true,
+		},
+		{
+			name:          "empty targets disable every rewrite",
+			url:           originURL,
+			targets:       []string{},
+			wantOriginHit: true,
+		},
+		{
+			name:         "custom host is rewritten",
+			url:          originURL,
+			targets:      []string{"127.0.0.1"},
+			wantMirrored: true,
+		},
+		{
+			name:          "host outside the scope is not rewritten",
+			url:           originURL,
+			targets:       []string{"gist.githubusercontent.com"},
+			wantOriginHit: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mirrorRequests = nil
+			originRequests = nil
+			result, err := fetcher.Fetch(context.Background(), FetchRequest{
+				URL:                 tc.url,
+				AllowPrivate:        true,
+				GitHubMirrorPrefix:  prefix,
+				GitHubMirrorTargets: tc.targets,
+			})
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if string(result.Content) != "proxies: []\n" {
+				t.Fatalf("content = %q", result.Content)
+			}
+			if got := len(mirrorRequests) == 1; got != tc.wantMirrored {
+				t.Fatalf("mirror requests = %+v, want mirrored=%v", mirrorRequests, tc.wantMirrored)
+			}
+			if tc.wantMirrored {
+				wantPath, wantQuery, _ := strings.Cut(tc.url, "?")
+				if mirrorRequests[0].path != "/"+wantPath {
+					t.Fatalf("mirror path = %q, want %q", mirrorRequests[0].path, "/"+wantPath)
+				}
+				if mirrorRequests[0].query != wantQuery {
+					t.Fatalf("mirror query = %q, want %q", mirrorRequests[0].query, wantQuery)
+				}
+			}
+			if got := len(originRequests) == 1; got != tc.wantOriginHit {
+				t.Fatalf("origin requests = %+v, want direct=%v", originRequests, tc.wantOriginHit)
+			}
+		})
+	}
+}
+
+// TestFetchRejectsInvalidMirrorTargets verifies that a corrupt configured scope
+// fails the fetch instead of being silently ignored or narrowed to defaults.
+func TestFetchRejectsInvalidMirrorTargets(t *testing.T) {
+	requests := []mirrorRequest{}
+	mirror := newMirrorServer(t, &requests, http.StatusOK, "proxies: []\n")
+	fetcher := NewFetcher(FetcherOptions{})
+	_, err := fetcher.Fetch(context.Background(), FetchRequest{
+		URL:                 "https://raw.githubusercontent.com/o/r/main/sub.yaml",
+		AllowPrivate:        true,
+		GitHubMirrorPrefix:  mirror.URL + "/",
+		GitHubMirrorTargets: []string{"https://raw.githubusercontent.com"},
+	})
+	if err == nil {
+		t.Fatalf("invalid mirror targets = nil error")
+	}
+	if code := fetchErrorCode(t, err); code != CodeURL {
+		t.Fatalf("invalid mirror targets code = %q, want %q", code, CodeURL)
+	}
+	if !strings.Contains(err.Error(), "github_mirror_targets") {
+		t.Fatalf("error = %q, want a github_mirror_targets diagnostic", err)
+	}
+	if len(requests) != 0 {
+		t.Fatalf("invalid targets still made %d requests", len(requests))
+	}
+}

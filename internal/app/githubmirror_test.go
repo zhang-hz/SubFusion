@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"subfusion/internal/domain"
+	"subfusion/internal/githubmirror"
 )
 
 // TestSettingsGitHubMirrorPrefixNormalizesAndPersists pins the settings
@@ -109,6 +111,9 @@ func TestSourceFetchPropagatesGitHubMirrorPrefix(t *testing.T) {
 	if call.GitHubMirrorPrefix != "https://ghproxy.example/" {
 		t.Fatalf("fetch prefix = %q, want the normalized settings prefix", call.GitHubMirrorPrefix)
 	}
+	if !reflect.DeepEqual(call.GitHubMirrorTargets, githubmirror.DefaultTargets()) {
+		t.Fatalf("fetch targets = %v, want the built-in defaults", call.GitHubMirrorTargets)
+	}
 }
 
 // TestGenerationPropagatesGitHubMirrorPrefix verifies that preview/subscription
@@ -160,6 +165,9 @@ rules:
 		if call.GitHubMirrorPrefix != "https://ghproxy.example/" {
 			t.Fatalf("fetch call %+v carries no mirror prefix", call)
 		}
+		if !reflect.DeepEqual(call.GitHubMirrorTargets, githubmirror.DefaultTargets()) {
+			t.Fatalf("fetch call %+v carries the wrong target scope", call)
+		}
 		if call.URL != sourceURL && call.URL != rulesetURL {
 			t.Fatalf("fetch URL %q is not the original URL", call.URL)
 		}
@@ -194,5 +202,149 @@ func TestPreviewImportPropagatesGitHubMirrorPrefix(t *testing.T) {
 	importer := env.service.Importer.(*fakeImporter)
 	if importer.last.GitHubMirrorPrefix != "https://ghproxy.example/" {
 		t.Fatalf("importer prefix = %q, want the normalized settings prefix", importer.last.GitHubMirrorPrefix)
+	}
+	if !reflect.DeepEqual(importer.last.GitHubMirrorTargets, githubmirror.DefaultTargets()) {
+		t.Fatalf("importer targets = %v, want the built-in defaults", importer.last.GitHubMirrorTargets)
+	}
+}
+
+// TestSettingsGitHubMirrorTargetsNormalizesAndPersists pins the target scope
+// settings contract: defaults on a fresh instance, canonicalization on save,
+// invalid hosts are a 422-class invalid failure, and an explicit empty list is
+// preserved as "mirror nothing" rather than falling back to defaults.
+func TestSettingsGitHubMirrorTargetsNormalizesAndPersists(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	settings, err := env.service.Settings(ctx)
+	if err != nil {
+		t.Fatalf("Settings: %v", err)
+	}
+	if !reflect.DeepEqual(settings.GitHubMirrorTargets, githubmirror.DefaultTargets()) {
+		t.Fatalf("default github_mirror_targets = %v, want the built-in defaults", settings.GitHubMirrorTargets)
+	}
+
+	updated, err := env.service.UpdateSettings(ctx, SettingsPatch{
+		GitHubMirrorTargets: &[]string{" Files.GH.Example ", "raw.githubusercontent.com", "files.gh.example"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	want := []string{"files.gh.example", "raw.githubusercontent.com"}
+	if !reflect.DeepEqual(updated.GitHubMirrorTargets, want) {
+		t.Fatalf("normalized targets = %v, want %v", updated.GitHubMirrorTargets, want)
+	}
+	stored, err := env.store.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if !reflect.DeepEqual(stored.GitHubMirrorTargets, want) {
+		t.Fatalf("stored targets = %v, want the normalized value", stored.GitHubMirrorTargets)
+	}
+
+	invalid := [][]string{
+		{"https://github.com"},
+		{"github.com:443"},
+		{"github.com/o/r"},
+		{"*.github.com"},
+		{""},
+	}
+	for _, raw := range invalid {
+		raw := raw
+		_, err := env.service.UpdateSettings(ctx, SettingsPatch{GitHubMirrorTargets: &raw})
+		if err == nil {
+			t.Fatalf("invalid targets %v accepted", raw)
+		}
+		assertKind(t, err, KindInvalid)
+	}
+	// A rejected update leaves the previous scope intact.
+	current, err := env.service.Settings(ctx)
+	if err != nil {
+		t.Fatalf("Settings after invalid update: %v", err)
+	}
+	if !reflect.DeepEqual(current.GitHubMirrorTargets, want) {
+		t.Fatalf("targets changed by a rejected update: %v", current.GitHubMirrorTargets)
+	}
+
+	// Clearing the list disables every rewrite; it does not restore defaults.
+	updated, err = env.service.UpdateSettings(ctx, SettingsPatch{GitHubMirrorTargets: &[]string{}})
+	if err != nil {
+		t.Fatalf("clearing targets: %v", err)
+	}
+	if updated.GitHubMirrorTargets == nil || len(updated.GitHubMirrorTargets) != 0 {
+		t.Fatalf("cleared targets = %v, want an explicit empty list", updated.GitHubMirrorTargets)
+	}
+	reloaded, err := env.service.Settings(ctx)
+	if err != nil {
+		t.Fatalf("Settings after clearing: %v", err)
+	}
+	if reloaded.GitHubMirrorTargets == nil || len(reloaded.GitHubMirrorTargets) != 0 {
+		t.Fatalf("reloaded targets = %v, want an explicit empty list", reloaded.GitHubMirrorTargets)
+	}
+
+	// A patch without the field keeps the stored scope.
+	updated, err = env.service.UpdateSettings(ctx, SettingsPatch{DefaultUserAgent: ptr("ua/1.0")})
+	if err != nil {
+		t.Fatalf("unrelated update: %v", err)
+	}
+	if updated.GitHubMirrorTargets == nil || len(updated.GitHubMirrorTargets) != 0 {
+		t.Fatalf("unrelated update changed the scope: %v", updated.GitHubMirrorTargets)
+	}
+}
+
+// TestSourceFetchPropagatesCustomGitHubMirrorTargets verifies that a configured
+// scope reaches the fetch boundary unchanged.
+func TestSourceFetchPropagatesCustomGitHubMirrorTargets(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.seedSettings(t, func(settings *domain.Settings) {
+		settings.GitHubMirrorPrefix = "https://ghproxy.example/"
+		settings.GitHubMirrorTargets = []string{"files.gh.example"}
+	})
+	env.seedSource(t, testSource("vpn1"))
+	const rawURL = "https://files.gh.example/o/r/main/sub.yaml"
+	if _, err := env.service.UpdateSource(ctx, "vpn1", SourceInput{URL: ptr(rawURL), Content: ptr("")}); err != nil {
+		t.Fatalf("UpdateSource: %v", err)
+	}
+	env.fetcher.results = map[string]FetchResult{
+		rawURL: {Content: []byte("proxies: []\n"), Status: 200},
+	}
+	if _, err := env.service.FetchSource(ctx, "vpn1"); err != nil {
+		t.Fatalf("FetchSource: %v", err)
+	}
+	if len(env.fetcher.calls) != 1 {
+		t.Fatalf("fetch calls = %+v", env.fetcher.calls)
+	}
+	if got := env.fetcher.calls[0].GitHubMirrorTargets; !reflect.DeepEqual(got, []string{"files.gh.example"}) {
+		t.Fatalf("fetch targets = %v, want the configured custom scope", got)
+	}
+}
+
+// TestGenerationPropagatesEmptyGitHubMirrorTargets verifies that the explicit
+// "mirror nothing" scope is passed through as an empty list, never as nil (which
+// the fetch boundary would resolve back to the defaults).
+func TestGenerationPropagatesEmptyGitHubMirrorTargets(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	const sourceURL = "https://raw.githubusercontent.com/o/r/main/sub.yaml"
+	env.seedSettings(t, func(settings *domain.Settings) {
+		settings.GitHubMirrorPrefix = "https://ghproxy.example/"
+		settings.GitHubMirrorTargets = []string{}
+	})
+	env.seedSource(t, testSource("vpn1"))
+	if _, err := env.service.UpdateSource(ctx, "vpn1", SourceInput{URL: ptr(sourceURL), Content: ptr("")}); err != nil {
+		t.Fatalf("UpdateSource: %v", err)
+	}
+	env.fetcher.results = map[string]FetchResult{
+		sourceURL: {Content: []byte("proxies: []\n"), Status: 200},
+	}
+	if _, err := env.service.FetchSource(ctx, "vpn1"); err != nil {
+		t.Fatalf("FetchSource: %v", err)
+	}
+	if len(env.fetcher.calls) != 1 {
+		t.Fatalf("fetch calls = %+v", env.fetcher.calls)
+	}
+	if got := env.fetcher.calls[0].GitHubMirrorTargets; got == nil || len(got) != 0 {
+		t.Fatalf("fetch targets = %v, want an explicit empty list", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -237,5 +238,92 @@ func TestSessions(t *testing.T) {
 	}
 	if _, err := db.GetSessionByTokenHash(ctx, valid.TokenHash); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("session survived DeleteAllSessions")
+	}
+}
+
+// TestSettingsGitHubMirrorTargetsPersistence pins the stored target list
+// contract: an absent key (old data) reads the built-in defaults, an explicit
+// empty array stays empty, and the list round-trips canonically.
+func TestSettingsGitHubMirrorTargetsPersistence(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	defaults := domain.DefaultSettings().GitHubMirrorTargets
+
+	// A fresh database exposes the defaults.
+	settings, err := db.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if !reflect.DeepEqual(settings.GitHubMirrorTargets, defaults) {
+		t.Fatalf("default targets = %v, want %v", settings.GitHubMirrorTargets, defaults)
+	}
+
+	// A row written before the setting existed (absent key) still reads the
+	// defaults: that is the upgrade path from the prefix-only version.
+	if err := db.PutSettings(ctx, settings); err != nil {
+		t.Fatalf("PutSettings: %v", err)
+	}
+	if _, err := db.db.Exec(`DELETE FROM settings WHERE key = 'github_mirror_targets'`); err != nil {
+		t.Fatalf("delete setting: %v", err)
+	}
+	legacy, err := db.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings after delete: %v", err)
+	}
+	if !reflect.DeepEqual(legacy.GitHubMirrorTargets, defaults) {
+		t.Fatalf("absent targets = %v, want defaults", legacy.GitHubMirrorTargets)
+	}
+
+	// A stored null also reads the defaults instead of "mirror nothing".
+	if _, err := db.db.Exec(`INSERT INTO settings(key, value) VALUES('github_mirror_targets', 'null')`); err != nil {
+		t.Fatalf("insert null setting: %v", err)
+	}
+	nullTargets, err := db.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings with null targets: %v", err)
+	}
+	if !reflect.DeepEqual(nullTargets.GitHubMirrorTargets, defaults) {
+		t.Fatalf("null targets = %v, want defaults", nullTargets.GitHubMirrorTargets)
+	}
+
+	// An explicit empty array persists as an empty list, not as defaults.
+	settings.GitHubMirrorTargets = []string{}
+	if err := db.PutSettings(ctx, settings); err != nil {
+		t.Fatalf("PutSettings(empty targets): %v", err)
+	}
+	var raw string
+	if err := db.db.QueryRow(`SELECT value FROM settings WHERE key = 'github_mirror_targets'`).Scan(&raw); err != nil {
+		t.Fatalf("read stored targets: %v", err)
+	}
+	if raw != "[]" {
+		t.Fatalf("stored empty targets = %s, want []", raw)
+	}
+	storedEmpty, err := db.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings(empty targets): %v", err)
+	}
+	if storedEmpty.GitHubMirrorTargets == nil || len(storedEmpty.GitHubMirrorTargets) != 0 {
+		t.Fatalf("empty targets = %v, want an explicit empty list", storedEmpty.GitHubMirrorTargets)
+	}
+
+	// A custom scope round-trips canonically (lowercase, deduplicated, ordered).
+	settings.GitHubMirrorTargets = []string{" Files.GH.Example", "raw.githubusercontent.com", "files.gh.example"}
+	if err := db.PutSettings(ctx, settings); err != nil {
+		t.Fatalf("PutSettings(custom targets): %v", err)
+	}
+	custom, err := db.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings(custom targets): %v", err)
+	}
+	want := []string{"files.gh.example", "raw.githubusercontent.com"}
+	if !reflect.DeepEqual(custom.GitHubMirrorTargets, want) {
+		t.Fatalf("custom targets = %v, want %v", custom.GitHubMirrorTargets, want)
+	}
+
+	// Invalid hosts are rejected before touching the database.
+	bad := settings
+	bad.GitHubMirrorTargets = []string{"https://github.com"}
+	if err := db.PutSettings(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("PutSettings(invalid targets) = %v, want ErrInvalid", err)
 	}
 }
