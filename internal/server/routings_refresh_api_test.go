@@ -25,6 +25,7 @@ type syncINIFixture struct {
 	bodies     map[string]string
 	failStatus int
 	paths      []string
+	headers    []http.Header
 }
 
 // newSyncINIFixture starts one mutable INI origin seeded with bodies.
@@ -34,6 +35,7 @@ func newSyncINIFixture(t *testing.T, bodies map[string]string) *syncINIFixture {
 	fixture.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fixture.mu.Lock()
 		fixture.paths = append(fixture.paths, r.URL.Path)
+		fixture.headers = append(fixture.headers, r.Header.Clone())
 		status := fixture.failStatus
 		body, ok := fixture.bodies[r.URL.Path]
 		fixture.mu.Unlock()
@@ -97,6 +99,35 @@ func (f *syncINIFixture) resetFetched() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.paths = nil
+	f.headers = nil
+}
+
+// requestHeaders returns a copy of the request headers in fetch order.
+func (f *syncINIFixture) requestHeaders() []http.Header {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	headers := make([]http.Header, len(f.headers))
+	for index, header := range f.headers {
+		headers[index] = header.Clone()
+	}
+	return headers
+}
+
+// requireNoCacheFetchHeaders asserts every recorded request asked caches to
+// revalidate the upstream body.
+func requireNoCacheFetchHeaders(t *testing.T, headers []http.Header, wantRequests int) {
+	t.Helper()
+	if len(headers) != wantRequests {
+		t.Fatalf("recorded %d request headers, want %d", len(headers), wantRequests)
+	}
+	for index, header := range headers {
+		if cacheControl := header.Get("Cache-Control"); cacheControl != "no-cache" {
+			t.Fatalf("request %d Cache-Control = %q, want no-cache", index, cacheControl)
+		}
+		if pragma := header.Get("Pragma"); pragma != "no-cache" {
+			t.Fatalf("request %d Pragma = %q, want no-cache", index, pragma)
+		}
+	}
 }
 
 const (
@@ -210,6 +241,56 @@ func importURLOnly(t *testing.T, env *testServer, urls []string, name string) st
 		t.Fatalf("commit returned no routing id: %s", recorder.Body.String())
 	}
 	return created.ID
+}
+
+// importURLOnlyWithTree commits one URL-only import and also returns the import
+// tree captured on the initial preview, so refresh tests can compare hashes.
+func importURLOnlyWithTree(t *testing.T, env *testServer, urls []string, name string) (string, domain.ImportNode) {
+	t.Helper()
+	preview := postImportPreview(t, env, map[string]any{"urls": urls})
+	if preview.ImportID == nil || preview.Tree == nil {
+		t.Fatalf("URL-only preview failed: %+v", preview.Diagnostics)
+	}
+	recorder := env.authRequest(t, http.MethodPost, "/api/routings", mustJSON(t, map[string]any{
+		"import_id": *preview.ImportID,
+		"name":      name,
+	}))
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("commit import = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var created refreshRoutingDetail
+	decodeJSON(t, recorder, &created)
+	if created.ID == "" {
+		t.Fatalf("commit returned no routing id: %s", recorder.Body.String())
+	}
+	return created.ID, *preview.Tree
+}
+
+// importTreeStats returns the total node count and the count per node kind.
+func importTreeStats(root domain.ImportNode) (int, map[string]int) {
+	total := 1
+	kinds := map[string]int{root.Kind: 1}
+	for _, child := range root.Children {
+		childTotal, childKinds := importTreeStats(child)
+		total += childTotal
+		for kind, count := range childKinds {
+			kinds[kind] += count
+		}
+	}
+	return total, kinds
+}
+
+// findImportTreeNode returns the first node with the given reference.
+func findImportTreeNode(root domain.ImportNode, ref string) (domain.ImportNode, bool) {
+	if root.Ref == ref {
+		return root, true
+	}
+	for _, child := range root.Children {
+		if found, ok := findImportTreeNode(child, ref); ok {
+			return found, true
+		}
+	}
+	return domain.ImportNode{}, false
 }
 
 // refreshRouting calls POST /api/routings/{id}/refresh and decodes a 200 preview.
@@ -404,6 +485,280 @@ func TestRoutingRefreshURLOnlyEndToEnd(t *testing.T) {
 		t.Fatalf("GetRouting after failures: %v", err)
 	}
 	requireRoutingUnchanged(t, beforeFailure, afterFailures)
+}
+
+const (
+	refreshINIEntryPath  = "/ini-tree/main.ini"
+	refreshINIChildPath  = "/ini-tree/child.ini"
+	refreshINIGroupsPath = "/ini-tree/fragments/groups.txt"
+
+	refreshYAMLMainPath   = "/yaml-tree/main.yaml"
+	refreshYAMLChildPath  = "/yaml-tree/child.ini"
+	refreshYAMLBasePath   = "/yaml-tree/fragments/base.ini"
+	refreshYAMLGroupsPath = "/yaml-tree/fragments/groups.txt"
+	refreshYAMLNativePath = "/yaml-tree/native-child.yaml"
+)
+
+const (
+	refreshINIEntry = "[custom]\n" +
+		"import=./child.ini\n" +
+		"custom_proxy_group=MainGroup`select`[]DIRECT\n" +
+		"custom_proxy_group=!!import:./fragments/groups.txt\n" +
+		"ruleset=MainGroup,[]FINAL\n"
+	refreshINIChild = "[custom]\n" +
+		"custom_proxy_group=ChildGroup`select`[]DIRECT\n" +
+		"ruleset=ChildGroup,[]FINAL\n"
+	refreshINIChildUpdated = "[custom]\n" +
+		"custom_proxy_group=ChildGroup`select`[]DIRECT\n" +
+		"custom_proxy_group=ChildGroup2`select`[]DIRECT\n" +
+		"ruleset=ChildGroup,[]FINAL\n"
+	refreshINIGroups        = "FragGroup1`select`[]DIRECT\n"
+	refreshINIGroupsUpdated = "FragGroup1`select`[]DIRECT\nFragGroup2`select`[]DIRECT\n"
+)
+
+const (
+	refreshYAMLMain = "version: 1\n" +
+		"imports:\n" +
+		"  - ./child.ini\n" +
+		"  - ./native-child.yaml\n" +
+		"groups:\n" +
+		"  - name: RootGroup\n" +
+		"    type: select\n" +
+		"    members:\n" +
+		"      - {ref: DIRECT}\n" +
+		"rules:\n" +
+		"  - \"MATCH,RootGroup\"\n"
+	refreshYAMLChild = "[custom]\n" +
+		"import=./fragments/base.ini\n" +
+		"custom_proxy_group=ChildGroup`select`[]DIRECT\n" +
+		"custom_proxy_group=!!import:./fragments/groups.txt\n" +
+		"ruleset=ChildGroup,[]FINAL\n"
+	refreshYAMLBase = "[custom]\n" +
+		"custom_proxy_group=BaseGroup`select`[]DIRECT\n" +
+		"ruleset=BaseGroup,[]FINAL\n"
+	refreshYAMLBaseUpdated = "[custom]\n" +
+		"custom_proxy_group=BaseGroup`select`[]DIRECT\n" +
+		"custom_proxy_group=BaseGroup2`select`[]DIRECT\n" +
+		"ruleset=BaseGroup,[]FINAL\n"
+	refreshYAMLGroups        = "FragGroup1`select`[]DIRECT\n"
+	refreshYAMLGroupsUpdated = "FragGroup1`select`[]DIRECT\nFragGroup2`select`[]DIRECT\n"
+	refreshYAMLNativeChild   = "version: 1\n" +
+		"groups:\n" +
+		"  - name: NativeChild\n" +
+		"    type: select\n" +
+		"    members:\n" +
+		"      - {ref: DIRECT}\n" +
+		"rules:\n" +
+		"  - \"MATCH,NativeChild\"\n"
+	refreshYAMLNativeChildUpdated = "version: 1\n" +
+		"groups:\n" +
+		"  - name: NativeChild\n" +
+		"    type: select\n" +
+		"    members:\n" +
+		"      - {ref: DIRECT}\n" +
+		"  - name: NativeChild2\n" +
+		"    type: select\n" +
+		"    members:\n" +
+		"      - {ref: DIRECT}\n" +
+		"rules:\n" +
+		"  - \"MATCH,NativeChild\"\n"
+)
+
+// TestRoutingRefreshRetraversesWholeImportTree drives the reported traversal
+// question over real HTTP: after the first import only child files are edited
+// while the entry stays byte-identical, and refresh must re-fetch every
+// whole-file import, item-level !!import: fragment and YAML import to produce a
+// diff. A second refresh without edits still re-fetches the whole tree and
+// reports unchanged.
+func TestRoutingRefreshRetraversesWholeImportTree(t *testing.T) {
+	env := newURLImportServer(t)
+
+	t.Run("INI entry re-fetches child file and fragment", func(t *testing.T) {
+		fixture := newSyncINIFixture(t, map[string]string{
+			refreshINIEntryPath:  refreshINIEntry,
+			refreshINIChildPath:  refreshINIChild,
+			refreshINIGroupsPath: refreshINIGroups,
+		})
+		routingID, initialTree := importURLOnlyWithTree(t, env, []string{fixture.url(refreshINIEntryPath)}, "INI 树同步")
+		if total, kinds := importTreeStats(initialTree); total != 3 ||
+			kinds["entry"] != 1 || kinds["document"] != 1 || kinds["fragment"] != 1 || kinds["layer"] != 0 {
+			t.Fatalf("initial tree stats = total %d kinds %v, want entry+document+fragment", total, kinds)
+		}
+		initialModel := getRoutingDetail(t, env, routingID).Model
+		if strings.Contains(initialModel, "ChildGroup2") || strings.Contains(initialModel, "FragGroup2") {
+			t.Fatalf("initial model unexpectedly contains future imports:\n%s", initialModel)
+		}
+
+		// Only the child INI and the !!import: fragment change; the entry is
+		// untouched, so a refresh that only compared the entry would miss both.
+		fixture.set(refreshINIChildPath, refreshINIChildUpdated)
+		fixture.set(refreshINIGroupsPath, refreshINIGroupsUpdated)
+		fixture.resetFetched()
+		status, preview, recorder := refreshRouting(t, env, routingID)
+		if status != http.StatusOK {
+			t.Fatalf("refresh = %d body=%s", status, recorder.Body.String())
+		}
+		if preview.ImportID == nil || preview.Diff == nil || !preview.Diff.Changed {
+			t.Fatalf("refresh = %+v diff=%+v, want a changed preview", preview, preview.Diff)
+		}
+		if preview.Diff.Summary.Groups.Added != 2 || preview.Diff.Summary.Groups.Removed != 0 {
+			t.Fatalf("refresh diff summary = %+v, want two added groups from the child and fragment", preview.Diff.Summary)
+		}
+		if got := strings.Join(fixture.fetched(), "|"); got != refreshINIEntryPath+"|"+refreshINIChildPath+"|"+refreshINIGroupsPath {
+			t.Fatalf("refresh fetched = %q, want entry, whole-file child and fragment re-fetched", got)
+		}
+		requireNoCacheFetchHeaders(t, fixture.requestHeaders(), 3)
+		if preview.Tree == nil {
+			t.Fatal("refresh returned no import tree")
+		}
+		if preview.Tree.Hash != initialTree.Hash {
+			t.Fatalf("entry hash changed even though the entry body was untouched")
+		}
+		for _, ref := range []string{fixture.url(refreshINIChildPath), fixture.url(refreshINIGroupsPath)} {
+			before, ok := findImportTreeNode(initialTree, ref)
+			if !ok {
+				t.Fatalf("initial tree missing %s: %+v", ref, initialTree)
+			}
+			after, ok := findImportTreeNode(*preview.Tree, ref)
+			if !ok {
+				t.Fatalf("refresh tree missing %s: %+v", ref, *preview.Tree)
+			}
+			if after.Hash == before.Hash {
+				t.Fatalf("%s hash did not change after the upstream edit", ref)
+			}
+		}
+		if total, kinds := importTreeStats(*preview.Tree); total != 3 ||
+			kinds["entry"] != 1 || kinds["document"] != 1 || kinds["fragment"] != 1 {
+			t.Fatalf("refresh tree stats = total %d kinds %v, want the full tree", total, kinds)
+		}
+		if preview.Routing == nil ||
+			!strings.Contains(preview.Routing.Model, "ChildGroup2") ||
+			!strings.Contains(preview.Routing.Model, "FragGroup2") {
+			t.Fatalf("refresh model = %+v, want both edited imports applied", preview.Routing)
+		}
+	})
+
+	t.Run("YAML entry re-fetches YAML and INI imports recursively", func(t *testing.T) {
+		fixture := newSyncINIFixture(t, map[string]string{
+			refreshYAMLMainPath:   refreshYAMLMain,
+			refreshYAMLChildPath:  refreshYAMLChild,
+			refreshYAMLBasePath:   refreshYAMLBase,
+			refreshYAMLGroupsPath: refreshYAMLGroups,
+			refreshYAMLNativePath: refreshYAMLNativeChild,
+		})
+		routingID, initialTree := importURLOnlyWithTree(t, env, []string{fixture.url(refreshYAMLMainPath)}, "YAML 树同步")
+		if total, kinds := importTreeStats(initialTree); total != 5 ||
+			kinds["entry"] != 1 || kinds["document"] != 3 || kinds["fragment"] != 1 || kinds["layer"] != 0 {
+			t.Fatalf("initial tree stats = total %d kinds %v, want entry+3 documents+fragment", total, kinds)
+		}
+		initialModel := getRoutingDetail(t, env, routingID).Model
+		for _, future := range []string{"BaseGroup2", "FragGroup2", "NativeChild2"} {
+			if strings.Contains(initialModel, future) {
+				t.Fatalf("initial model unexpectedly contains %s:\n%s", future, initialModel)
+			}
+		}
+
+		// main.yaml and child.ini stay byte-identical; only the nested whole-file
+		// import, the fragment and the YAML import change.
+		fixture.set(refreshYAMLBasePath, refreshYAMLBaseUpdated)
+		fixture.set(refreshYAMLGroupsPath, refreshYAMLGroupsUpdated)
+		fixture.set(refreshYAMLNativePath, refreshYAMLNativeChildUpdated)
+		fixture.resetFetched()
+		status, preview, recorder := refreshRouting(t, env, routingID)
+		if status != http.StatusOK {
+			t.Fatalf("refresh = %d body=%s", status, recorder.Body.String())
+		}
+		if preview.ImportID == nil || preview.Diff == nil || !preview.Diff.Changed {
+			t.Fatalf("refresh = %+v diff=%+v, want a changed preview", preview, preview.Diff)
+		}
+		if preview.Diff.Summary.Groups.Added != 3 || preview.Diff.Summary.Groups.Removed != 0 {
+			t.Fatalf("refresh diff summary = %+v, want three added groups", preview.Diff.Summary)
+		}
+		wantFetched := strings.Join([]string{
+			refreshYAMLMainPath,
+			refreshYAMLChildPath,
+			refreshYAMLBasePath,
+			refreshYAMLGroupsPath,
+			refreshYAMLNativePath,
+		}, "|")
+		if got := strings.Join(fixture.fetched(), "|"); got != wantFetched {
+			t.Fatalf("refresh fetched = %q, want %q", got, wantFetched)
+		}
+		requireNoCacheFetchHeaders(t, fixture.requestHeaders(), 5)
+		if preview.Tree == nil {
+			t.Fatal("refresh returned no import tree")
+		}
+		unchanged := []string{
+			fixture.url(refreshYAMLMainPath),
+			fixture.url(refreshYAMLChildPath),
+		}
+		changed := []string{
+			fixture.url(refreshYAMLBasePath),
+			fixture.url(refreshYAMLGroupsPath),
+			fixture.url(refreshYAMLNativePath),
+		}
+		for _, ref := range unchanged {
+			before, ok := findImportTreeNode(initialTree, ref)
+			if !ok {
+				t.Fatalf("initial tree missing %s: %+v", ref, initialTree)
+			}
+			after, ok := findImportTreeNode(*preview.Tree, ref)
+			if !ok {
+				t.Fatalf("refresh tree missing %s: %+v", ref, *preview.Tree)
+			}
+			if after.Hash != before.Hash {
+				t.Fatalf("%s hash changed despite an untouched upstream body", ref)
+			}
+		}
+		for _, ref := range changed {
+			before, ok := findImportTreeNode(initialTree, ref)
+			if !ok {
+				t.Fatalf("initial tree missing %s: %+v", ref, initialTree)
+			}
+			after, ok := findImportTreeNode(*preview.Tree, ref)
+			if !ok {
+				t.Fatalf("refresh tree missing %s: %+v", ref, *preview.Tree)
+			}
+			if after.Hash == before.Hash {
+				t.Fatalf("%s hash did not change after the upstream edit", ref)
+			}
+		}
+		if total, kinds := importTreeStats(*preview.Tree); total != 5 ||
+			kinds["entry"] != 1 || kinds["document"] != 3 || kinds["fragment"] != 1 {
+			t.Fatalf("refresh tree stats = total %d kinds %v, want the full tree", total, kinds)
+		}
+		if preview.Routing == nil {
+			t.Fatal("refresh returned no routing")
+		}
+		for _, want := range []string{"BaseGroup2", "FragGroup2", "NativeChild2"} {
+			if !strings.Contains(preview.Routing.Model, want) {
+				t.Fatalf("refresh model missing %s:\n%s", want, preview.Routing.Model)
+			}
+		}
+
+		// Confirm the replacement, then refresh without edits: the full tree is
+		// traversed again and the result is unchanged.
+		commitRefresh(t, env, routingID, *preview.ImportID)
+		fixture.resetFetched()
+		status, same, recorder := refreshRouting(t, env, routingID)
+		if status != http.StatusOK {
+			t.Fatalf("second refresh = %d body=%s", status, recorder.Body.String())
+		}
+		if same.ImportID == nil || same.Diff == nil || same.Diff.Changed {
+			t.Fatalf("second refresh = %+v diff=%+v, want unchanged", same, same.Diff)
+		}
+		if got := strings.Join(fixture.fetched(), "|"); got != wantFetched {
+			t.Fatalf("second refresh fetched = %q, want the full tree re-fetched", got)
+		}
+		requireNoCacheFetchHeaders(t, fixture.requestHeaders(), 5)
+		if same.Tree == nil {
+			t.Fatal("second refresh returned no import tree")
+		}
+		if total, kinds := importTreeStats(*same.Tree); total != 5 ||
+			kinds["entry"] != 1 || kinds["document"] != 3 || kinds["fragment"] != 1 {
+			t.Fatalf("second refresh tree stats = total %d kinds %v, want the full tree", total, kinds)
+		}
+	})
 }
 
 // TestRoutingRefreshURLLayers drives URL entry plus URL layers: the layer is

@@ -132,6 +132,8 @@ resolve(entry, base):
 - zip 内路径必须规范化且不越出 bundle 根；禁止 zip slip。
 - URL 默认拒绝私网/回环/链路本地地址；受 `allow_private_sources` 控制。
 - 配置 `github_mirror_prefix` 且 host 命中 `github_mirror_targets` 时，GitHub 文件 URL 的实际请求为「前缀 + 原始 URL」，SSRF 校验作用于实际 mirror 主机；引用 canonical key、ImportTree 与诊断仍使用原始 URL，镜像失败不静默回退直连。
+- 每次 `Preview`（导入预览或 `POST /api/routings/:id/refresh` 同步）都从入口完整遍历一次导入树，不复用上次的树或正文缓存：整文件 `import`/`include`/`imports`、条目级 `!!import:` 片段与原生 YAML `imports` 递归重新拉取；只修改子文件或片段也会得到新 hash 与 diff。
+- 所有 URL 拉取请求带 `Cache-Control: no-cache` 与 `Pragma: no-cache`，HTTP transport 禁用 keep-alive；镜像请求同样携带这些头。镜像或上游 CDN 仍可能缓存旧正文，同步 Modal 在启用镜像时提示该风险；导入不保存跨请求正文缓存，也不改变源与规则集的 ETag/Last-Modified 条件缓存语义。
 - ImportTree、诊断与错误信息中的 URL 只展示 scheme/host/path 的安全形式，不包含 userinfo、query 与 fragment；完整 URL 只用于拉取、去重与循环检测，URL 中的访问 token 不进入日志或响应展示。
 - 资源上限：深度 8、单文件 5MiB、单次总 20MiB、条目 10,000；超限报 `INI003`。
 - 循环检测按规范化路径/URL 的 canonical key；循环报 `INI002`。
@@ -160,8 +162,8 @@ type ImportReport struct {
 }
 ```
 
-- Tree 保留层/引用/展开条目数，用于 UI 展示与复核。
-- Hash 是引用内容的 SHA-256；用于 diff 与缓存。
+- Tree 保留层/引用/展开条目数，用于 UI 展示与复核；同步响应中的 Tree 是本次重新遍历的结果。
+- Hash 是引用内容的 SHA-256；用于 UI 复核各引用正文是否变化。导入不按 hash 跳过拉取，同步刷新始终重新拉取全部引用。
 
 ## 支持的键
 

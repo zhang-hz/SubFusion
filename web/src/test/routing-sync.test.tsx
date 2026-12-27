@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { ImportPreview, Routing } from '../api/types'
+import type { ImportPreview, ImportTree, Routing } from '../api/types'
 import { appRoutes } from '../router'
 import { installApiMock } from './apiMock'
 import { renderApp, renderRoute } from './render'
@@ -35,6 +35,12 @@ const sourceSummary = {
   layers: [],
 }
 
+const defaultSettings = {
+  public_base_url: 'https://sub.example.com',
+  github_mirror_prefix: '',
+  github_mirror_targets: [],
+}
+
 const baseRouting: Routing = {
   id: 'rt-sync',
   name: '同步路由',
@@ -55,6 +61,44 @@ const baseRouting: Routing = {
 
 const updatedModel = 'version: 1\ngroups:\n  - name: NewGroup\nrules:\n  - "MATCH,🚀 节点选择"\n'
 
+const syncTree: ImportTree = {
+  ref: 'https://raw.githubusercontent.com/o/r/main/main.ini',
+  kind: 'entry',
+  source: 'url',
+  hash: 'root-hash',
+  items: 6,
+  children: [
+    {
+      ref: 'https://raw.githubusercontent.com/o/r/main/layers/base.ini',
+      kind: 'layer',
+      source: 'url',
+      hash: 'layer-hash',
+      items: 2,
+    },
+    {
+      ref: 'https://raw.githubusercontent.com/o/r/main/fragments/base.ini',
+      kind: 'document',
+      source: 'url',
+      hash: 'document-hash',
+      items: 2,
+    },
+    {
+      ref: 'https://raw.githubusercontent.com/o/r/main/fragments/groups.txt',
+      kind: 'fragment',
+      source: 'url',
+      hash: 'fragment-hash',
+      items: 3,
+    },
+    {
+      ref: 'https://raw.githubusercontent.com/o/r/main/native.yaml',
+      kind: 'document',
+      source: 'url',
+      hash: 'yaml-hash',
+      items: 2,
+    },
+  ],
+}
+
 const changedPreview: ImportPreview = {
   import_id: 'imp-sync',
   routing: {
@@ -69,9 +113,9 @@ const changedPreview: ImportPreview = {
     ],
     rules: [{ rule: 'MATCH,🚀 节点选择', type: 'MATCH' }],
   },
-  tree: { ref: 'https://raw.githubusercontent.com/o/r/main/main.ini', kind: 'entry', source: 'url', hash: 'abc', items: 4 },
+  tree: syncTree,
   report: {
-    tree: { ref: 'https://raw.githubusercontent.com/o/r/main/main.ini', kind: 'entry', source: 'url', hash: 'abc', items: 4 },
+    tree: syncTree,
     groups: 4,
     rulesets: 1,
     rules: 1,
@@ -126,6 +170,7 @@ function editorMocks(extra: Parameters<typeof installApiMock>[0] = []) {
     { match: '/api/routings/rt-sync', body: baseRouting },
     { match: '/api/profiles', body: profiles },
     { match: '/api/rulesets/pending', body: { items: [] } },
+    { match: '/api/settings', body: defaultSettings },
     ...extra,
   ])
 }
@@ -139,6 +184,7 @@ describe('Routing 同步 INI 来源', () => {
       { match: '/api/routings/rt-sync', body: () => currentDetail },
       { match: '/api/profiles', body: profiles },
       { match: '/api/rulesets/pending', body: { items: [] } },
+      { match: '/api/settings', body: defaultSettings },
       { match: '/api/routings/rt-sync/refresh', method: 'POST', body: changedPreview, delayMs: 200 },
       {
         match: '/api/routings',
@@ -166,9 +212,31 @@ describe('Routing 同步 INI 来源', () => {
     expect(await within(dialog).findByText('重新导入会整体替换现有 routing')).toBeInTheDocument()
     expect(within(dialog).getByText(/所有手工修改都会被导入结果替换/)).toBeInTheDocument()
     expect(within(dialog).getByText('替换后不会自动刷新 Profile 当前配置')).toBeInTheDocument()
+    // 同步来源：安全 host 与 URL 层数量。
+    expect(within(dialog).getByText('来源入口')).toBeInTheDocument()
+    expect(within(dialog).getByText('raw.githubusercontent.com')).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 层数量')).toBeInTheDocument()
+    expect(within(dialog).getByText('1 层')).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 层（host）')).toBeInTheDocument()
+    expect(within(dialog).getByText('gist.githubusercontent.com')).toBeInTheDocument()
+    // 本次重新遍历的导入树统计与可展开的 AntD Tree。
+    expect(within(dialog).getByText('本次重新遍历的导入树')).toBeInTheDocument()
+    expect(within(dialog).getByText('节点总数 5')).toBeInTheDocument()
+    expect(within(dialog).getByText('入口 1')).toBeInTheDocument()
+    expect(within(dialog).getByText('层 1')).toBeInTheDocument()
+    expect(within(dialog).getByText('片段 1')).toBeInTheDocument()
+    expect(within(dialog).getByText('文档 2')).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 拉取 5')).toBeInTheDocument()
+    expect(within(dialog).getByText('查看导入层级（5 个节点）')).toBeInTheDocument()
     expect(within(dialog).getByText('NewGroup')).toBeInTheDocument()
     expect(within(dialog).getByText('OldGroup')).toBeInTheDocument()
     expect(within(dialog).getByText('INI015')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(requests.some((request) => request.url === '/api/settings')).toBe(true)
+    })
+    expect(
+      within(dialog).queryByText('已启用 GitHub 镜像，镜像缓存可能延迟上游更新'),
+    ).not.toBeInTheDocument()
     // 同步只生成预览：确认前不写 routing。
     expect(requests.some((request) => request.method === 'POST' && request.url === '/api/routings')).toBe(false)
     expect(
@@ -193,7 +261,7 @@ describe('Routing 同步 INI 来源', () => {
     expect(await screen.findByText('组 4')).toBeInTheDocument()
   })
 
-  it('上游内容无变化时显示“已是最新”，不提供整体替换', async () => {
+  it('上游内容无变化时明确显示重新遍历的节点数，不提供整体替换', async () => {
     const user = userEvent.setup()
     const unchanged: ImportPreview = {
       import_id: 'imp-same',
@@ -224,13 +292,52 @@ describe('Routing 同步 INI 来源', () => {
     await user.click(screen.getByRole('button', { name: /同步 INI/ }))
     const dialog = await screen.findByRole('dialog')
 
-    expect(await within(dialog).findByText('已是最新')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText('已重新遍历 5 个导入节点，上游内容与当前 routing 一致'),
+    ).toBeInTheDocument()
     expect(within(dialog).getByText(/无需替换；当前 routing 保持不变/)).toBeInTheDocument()
+    expect(within(dialog).getByText('本次重新遍历的导入树')).toBeInTheDocument()
+    expect(within(dialog).getByText('节点总数 5')).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 拉取 5')).toBeInTheDocument()
+    await user.click(within(dialog).getByText('查看导入层级（5 个节点）'))
+    expect(
+      await within(dialog).findByText('https://raw.githubusercontent.com/o/r/main/fragments/groups.txt'),
+    ).toBeInTheDocument()
     // 无变化时仍展示兼容告警（.[]DIRECT → INI015）。
     expect(within(dialog).getByText('INI015')).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: '确认整体替换' })).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: '关 闭' }))
     expect(requests.some((request) => request.method === 'POST' && request.url === '/api/routings')).toBe(false)
+  })
+
+  it('启用 GitHub 镜像时提示镜像缓存可能延迟，不阻断差异预览与替换', async () => {
+    const user = userEvent.setup()
+    installApiMock([
+      { match: '/api/routings/rt-sync', body: baseRouting },
+      { match: '/api/profiles', body: profiles },
+      { match: '/api/rulesets/pending', body: { items: [] } },
+      {
+        match: '/api/settings',
+        body: {
+          ...defaultSettings,
+          github_mirror_prefix: 'https://ghproxy.example/',
+          github_mirror_targets: ['raw.githubusercontent.com'],
+        },
+      },
+      { match: '/api/routings/rt-sync/refresh', method: 'POST', body: changedPreview },
+    ])
+    renderEditor()
+
+    await screen.findByRole('heading', { name: '同步路由' })
+    await user.click(screen.getByRole('button', { name: /同步 INI/ }))
+    const dialog = await screen.findByRole('dialog')
+
+    expect(
+      await within(dialog).findByText('已启用 GitHub 镜像，镜像缓存可能延迟上游更新'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText(/Cache-Control: no-cache/)).toBeInTheDocument()
+    expect(await within(dialog).findByText('重新导入会整体替换现有 routing')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '确认整体替换' })).toBeEnabled()
   })
 
   it('上游/解析失败时展示真实诊断且不产生替换', async () => {
@@ -391,6 +498,7 @@ describe('Routing 同步 INI 来源', () => {
         ],
       },
       { match: '/api/routings/rt-sync', body: baseRouting },
+      { match: '/api/settings', body: defaultSettings },
       { match: '/api/routings/rt-sync/refresh', method: 'POST', body: changedPreview },
     ])
     const { router } = renderApp(appRoutes, { route: '/routing' })

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -65,6 +66,53 @@ func TestImportAppliesGitHubMirror(t *testing.T) {
 	const original = "https://raw.githubusercontent.com/o/r/main/main.ini"
 	if preview.Tree.Ref != original || preview.Tree.Source != sourceURL {
 		t.Fatalf("tree = %+v, want ref %q", preview.Tree, original)
+	}
+}
+
+// TestImportSendsNoCacheHeadersThroughMirror verifies that mirror requests (the
+// entry and a relative import) carry the no-cache headers, so a caching mirror
+// or CDN is asked to revalidate the upstream body on every sync.
+func TestImportSendsNoCacheHeadersThroughMirror(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		headers []http.Header
+	)
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		headers = append(headers, r.Header.Clone())
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/https://raw.githubusercontent.com/o/r/main/main.ini":
+			_, _ = w.Write([]byte(mirroredEntryINI))
+		case "/https://raw.githubusercontent.com/o/r/main/frag.ini":
+			_, _ = w.Write([]byte(mirrorFragmentINI))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mirror.Close()
+
+	preview, err := Importer{}.Preview(context.Background(), ImportRequest{
+		URLs:               []string{"https://raw.githubusercontent.com/o/r/main/main.ini"},
+		AllowPrivate:       true,
+		GitHubMirrorPrefix: mirror.URL + "/",
+	})
+	if err != nil {
+		t.Fatalf("mirrored Preview: %v\n%s", err, formatDiagnostics(preview.Diagnostics))
+	}
+	mu.Lock()
+	got := append([]http.Header(nil), headers...)
+	mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("mirror requests = %d, want entry and relative import", len(got))
+	}
+	for index, header := range got {
+		if cacheControl := header.Get("Cache-Control"); cacheControl != "no-cache" {
+			t.Fatalf("mirror request %d Cache-Control = %q, want no-cache", index, cacheControl)
+		}
+		if pragma := header.Get("Pragma"); pragma != "no-cache" {
+			t.Fatalf("mirror request %d Pragma = %q, want no-cache", index, pragma)
+		}
 	}
 }
 

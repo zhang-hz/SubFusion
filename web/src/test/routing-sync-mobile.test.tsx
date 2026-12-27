@@ -24,7 +24,7 @@ const routing: Routing = {
   import_source: {
     refreshable: true,
     entry: 'raw.githubusercontent.com',
-    urls: [],
+    urls: ['gist.githubusercontent.com'],
     layers: [],
   },
   groups: [{ name: 'OldGroup', type: 'select', members: [{ kind: 'ref', value: 'DIRECT' }] }],
@@ -42,9 +42,44 @@ const changedPreview: ImportPreview = {
     rulesets: [],
     rules: [{ rule: 'MATCH,NewGroup', type: 'MATCH' }],
   },
-  tree: { ref: 'https://raw.githubusercontent.com/o/r/main/main.ini', kind: 'entry', source: 'url', hash: 'abc', items: 2 },
+  tree: {
+    ref: 'https://raw.githubusercontent.com/o/r/main/main.ini',
+    kind: 'entry',
+    source: 'url',
+    hash: 'abc',
+    items: 4,
+    children: [
+      {
+        ref: 'https://raw.githubusercontent.com/o/r/main/child.ini',
+        kind: 'document',
+        source: 'url',
+        hash: 'doc',
+        items: 2,
+      },
+      {
+        ref: 'https://raw.githubusercontent.com/o/r/main/layers/base.ini',
+        kind: 'layer',
+        source: 'url',
+        hash: 'layer',
+        items: 1,
+      },
+      {
+        ref: 'https://raw.githubusercontent.com/o/r/main/fragments/groups.txt',
+        kind: 'fragment',
+        source: 'url',
+        hash: 'fragment',
+        items: 2,
+      },
+    ],
+  },
   report: {
-    tree: { ref: 'https://raw.githubusercontent.com/o/r/main/main.ini', kind: 'entry', source: 'url', hash: 'abc', items: 2 },
+    tree: {
+      ref: 'https://raw.githubusercontent.com/o/r/main/main.ini',
+      kind: 'entry',
+      source: 'url',
+      hash: 'abc',
+      items: 4,
+    },
     groups: 3,
     rulesets: 0,
     rules: 1,
@@ -71,6 +106,31 @@ const changedPreview: ImportPreview = {
   diagnostics: [],
 }
 
+const defaultSettings = {
+  public_base_url: 'https://sub.example.com',
+  github_mirror_prefix: '',
+  github_mirror_targets: [],
+}
+
+const unchangedPreview: ImportPreview = {
+  ...changedPreview,
+  import_id: 'imp-mobile-same',
+  diff: {
+    target_routing_id: 'rt-sync',
+    changed: false,
+    summary: {
+      groups: { added: 0, removed: 0, modified: 0, reordered: false },
+      rulesets: { added: 0, removed: 0, modified: 0, reordered: false },
+      rules: { added: 0, removed: 0, modified: 0, reordered: false },
+      compile_options: { added: 0, removed: 0, modified: 0, reordered: false },
+      node_ops: { added: 0, removed: 0, modified: 0, reordered: false },
+      total: { added: 0, removed: 0, modified: 0, reordered: false },
+    },
+    changes: [],
+  },
+  diagnostics: [],
+}
+
 describe('窄屏 Routing 同步 INI', () => {
   it('居中 Modal 展示差异摘要并隐藏完整 diff 表，仍可确认整体替换', async () => {
     const user = userEvent.setup()
@@ -78,6 +138,7 @@ describe('窄屏 Routing 同步 INI', () => {
       { match: '/api/routings/rt-sync', body: routing },
       { match: '/api/profiles', body: [] },
       { match: '/api/rulesets/pending', body: { items: [] } },
+      { match: '/api/settings', body: defaultSettings },
       { match: '/api/routings/rt-sync/refresh', method: 'POST', body: changedPreview },
       { match: '/api/routings', method: 'POST', body: { ...routing, model: changedPreview.routing?.model } },
     ])
@@ -91,13 +152,23 @@ describe('窄屏 Routing 同步 INI', () => {
 
     const dialog = await screen.findByRole('dialog')
     expect(dialog.closest('.ant-modal-centered')).not.toBeNull()
+    // 窄屏仍显示来源 host 与层数量，但隐藏导入树明细与统计。
+    expect(within(dialog).getByText('来源入口')).toBeInTheDocument()
+    expect(within(dialog).getByText('raw.githubusercontent.com')).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 层数量')).toBeInTheDocument()
+    expect(within(dialog).getByText('1 层')).toBeInTheDocument()
+    expect(within(dialog).getByText('gist.githubusercontent.com')).toBeInTheDocument()
     expect(await within(dialog).findByText('窄屏不展示完整差异表', { exact: false })).toBeInTheDocument()
     expect(within(dialog).getByText(/差异摘要：新增 2，删除 2/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/本次重新遍历 4 个导入节点（入口 1、层 1、片段 1、文档 1）/)).toBeInTheDocument()
     expect(within(dialog).getByText(/手工修改（含未保存编辑）都会被上游解析结果替换/)).toBeInTheDocument()
     // 完整 diff 表在窄屏隐藏。
     expect(within(dialog).queryByText('DOMAIN,new.example.test,NewGroup')).not.toBeInTheDocument()
     expect(within(dialog).queryByText('变更前')).not.toBeInTheDocument()
     expect(within(dialog).queryByText('变更后')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('本次重新遍历的导入树')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('节点总数 4')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/查看导入层级/)).not.toBeInTheDocument()
     expect(within(dialog).getByText('替换后不会自动刷新 Profile 当前配置')).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: '确认整体替换' }))
@@ -111,5 +182,30 @@ describe('窄屏 Routing 同步 INI', () => {
       })
     })
     expect(await screen.findByText('已从 INI 来源同步并整体替换 routing')).toBeInTheDocument()
+  })
+
+  it('无变化时窄屏明确显示遍历节点数，仍隐藏导入树明细且不提供替换', async () => {
+    const user = userEvent.setup()
+    const { requests } = installApiMock([
+      { match: '/api/routings/rt-sync', body: routing },
+      { match: '/api/profiles', body: [] },
+      { match: '/api/rulesets/pending', body: { items: [] } },
+      { match: '/api/settings', body: defaultSettings },
+      { match: '/api/routings/rt-sync/refresh', method: 'POST', body: unchangedPreview },
+    ])
+    renderRoute(<RoutingEditorPage />, { path: '/routing/:id', route: '/routing/rt-sync' })
+
+    await screen.findByRole('heading', { name: '同步路由' })
+    await user.click(screen.getByRole('button', { name: /同步 INI/ }))
+    const dialog = await screen.findByRole('dialog')
+
+    expect(
+      await within(dialog).findByText('已重新遍历 4 个导入节点，上游内容与当前 routing 一致'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText(/无需替换；当前 routing 保持不变/)).toBeInTheDocument()
+    expect(within(dialog).queryByText('本次重新遍历的导入树')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('节点总数 4')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: '确认整体替换' })).not.toBeInTheDocument()
+    expect(requests.some((request) => request.method === 'POST' && request.url === '/api/routings')).toBe(false)
   })
 })

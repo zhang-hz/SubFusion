@@ -229,7 +229,7 @@ type ImportPreview struct {
 func (i Importer) Preview(ctx context.Context, req ImportRequest) (ImportPreview, error)
 ```
 
-- `Preview` 完成 Lexer、ImportResolver、Converter 与诊断，不写 store。
+- `Preview` 完成 Lexer、ImportResolver、Converter 与诊断，不写 store；每次调用都从入口完整重新解析导入树，不缓存正文或复用旧树。
 - 提交由 `app` 完成；提交内容是原生 routing，不是 INI。
 - 详细语法见 [INI 解析与转换](ini-parser.md)。
 
@@ -404,7 +404,7 @@ app 接收文件/zip/layers/URLs
   → 返回 ImportTree/routing/report
   → 用户确认
   → store 保存原生 routing 与 import_meta（tree/report/source）
-  → URL 来源后续可经 POST /routings/{id}/refresh 按当前设置重新拉取并 diff
+  → URL 来源后续可经 POST /routings/{id}/refresh 按当前设置重新遍历整棵导入树并 diff
   → 确认仍走 {import_id, routing_id} 整体替换
 ```
 

@@ -92,7 +92,7 @@ function importTreeData(node: ImportTree, path: string): TreeDataNode {
 }
 
 /** ImportTreeView 以 AntD Tree 展示导入层与引用层级，不展示原始 JSON。 */
-function ImportTreeView({ tree }: { tree: ImportTree | undefined }) {
+export function ImportTreeView({ tree }: { tree: ImportTree | undefined }) {
   if (!tree) {
     return <Empty description="没有导入层级信息" />
   }

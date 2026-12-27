@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -78,6 +79,54 @@ func TestHTTPFetcherRedirect(t *testing.T) {
 	}
 	if string(content) != "[custom]\n" {
 		t.Fatalf("content = %q", content)
+	}
+}
+
+// TestImportRequestsSendNoCacheHeaders verifies that every import fetch,
+// including the entry, a redirect hop and a recursive relative import, asks
+// caches to revalidate instead of serving a possibly stale copy.
+func TestImportRequestsSendNoCacheHeaders(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		headers []http.Header
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		headers = append(headers, r.Header.Clone())
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/entry.ini":
+			http.Redirect(w, r, "/main.ini", http.StatusFound)
+		case "/main.ini":
+			_, _ = w.Write([]byte("[custom]\nimport=./child.ini\ncustom_proxy_group=A`select`[]DIRECT\nruleset=A,[]FINAL\n"))
+		case "/child.ini":
+			_, _ = w.Write([]byte("[custom]\ncustom_proxy_group=B`select`[]DIRECT\nruleset=B,[]FINAL\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	preview, err := Importer{}.Preview(context.Background(), ImportRequest{
+		Entry:        server.URL + "/entry.ini",
+		AllowPrivate: true,
+	})
+	if err != nil {
+		t.Fatalf("Preview: %v\n%s", err, formatDiagnostics(preview.Diagnostics))
+	}
+	mu.Lock()
+	got := append([]http.Header(nil), headers...)
+	mu.Unlock()
+	if len(got) != 3 {
+		t.Fatalf("requests = %d, want entry, redirect target and relative import", len(got))
+	}
+	for index, header := range got {
+		if cacheControl := header.Get("Cache-Control"); cacheControl != "no-cache" {
+			t.Fatalf("request %d Cache-Control = %q, want no-cache", index, cacheControl)
+		}
+		if pragma := header.Get("Pragma"); pragma != "no-cache" {
+			t.Fatalf("request %d Pragma = %q, want no-cache", index, pragma)
+		}
 	}
 }
 

@@ -3,10 +3,11 @@ import { apiRequest } from './client'
 import { queryKeys } from './keys'
 import type { Settings, SettingsPatch, TokenRotation } from './types'
 
-export function useSettings() {
+export function useSettings(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.settings,
     queryFn: () => apiRequest<Settings>('/settings'),
+    enabled: options?.enabled ?? true,
   })
 }
 

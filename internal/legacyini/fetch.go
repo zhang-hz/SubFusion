@@ -170,6 +170,11 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, ref string, allowPrivate bool) 
 	}
 	request.Header.Set("User-Agent", userAgent)
 	request.Header.Set("Accept", "*/*")
+	// Import sync must revalidate upstream content instead of accepting a cached
+	// body from a CDN, GitHub raw or a configured mirror. These headers only ask
+	// intermediaries to revalidate; import bodies are never cached locally.
+	request.Header.Set("Cache-Control", "no-cache")
+	request.Header.Set("Pragma", "no-cache")
 
 	timeout := f.Timeout
 	if timeout <= 0 {

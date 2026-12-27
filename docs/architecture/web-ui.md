@@ -95,8 +95,11 @@ Layout
 
 路由来源与同步：
 
-- 顶部展示来源 `Alert`：可同步的 URL 导入路由说明入口 host、URL 层与替换语义；不可刷新的导入路由展示 `import_source.reason`；原生 routing 明确说明没有 INI 同步来源。Header 的“同步 INI”按钮只有 `import_source.refreshable=true` 时可用，禁用时 Tooltip 给出原因。
-- 点击“同步 INI”打开居中 `Modal`（宽 1100；窄屏 100%）：显示 loading，随后按结果展示真实错误/解析诊断、与当前 routing 的 diff（桌面端复用 `ImportDiffSection` 的 Table，含手工修改丢失警告）以及“替换后不会自动刷新 Profile 当前配置”的说明。无变化显示“已是最新”，不提供替换；上游/解析失败展示真实诊断且不提供替换。
+- 顶部展示来源 `Alert`：可同步的 URL 导入路由说明入口 host、URL 层、重新遍历整棵导入树与替换语义，并说明同步为手动触发、Profile 刷新/订阅只按已保存 routing 生成而不会自动重新拉取 INI 来源；不可刷新的导入路由展示 `import_source.reason`；原生 routing 明确说明没有 INI 同步来源。Header 的“同步 INI”按钮只有 `import_source.refreshable=true` 时可用，禁用时 Tooltip 给出原因。
+- 点击“同步 INI”打开居中 `Modal`（宽 1100；窄屏 100%）：显示 loading，随后按结果展示真实错误/解析诊断、与当前 routing 的 diff（桌面端复用 `ImportDiffSection` 的 Table，含手工修改丢失警告）以及“替换后不会自动刷新 Profile 当前配置”的说明。同步只由手动点击触发，不自动轮询。
+- 同步 Modal 展示来源与遍历证据：来源区用安全 host 展示入口、URL 层数量与 URL 层 host；桌面端从本次响应的 `ImportTree` 递归计算并展示节点总数、`entry`/`layer`/`fragment`/`document` 计数与 URL 拉取引用数（`source=url` 的引用节点数），并用 AntD `Collapse` + `Tree` 提供可展开的完整导入层级。来源不可刷新时由顶部 `Alert` 展示已保存的 `reason` 与同步按钮禁用原因。
+- 无变化时明确显示“已重新遍历 N 个导入节点，上游内容与当前 routing 一致”，不提供替换；有差异时仍展示 diff 与替换确认。上游/解析失败展示真实诊断且不提供替换。
+- 当前设置启用了 GitHub 镜像（前缀非空且范围未显式置空；范围缺失按内置默认启用）时，同步 Modal 以非阻断 `Alert` 提示镜像/CDN 缓存可能延迟上游更新，并说明同步请求已带 `Cache-Control: no-cache` / `Pragma: no-cache`；同步本身不因该提示被阻断。
 - 有差异时“确认整体替换”复用 `POST /api/routings` 的 `{import_id, routing_id}`，成功后关闭弹窗、更新详情缓存与编辑器模型/计数；确认失败保留弹窗并展示真实错误，当前 routing 不变。替换后 Profile 当前配置不自动刷新。
 - 路由列表的“INI 同步”列用 Tag 标识“可同步/不可同步”；可同步行提供“同步 INI”入口，跳转 `/routing/:id?sync=1` 并自动打开同步预览，不可同步行按钮禁用并提示原因。
 
@@ -271,7 +274,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 - `Grid.useBreakpoint` 判断窄屏。
 - 窄屏隐藏路由、Base（含顶层 DNS / GeoIP 配置页）、导入向导、预览编辑等复杂编辑器，展示 `Alert` 或只读 `Descriptions`/`Table`。
-- 路由同步弹窗在窄屏保留居中 `Modal`、差异摘要与手工修改/不自动刷新警告，隐藏完整 diff 表。
+- 路由同步弹窗在窄屏保留居中 `Modal`、来源 host 与层数量、差异摘要、遍历节点总数和手工修改/不自动刷新警告，隐藏完整 diff 表、导入树明细与逐类统计。
 - 保留订阅 URL 复制、二维码、刷新、启停等轻操作。
 - 不写自研响应式 CSS；只用 AntD 断点与组件属性。
 
@@ -284,7 +287,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 ## 测试
 
-- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、路由 INI 同步（可用性/加载/diff/无变化/确认替换/错误/窄屏隐藏完整 diff/列表入口）、订阅复制、配置验证页成功/失败/未运行/provider 模式、Profile Base 的 DNS/GeoIP 页面与保存、Raw 同步、`BASE_MANAGED_DNS` 422 展示、Raw 与结构化只读互锁、顶层 DNS/GeoIP 配置页（入口导航、默认子 Tab、保存与恢复默认、422、无 Profile 空态、切换 Profile 与未保存守卫、窄屏隐藏）、入口导航、移动端隐藏编辑器。
+- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、路由 INI 同步（可用性/加载/diff/无变化遍历文案/来源 host 与层数量/导入树统计与可展开层级/镜像缓存提示/确认替换/错误/窄屏隐藏完整 diff 与树明细/列表入口）、导入树统计与镜像判定工具函数、订阅复制、配置验证页成功/失败/未运行/provider 模式、Profile Base 的 DNS/GeoIP 页面与保存、Raw 同步、`BASE_MANAGED_DNS` 422 展示、Raw 与结构化只读互锁、顶层 DNS/GeoIP 配置页（入口导航、默认子 Tab、保存与恢复默认、422、无 Profile 空态、切换 Profile 与未保存守卫、窄屏隐藏）、入口导航、移动端隐藏编辑器。
 - Playwright 冒烟（`web/e2e/profile-base.spec.ts`、`web/e2e/profile-base-pages.spec.ts`）在真实 Chromium 中覆盖 Profile Base 的 DNS/GeoIP 保存、CodeMirror Raw 同步与受管 DNS 422，以及顶层 DNS/GeoIP 页面的侧栏入口、默认子 Tab、DNS/GeoIP 保存、Raw 受管 DNS 422、切换 Profile 确认、无 Profile 空态与窄屏隐藏；Base API、真实生成与 `mihomo -t` 链路由 Go 集成测试与本地真实 server 验证覆盖。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
 - 静态约束检查：无自研 CSS 文件、无内联样式、无 `Drawer`、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。

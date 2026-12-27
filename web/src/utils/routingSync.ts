@@ -1,4 +1,79 @@
-import type { Routing } from '../api/types'
+import type { ImportTree, Routing, Settings } from '../api/types'
+
+/** ImportTreeStats 是一次同步重新遍历的导入树统计。 */
+export interface ImportTreeStats {
+  /** 整棵树（含根 entry）的节点总数。 */
+  total: number
+  entry: number
+  layer: number
+  fragment: number
+  document: number
+  /** source 为 url、需要从上游重新拉取的引用节点数。 */
+  fetched: number
+}
+
+const emptyImportTreeStats: ImportTreeStats = {
+  total: 0,
+  entry: 0,
+  layer: 0,
+  fragment: 0,
+  document: 0,
+  fetched: 0,
+}
+
+/** summarizeImportTree 递归统计 ImportTree 的节点类型与远程拉取引用数。 */
+export function summarizeImportTree(tree: ImportTree | undefined): ImportTreeStats {
+  const stats: ImportTreeStats = { ...emptyImportTreeStats }
+  if (!tree) {
+    return stats
+  }
+  const visit = (node: ImportTree) => {
+    stats.total += 1
+    switch (node.kind) {
+      case 'entry':
+        stats.entry += 1
+        break
+      case 'layer':
+        stats.layer += 1
+        break
+      case 'fragment':
+        stats.fragment += 1
+        break
+      case 'document':
+      default:
+        stats.document += 1
+        break
+    }
+    if (node.source === 'url') {
+      stats.fetched += 1
+    }
+    for (const child of node.children ?? []) {
+      visit(child)
+    }
+  }
+  visit(tree)
+  return stats
+}
+
+/** treeTraversalHeadline 生成本次同步无变化时的明确遍历说明。 */
+export function treeTraversalHeadline(stats: ImportTreeStats): string {
+  if (stats.total <= 0) {
+    return '已重新遍历导入树，上游内容与当前 routing 一致'
+  }
+  return `已重新遍历 ${stats.total} 个导入节点，上游内容与当前 routing 一致`
+}
+
+/**
+ * mirrorMayCacheUpdates 判断当前设置是否启用了 GitHub 镜像。前缀为空时功能
+ * 关闭；范围缺失按内置默认启用，显式空数组表示全部不替换。
+ */
+export function mirrorMayCacheUpdates(settings: Settings | undefined): boolean {
+  if (!settings?.github_mirror_prefix) {
+    return false
+  }
+  const targets = settings.github_mirror_targets
+  return targets === undefined || targets.length > 0
+}
 
 /** syncUnavailableReason 返回同步入口不可用或可用时的中文说明。 */
 export function syncUnavailableReason(routing: Routing): string {

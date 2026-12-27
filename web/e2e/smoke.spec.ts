@@ -305,6 +305,36 @@ test('路由列表同步 INI：自动打开居中 Modal、展示 diff 并确认�
       source: 'url',
       hash: 'abc123',
       items: 4,
+      children: [
+        {
+          ref: 'https://raw.githubusercontent.com/o/r/main/child.ini',
+          kind: 'document',
+          source: 'url',
+          hash: 'doc123',
+          items: 2,
+        },
+        {
+          ref: 'https://raw.githubusercontent.com/o/r/main/layers/base.ini',
+          kind: 'layer',
+          source: 'url',
+          hash: 'layer123',
+          items: 1,
+        },
+        {
+          ref: 'https://raw.githubusercontent.com/o/r/main/fragments/groups.txt',
+          kind: 'fragment',
+          source: 'url',
+          hash: 'fragment123',
+          items: 2,
+        },
+        {
+          ref: 'https://raw.githubusercontent.com/o/r/main/native.yaml',
+          kind: 'document',
+          source: 'url',
+          hash: 'yaml123',
+          items: 1,
+        },
+      ],
     },
     report: { groups: 4, rulesets: 1, rules: 1, unsupported: [], diagnostics: [] },
     diff: {
@@ -370,6 +400,19 @@ test('路由列表同步 INI：自动打开居中 Modal、展示 diff 并确认�
   await expect(dialog.getByText('重新导入会整体替换现有 routing')).toBeVisible()
   await expect(dialog.getByText(/所有手工修改都会被导入结果替换/)).toBeVisible()
   await expect(dialog.getByText('替换后不会自动刷新 Profile 当前配置')).toBeVisible()
+  await expect(dialog.getByText('来源入口')).toBeVisible()
+  await expect(dialog.getByText('raw.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('URL 层数量')).toBeVisible()
+  await expect(dialog.getByText('1 层')).toBeVisible()
+  await expect(dialog.getByText('gist.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('本次重新遍历的导入树')).toBeVisible()
+  await expect(dialog.getByText('节点总数 5')).toBeVisible()
+  await expect(dialog.getByText('入口 1')).toBeVisible()
+  await expect(dialog.getByText('层 1')).toBeVisible()
+  await expect(dialog.getByText('片段 1')).toBeVisible()
+  await expect(dialog.getByText('文档 2')).toBeVisible()
+  await expect(dialog.getByText('URL 拉取 5')).toBeVisible()
+  await expect(dialog.getByText('查看导入层级（5 个节点）')).toBeVisible()
   await expect(dialog.getByText('NewGroup')).toBeVisible()
   await expect(dialog.getByText('INI015')).toBeVisible()
 
@@ -384,4 +427,189 @@ test('路由列表同步 INI：自动打开居中 Modal、展示 diff 并确认�
   await expect(page.getByText('已从 INI 来源同步并整体替换 routing')).toBeVisible()
   await expect(dialog).toBeHidden()
   await expect(page.getByText('组 4')).toBeVisible()
+})
+
+/** syncTraversalRouting 返回可同步路由详情与带子节点的导入树夹具。 */
+function syncTraversalFixture() {
+  const routing = {
+    id: 'rt-sync',
+    name: '同步路由',
+    model: 'version: 1\ngroups:\n  - name: OldGroup\n    type: select\n    members:\n      - ref: DIRECT\n',
+    counts: { groups: 2, rulesets: 1, rules: 2 },
+    refreshable: true,
+    import_source: {
+      refreshable: true,
+      entry: 'raw.githubusercontent.com',
+      urls: ['gist.githubusercontent.com'],
+      layers: [],
+    },
+    groups: [
+      { name: '🚀 节点选择', type: 'select', members: [{ kind: 'all', value: 'true' }] },
+      { name: 'OldGroup', type: 'select', members: [{ kind: 'ref', value: 'DIRECT' }] },
+    ],
+    rulesets: [],
+    rules: ['MATCH,🚀 节点选择'],
+    compile_options: { enable_rules: true, overwrite_base_rules: true },
+  }
+  const tree = {
+    ref: 'https://raw.githubusercontent.com/o/r/main/main.ini',
+    kind: 'entry',
+    source: 'url',
+    hash: 'root-hash',
+    items: 6,
+    children: [
+      {
+        ref: 'https://raw.githubusercontent.com/o/r/main/child.ini',
+        kind: 'document',
+        source: 'url',
+        hash: 'doc-hash',
+        items: 2,
+      },
+      {
+        ref: 'https://raw.githubusercontent.com/o/r/main/layers/base.ini',
+        kind: 'layer',
+        source: 'url',
+        hash: 'layer-hash',
+        items: 1,
+      },
+      {
+        ref: 'https://raw.githubusercontent.com/o/r/main/fragments/groups.txt',
+        kind: 'fragment',
+        source: 'url',
+        hash: 'fragment-hash',
+        items: 2,
+      },
+      {
+        ref: 'https://raw.githubusercontent.com/o/r/main/native.yaml',
+        kind: 'document',
+        source: 'url',
+        hash: 'yaml-hash',
+        items: 1,
+      },
+    ],
+  }
+  const routingBlock = {
+    model: routing.model,
+    counts: routing.counts,
+    groups: routing.groups,
+    rulesets: [],
+    rules: [{ rule: 'MATCH,🚀 节点选择', type: 'MATCH' }],
+  }
+  return { routing, tree, routingBlock }
+}
+
+test('路由同步无变化：显示遍历节点数、镜像缓存提示与可展开导入树', async ({ page }) => {
+  const { routing, tree, routingBlock } = syncTraversalFixture()
+  const zero = { added: 0, removed: 0, modified: 0, reordered: false }
+  await mockApi(page, {
+    ...defaultApi,
+    '/api/routings/rt-sync': { body: routing },
+    'POST /api/routings/rt-sync/refresh': {
+      body: {
+        import_id: 'imp-e2e-same',
+        routing: routingBlock,
+        tree,
+        report: { tree, groups: 2, rulesets: 1, rules: 1, unsupported: [], diagnostics: [] },
+        diff: {
+          target_routing_id: 'rt-sync',
+          changed: false,
+          summary: {
+            groups: zero,
+            rulesets: zero,
+            rules: zero,
+            compile_options: zero,
+            node_ops: zero,
+            total: zero,
+          },
+          changes: [],
+        },
+        diagnostics: [],
+      },
+    },
+    '/api/settings': {
+      body: {
+        public_base_url: 'https://sub.example.com',
+        github_mirror_prefix: 'https://ghproxy.example/',
+        github_mirror_targets: ['raw.githubusercontent.com'],
+      },
+    },
+  })
+
+  await page.goto('/routing/rt-sync?sync=1')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expectHorizontallyCentered(page, dialog)
+  await expect(
+    dialog.getByText('已重新遍历 5 个导入节点，上游内容与当前 routing 一致'),
+  ).toBeVisible()
+  await expect(dialog.getByText('已启用 GitHub 镜像，镜像缓存可能延迟上游更新')).toBeVisible()
+  await expect(dialog.getByText(/Cache-Control: no-cache/)).toBeVisible()
+  await expect(dialog.getByText('来源入口')).toBeVisible()
+  await expect(dialog.getByText('raw.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('1 层')).toBeVisible()
+  await expect(dialog.getByText('gist.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('本次重新遍历的导入树')).toBeVisible()
+  await expect(dialog.getByText('节点总数 5')).toBeVisible()
+  await expect(dialog.getByText('入口 1')).toBeVisible()
+  await expect(dialog.getByText('层 1')).toBeVisible()
+  await expect(dialog.getByText('片段 1')).toBeVisible()
+  await expect(dialog.getByText('文档 2')).toBeVisible()
+  await expect(dialog.getByText('URL 拉取 5')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '确认整体替换' })).toHaveCount(0)
+
+  await dialog.getByText('查看导入层级（5 个节点）').click()
+  await expect(
+    dialog.getByText('https://raw.githubusercontent.com/o/r/main/child.ini'),
+  ).toBeVisible()
+})
+
+test('窄屏路由同步：保留差异摘要与遍历节点数，隐藏导入树明细与完整 diff', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { routing, tree, routingBlock } = syncTraversalFixture()
+  await mockApi(page, {
+    ...defaultApi,
+    '/api/routings/rt-sync': { body: routing },
+    'POST /api/routings/rt-sync/refresh': {
+      body: {
+        import_id: 'imp-e2e-mobile',
+        routing: { ...routingBlock, counts: { groups: 4, rulesets: 1, rules: 1 } },
+        tree,
+        report: { tree, groups: 4, rulesets: 1, rules: 1, unsupported: [], diagnostics: [] },
+        diff: {
+          target_routing_id: 'rt-sync',
+          changed: true,
+          summary: {
+            groups: { added: 2, removed: 2, modified: 0, reordered: false },
+            rulesets: { added: 0, removed: 0, modified: 0, reordered: false },
+            rules: { added: 0, removed: 0, modified: 0, reordered: false },
+            compile_options: { added: 0, removed: 0, modified: 0, reordered: false },
+            node_ops: { added: 0, removed: 0, modified: 0, reordered: false },
+            total: { added: 2, removed: 2, modified: 0, reordered: false },
+          },
+          changes: [
+            { kind: 'groups', op: 'add', name: 'NewGroup' },
+            { kind: 'groups', op: 'remove', name: 'OldGroup' },
+          ],
+        },
+        diagnostics: [],
+      },
+    },
+  })
+
+  await page.goto('/routing/rt-sync?sync=1')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('窄屏不展示完整差异表', { exact: false })).toBeVisible()
+  await expect(dialog.getByText(/差异摘要：新增 2，删除 2/)).toBeVisible()
+  await expect(
+    dialog.getByText(/本次重新遍历 5 个导入节点（入口 1、层 1、片段 1、文档 2）/),
+  ).toBeVisible()
+  await expect(dialog.getByText('来源入口')).toBeVisible()
+  await expect(dialog.getByText('1 层')).toBeVisible()
+  await expect(dialog.getByText('gist.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('本次重新遍历的导入树')).toHaveCount(0)
+  await expect(dialog.getByText('节点总数 5')).toHaveCount(0)
+  await expect(dialog.getByText(/查看导入层级/)).toHaveCount(0)
+  await expect(dialog.getByText('变更前')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: '确认整体替换' })).toBeVisible()
 })
