@@ -24,9 +24,13 @@ interface ProfileBaseEditorProps {
   onBaseSaved: (rawBase: string) => void
   /** DNS/GeoIP 表单有未保存修改时通知父级，用于阻断顶部保存与离开保护。 */
   onBaseFormDirtyChange: (dirty: boolean) => void
+  /** 打开时默认展示的子页；顶层 DNS / GeoIP 配置页用它直达对应子 Tab。 */
+  initialTab?: BaseSubTab
+  /** DNS/GeoIP 表单或 Raw 有未保存修改时通知父级，用于离开与切换 Profile 保护。 */
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-type BaseSubTab = 'dns' | 'geoip' | 'raw'
+export type BaseSubTab = 'dns' | 'geoip' | 'raw'
 
 /**
  * Profile Base 编辑器：DNS / GeoIP / Raw 三个子页。
@@ -39,23 +43,31 @@ export function ProfileBaseEditor({
   onRawBaseChange,
   onBaseSaved,
   onBaseFormDirtyChange,
+  initialTab = 'dns',
+  onDirtyChange,
 }: ProfileBaseEditorProps) {
   const baseQuery = useProfileBase(profileId)
-  const [activeTab, setActiveTab] = useState<BaseSubTab>('dns')
+  const [activeTab, setActiveTab] = useState<BaseSubTab>(initialTab)
   const [dnsDirty, setDnsDirty] = useState(false)
   const [geoipDirty, setGeoipDirty] = useState(false)
   const baseFormDirty = dnsDirty || geoipDirty
   const rawDirty = baseQuery.data !== undefined && rawBase !== baseQuery.data.base
+  const dirty = baseFormDirty || rawDirty
 
   useEffect(() => {
     onBaseFormDirtyChange(baseFormDirty)
   }, [baseFormDirty, onBaseFormDirtyChange])
 
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+
   useEffect(
     () => () => {
       onBaseFormDirtyChange(false)
+      onDirtyChange?.(false)
     },
-    [onBaseFormDirtyChange],
+    [onBaseFormDirtyChange, onDirtyChange],
   )
 
   const handleSaved = (view: ProfileBaseView) => {
@@ -163,7 +175,7 @@ export function ProfileBaseEditor({
                     type="warning"
                     showIcon
                     title="Raw 有未保存修改"
-                    description="Raw 修改通过顶部“保存”写入 Profile；保存前 DNS/GeoIP 子页保持只读，避免覆盖未保存的 YAML。"
+                    description="Raw 修改通过“保存 Raw”（或 Profile 编辑器顶部“保存”）写入 Profile；保存前 DNS/GeoIP 子页保持只读，避免覆盖未保存的 YAML。"
                     action={
                       <Button size="small" onClick={discardRaw}>
                         放弃 Raw 修改
@@ -187,7 +199,7 @@ export function ProfileBaseEditor({
                 <Flex wrap gap="small" align="center">
                   <Popconfirm
                     title="清空 Base 覆盖？"
-                    description="将删除当前 Base YAML 覆盖并恢复内置模板默认；仍需点击顶部“保存”写入。"
+                    description="将删除当前 Base YAML 覆盖并恢复内置模板默认；仍需点击“保存 Raw”（或 Profile 编辑器顶部“保存”）写入。"
                     okText="清空"
                     cancelText="取消"
                     disabled={baseFormDirty || rawBase === ''}
@@ -203,7 +215,7 @@ export function ProfileBaseEditor({
                     </Button>
                   </Popconfirm>
                   <Typography.Text type="secondary">
-                    修改后点击页面顶部“保存”写入 Raw 与 Profile 字段。
+                    修改后点击“保存 Raw”（或 Profile 编辑器顶部“保存”）写入 Raw 与 Profile 字段。
                   </Typography.Text>
                 </Flex>
               </Flex>

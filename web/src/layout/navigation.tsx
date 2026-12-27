@@ -4,11 +4,14 @@ import type { BreadcrumbProps, MenuProps } from 'antd'
 import {
   CloudServerOutlined,
   DashboardOutlined,
+  EnvironmentOutlined,
+  GlobalOutlined,
   LinkOutlined,
   NodeIndexOutlined,
   ProfileOutlined,
   SettingOutlined,
 } from '@ant-design/icons'
+import { profileBasePageMeta } from '../utils/profileBasePages'
 
 interface PrimaryNavItem {
   key: string
@@ -22,6 +25,8 @@ export const primaryNav: PrimaryNavItem[] = [
   { key: '/sources', label: '源管理', icon: <CloudServerOutlined /> },
   { key: '/routing', label: '路由', icon: <NodeIndexOutlined /> },
   { key: '/profiles', label: 'Profiles', icon: <ProfileOutlined /> },
+  { key: '/dns', label: profileBasePageMeta.dns.title, icon: <GlobalOutlined /> },
+  { key: '/geoip', label: profileBasePageMeta.geoip.title, icon: <EnvironmentOutlined /> },
   { key: '/subscriptions', label: '订阅', icon: <LinkOutlined /> },
   { key: '/settings', label: '设置', icon: <SettingOutlined /> },
 ]
@@ -95,6 +100,12 @@ export function breadcrumbItems(pathname: string): BreadcrumbProps['items'] {
   }
   if (pathname.startsWith('/profiles/')) {
     return [overviewCrumb, linkedCrumb('Profiles', '/profiles'), { title: 'Profile 编辑器' }]
+  }
+  if (pathname === '/dns') {
+    return [overviewCrumb, { title: profileBasePageMeta.dns.title }]
+  }
+  if (pathname === '/geoip') {
+    return [overviewCrumb, { title: profileBasePageMeta.geoip.title }]
   }
   if (pathname === '/subscriptions') {
     return [overviewCrumb, { title: '订阅' }]

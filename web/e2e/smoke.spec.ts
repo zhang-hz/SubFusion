@@ -96,7 +96,16 @@ test('已登录时渲染 AntD 壳、一级导航与源空态', async ({ page }) 
   await mockApi(page, defaultApi)
   await page.goto('/')
   await expect(page.getByRole('heading', { name: '概览' })).toBeVisible()
-  for (const label of ['概览', '源管理', '路由', 'Profiles', '订阅', '设置']) {
+  for (const label of [
+    '概览',
+    '源管理',
+    '路由',
+    'Profiles',
+    'DNS 配置',
+    'GeoIP 配置',
+    '订阅',
+    '设置',
+  ]) {
     await expect(page.getByRole('menuitem', { name: new RegExp(label) })).toBeVisible()
   }
   await page.getByRole('menuitem', { name: /源管理/ }).click()

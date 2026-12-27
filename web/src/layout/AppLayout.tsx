@@ -26,6 +26,7 @@ import { useLogout } from '../api/auth'
 import { useProfiles } from '../api/profiles'
 import { useAppStore } from '../store/app'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { confirmProfileSwitch } from '../hooks/useProfileSwitchGuard'
 import { errorMessage } from '../utils/errors'
 import { PasswordModal } from './PasswordModal'
 import { breadcrumbItems, menuItems, selectedNavKey } from './navigation'
@@ -59,7 +60,12 @@ function ProfileSelect() {
       value={currentProfileId ?? undefined}
       options={options}
       onChange={(value: string) => {
-        setCurrentProfileId(value)
+        void (async () => {
+          if (!(await confirmProfileSwitch(value))) {
+            return
+          }
+          setCurrentProfileId(value)
+        })()
       }}
       notFoundContent={
         profiles.isError

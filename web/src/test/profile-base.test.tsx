@@ -27,99 +27,13 @@ vi.mock('../components/CodeEditor', () => ({
 }))
 
 import { ProfileEditorPage } from '../pages/ProfileEditorPage'
-import { installApiMock, type ApiMockRoute } from './apiMock'
+import {
+  GEOX_DEFAULTS,
+  baseView,
+  mockRoutes,
+  profile,
+} from './profileBaseFixtures'
 import { renderRoute } from './render'
-
-const GEOX_DEFAULTS = {
-  geoip: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat',
-  geosite: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
-  mmdb: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
-  asn: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb',
-}
-
-const DNS_DEFAULTS = {
-  enable: true,
-  listen: '',
-  ipv6: false,
-  'enhanced-mode': 'fake-ip' as const,
-  'fake-ip-range': '198.18.0.1/16',
-  'fake-ip-filter': ['+.lan', '*.local'],
-  'use-hosts': true,
-  'respect-rules': false,
-  'default-nameserver': ['223.5.5.5', '119.29.29.29'],
-  nameserver: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
-  fallback: [] as string[],
-  'fallback-filter': { geoip: true, 'geoip-code': 'CN', ipcidr: [] as string[], domain: [] as string[] },
-  'nameserver-policy': {} as Record<string, string[]>,
-}
-
-const GEOIP_DEFAULTS = {
-  'geodata-mode': false,
-  'geodata-loader': 'memconservative',
-  'geo-auto-update': false,
-  'geo-update-interval': 24,
-  'geox-url': GEOX_DEFAULTS,
-}
-
-interface BaseViewOverrides {
-  base?: string
-  dnsOverrides?: Record<string, unknown>
-  geoOverrides?: Record<string, unknown>
-  ignoredManaged?: string[]
-}
-
-function baseView(overrides: BaseViewOverrides = {}) {
-  const dnsOverrides = overrides.dnsOverrides ?? {}
-  const geoOverrides = overrides.geoOverrides ?? {}
-  return {
-    profile_id: 'router',
-    base: overrides.base ?? 'mixed-port: 7891\nalpha-section:\n  keep: true\n',
-    dns: {
-      effective: { ...DNS_DEFAULTS, ...dnsOverrides },
-      overrides: dnsOverrides,
-      defaults: DNS_DEFAULTS,
-    },
-    geoip: {
-      effective: { ...GEOIP_DEFAULTS, ...geoOverrides },
-      overrides: geoOverrides,
-      defaults: GEOIP_DEFAULTS,
-    },
-    managed_dns: {
-      keys: ['dns.proxy-server-nameserver', 'dns.proxy-server-nameserver-policy'],
-      ignored: overrides.ignoredManaged ?? [],
-    },
-  }
-}
-
-function profile(base: string) {
-  return {
-    id: 'router',
-    name: 'Router',
-    enabled: true,
-    source_ids: ['vpn1'],
-    routing_id: 'rt',
-    base,
-    output: { mode: 'inline' },
-    subscription_url: 'https://sub.example.test/sub/router.yaml',
-    current: {
-      generation: 'g-current',
-      status: 'published',
-      stale: false,
-      updated_at: '2026-01-02T03:04:05Z',
-    },
-  }
-}
-
-function mockRoutes(view: ReturnType<typeof baseView>, extra: ApiMockRoute[] = []) {
-  return installApiMock([
-    { match: '/api/profiles/router', body: profile(view.base) },
-    { match: '/api/profiles/router/base', body: view },
-    { match: '/api/sources', body: [] },
-    { match: '/api/routings', body: [] },
-    { match: '/api/rulesets/pending', body: { items: [] } },
-    ...extra,
-  ])
-}
 
 async function openBase(user: ReturnType<typeof userEvent.setup>) {
   renderRoute(<ProfileEditorPage />, { path: '/profiles/:id', route: '/profiles/router' })

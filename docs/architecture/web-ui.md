@@ -24,7 +24,7 @@ UI 的硬约束：
 ```text
 Layout
 ├── Sider
-│   └── Menu：概览 / 源管理 / 路由 / Profiles / 订阅 / 设置
+│   └── Menu：概览 / 源管理 / 路由 / Profiles / DNS 配置 / GeoIP 配置 / 订阅 / 设置
 └── Layout
     ├── Header
     │   ├── 产品名（Typography.Text）
@@ -37,6 +37,7 @@ Layout
 ```
 
 - 一级导航固定；Profile 是全局上下文，通过顶部 `Select` 切换。
+- `DNS 配置`、`GeoIP 配置` 是顶层入口，作用于当前 Profile 的 Base；与 Profile 编辑器的 Base 子页复用同一编辑器。
 - 不做全局状态条；源/校验/规则集状态在概览与对应页面展示。
 - 深色切换只切 `darkAlgorithm`，不调整 AntD token 或自定义颜色。
 - 登录页同样只使用 AntD `Layout`、`Card`、`Form`、`Alert`。
@@ -56,6 +57,8 @@ Layout
 | `/profiles/:id` | Profile 编辑器 | Splitter / Tabs / Form / Table / Select / Switch / CodeMirror |
 | `/profiles/:id/preview` | 合并预览 | Tabs / Table / Alert / Descriptions / CodeMirror |
 | `/profiles/:id/validate` | 配置验证 | Steps / Descriptions / Table / Alert / Collapse / Button |
+| `/dns` | DNS 配置（当前 Profile） | Card / Tag / Alert / Empty / Tabs / Form / Select / Switch / Collapse / CodeMirror |
+| `/geoip` | GeoIP 配置（当前 Profile） | Card / Tag / Alert / Empty / Tabs / Form / Select / InputNumber / CodeMirror |
 | `/subscriptions` | 订阅 | List / Card / QRCode / Typography.Text copyable / Badge / Button |
 | `/settings` | 设置 | Card / Form / Input / Switch / Alert |
 
@@ -151,7 +154,7 @@ Layout
 
 - **Sources**：`Table rowSelection` 选择源；上移/下移调整顺序。顺序决定节点顺序、DNS policy 顺序与 `!!GROUPID`。源参数不在 profile 覆盖。
 - **Routing**：`Select` 选择 routing；展示组/规则集/规则计数；跳转编辑。
-- **Base**：子 `Tabs` DNS / GeoIP / Raw。顶部 `Alert` 明确 `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，DNS 页不提供编辑，Raw 也不能覆盖。
+- **Base**：子 `Tabs` DNS / GeoIP / Raw；同一编辑器在顶层 DNS / GeoIP 配置页复用，默认子 Tab 由入口决定。顶部 `Alert` 明确 `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，DNS 页不提供编辑，Raw 也不能覆盖。
   - **DNS**：AntD `Form`/`Switch`/`Select mode="tags"`/`Form.List`/`Collapse` 编辑 `enable`、`listen`、`ipv6`、`enhanced-mode`、`fake-ip-range`、`fake-ip-filter`、`use-hosts`、`respect-rules`、`default-nameserver`、`nameserver`、`fallback`、可展开的 `fallback-filter` 与可增删行的 `nameserver-policy`；`恢复模板默认` 清空覆盖。保存只提交与当前有效值不同的字段，回退默认时发送 `null`。
   - **GeoIP**：`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval` 与 `geox-url` 四个 URL；表单展示 Base 覆盖值，placeholder 展示 mihomo 默认值/“留空使用内核默认”，`恢复内核默认` 清除全部覆盖并发送 `null`。
   - **Raw**：完整 YAML CodeMirror，保留其他段与未知字段；含受管 DNS 的保存展示后端 422 `BASE_MANAGED_DNS`，不静默丢弃文本。Raw 有未保存修改时 DNS/GeoIP 子页只读（可放弃 Raw 修改）；DNS/GeoIP 有未保存修改时 Raw 只读且顶部保存被阻断，避免互相覆盖。结构化保存成功后同步草稿 `base` 与 Raw 页；Raw 保存成功后重新拉取 Base 视图。
@@ -164,6 +167,16 @@ Layout
 - 顶部 `Alert`/`Badge` 显示预览是否过期、校验是否通过、generation/stale。
 - 内容用只读 CodeMirror 或 `Descriptions` 摘要。
 - 表单改动只标记“预览已过期”；完整生成由显式“刷新预览”或保存触发，避免每次按键都拉取上游与校验。
+
+## 顶层 DNS / GeoIP 配置页
+
+顶层入口“DNS 配置”（`/dns`）与“GeoIP 配置”（`/geoip`）位于 Profiles 与订阅之间，导航、面包屑与页面标题使用同一文案。两者不持有独立数据：编辑对象是顶部 Profile Select 当前选中的 Profile 的 Base；卡片头部展示“当前 Profile：<名称>”，归属 `Alert` 说明这些配置归属于当前 Profile、保存在其 Base 中。
+
+- 无 Profile、未选择 Profile 或选中的 Profile 已不存在时，展示 `Empty` 与“去 Profiles”按钮，不请求 Base、不伪造配置。
+- 桌面端复用 `ProfileBaseEditor`：DNS 配置默认打开 DNS 子 Tab，GeoIP 配置默认打开 GeoIP 子 Tab，Raw 仍可编辑。结构化保存、恢复默认、422 `BASE_MANAGED_DNS` 与 Raw/结构化只读互锁沿用 Profile 编辑器的同一实现与 `PATCH /api/profiles/:id/base`。
+- Raw 是 Profile 的完整 base 覆盖，由页面“保存 Raw”通过 `PATCH /api/profiles/:id` 提交；保存失败（含受管 DNS 422）展示真实错误并保留 Raw 文本。
+- 切换顶部 Profile 时按新 Profile 重新加载 Base 与 Raw 草稿；存在未保存修改时先弹确认，取消则保持当前 Profile，确认后丢弃草稿并加载新 Profile。离开页面继续由 `useUnsavedGuard` 拦截确认。页面提供返回 Profiles、返回 Profile 编辑与打开预览入口。
+- 窄屏隐藏编辑器并展示 `Alert`，不请求 Base；仅保留当前 Profile 归属与跳转入口。
 
 ## 预览页
 
@@ -257,7 +270,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 ## 移动端
 
 - `Grid.useBreakpoint` 判断窄屏。
-- 窄屏隐藏路由、Base、导入向导、预览编辑等复杂编辑器，展示 `Alert` 或只读 `Descriptions`/`Table`。
+- 窄屏隐藏路由、Base（含顶层 DNS / GeoIP 配置页）、导入向导、预览编辑等复杂编辑器，展示 `Alert` 或只读 `Descriptions`/`Table`。
 - 路由同步弹窗在窄屏保留居中 `Modal`、差异摘要与手工修改/不自动刷新警告，隐藏完整 diff 表。
 - 保留订阅 URL 复制、二维码、刷新、启停等轻操作。
 - 不写自研响应式 CSS；只用 AntD 断点与组件属性。
@@ -271,7 +284,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 ## 测试
 
-- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、路由 INI 同步（可用性/加载/diff/无变化/确认替换/错误/窄屏隐藏完整 diff/列表入口）、订阅复制、配置验证页成功/失败/未运行/provider 模式、Profile Base 的 DNS/GeoIP 页面与保存、Raw 同步、`BASE_MANAGED_DNS` 422 展示、Raw 与结构化只读互锁、入口导航、移动端隐藏编辑器。
-- Playwright 冒烟（`web/e2e/profile-base.spec.ts`）在真实 Chromium 中覆盖 Profile Base 的 DNS/GeoIP 保存、CodeMirror Raw 同步与受管 DNS 422 展示；Base API、真实生成与 `mihomo -t` 链路由 Go 集成测试与本地真实 server 验证覆盖。
+- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、路由 INI 同步（可用性/加载/diff/无变化/确认替换/错误/窄屏隐藏完整 diff/列表入口）、订阅复制、配置验证页成功/失败/未运行/provider 模式、Profile Base 的 DNS/GeoIP 页面与保存、Raw 同步、`BASE_MANAGED_DNS` 422 展示、Raw 与结构化只读互锁、顶层 DNS/GeoIP 配置页（入口导航、默认子 Tab、保存与恢复默认、422、无 Profile 空态、切换 Profile 与未保存守卫、窄屏隐藏）、入口导航、移动端隐藏编辑器。
+- Playwright 冒烟（`web/e2e/profile-base.spec.ts`、`web/e2e/profile-base-pages.spec.ts`）在真实 Chromium 中覆盖 Profile Base 的 DNS/GeoIP 保存、CodeMirror Raw 同步与受管 DNS 422，以及顶层 DNS/GeoIP 页面的侧栏入口、默认子 Tab、DNS/GeoIP 保存、Raw 受管 DNS 422、切换 Profile 确认、无 Profile 空态与窄屏隐藏；Base API、真实生成与 `mihomo -t` 链路由 Go 集成测试与本地真实 server 验证覆盖。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
 - 静态约束检查：无自研 CSS 文件、无内联样式、无 `Drawer`、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。

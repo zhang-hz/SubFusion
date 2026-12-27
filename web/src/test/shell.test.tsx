@@ -50,7 +50,16 @@ describe('管理台外壳', () => {
     renderApp(appRoutes, { route: '/' })
 
     expect(await screen.findByRole('heading', { name: '概览' })).toBeInTheDocument()
-    for (const label of ['概览', '源管理', '路由', 'Profiles', '订阅', '设置']) {
+    for (const label of [
+      '概览',
+      '源管理',
+      '路由',
+      'Profiles',
+      'DNS 配置',
+      'GeoIP 配置',
+      '订阅',
+      '设置',
+    ]) {
       expect(screen.getByRole('menuitem', { name: new RegExp(label) })).toBeInTheDocument()
     }
     expect(screen.getByText('SubFusion')).toBeInTheDocument()

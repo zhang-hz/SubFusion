@@ -36,7 +36,7 @@ import { usePendingRulesets } from '../api/rulesets'
 import { useProfile, usePreviewProfile, useUpdateProfile } from '../api/profiles'
 import { useRoutings } from '../api/routings'
 import { useSources } from '../api/sources'
-import type { PreviewResult, Profile, ProfileInput, SourceSummary } from '../api/types'
+import type { PreviewResult, Profile, SourceSummary } from '../api/types'
 import { CodeEditor } from '../components/CodeEditor'
 import { DiagnosticsTable, LoadingBlock } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
@@ -46,59 +46,16 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatDateTime } from '../utils/format'
 import {
+  profileDraftToInput,
+  profileToDraft,
+  type ProfileDraft,
+} from '../utils/profileDraft'
+import {
   outputModeLabel,
   profileStatusMeta,
   sourceFetchStateMeta,
   sourceKindMeta,
 } from '../utils/status'
-
-interface ProfileDraft {
-  name: string
-  enabled: boolean
-  sourceIds: string[]
-  routingId: string | null
-  outputMode: 'inline' | 'providers'
-  providerInterval?: number
-  providerHealthCheck: boolean
-  base: string
-}
-
-function toDraft(profile: Profile): ProfileDraft {
-  const output = profile.output as
-    | { mode?: string; provider?: { interval?: number; health_check?: boolean } }
-    | undefined
-  return {
-    name: profile.name ?? '',
-    enabled: profile.enabled ?? true,
-    sourceIds: profile.source_ids ?? [],
-    routingId: profile.routing_id ?? null,
-    outputMode: output?.mode === 'providers' ? 'providers' : 'inline',
-    providerInterval: output?.provider?.interval,
-    providerHealthCheck: output?.provider?.health_check ?? false,
-    base: profile.base ?? '',
-  }
-}
-
-function toProfileInput(draft: ProfileDraft): ProfileInput {
-  const input: ProfileInput = {
-    name: draft.name,
-    source_ids: draft.sourceIds,
-    routing_id: draft.routingId ?? '',
-    base: draft.base,
-    enabled: draft.enabled,
-    output: { mode: draft.outputMode },
-  }
-  if (draft.outputMode === 'providers') {
-    input.output = {
-      mode: 'providers',
-      provider: {
-        interval: draft.providerInterval,
-        health_check: draft.providerHealthCheck,
-      },
-    }
-  }
-  return input
-}
 
 interface DraftTabProps {
   draft: ProfileDraft
@@ -512,7 +469,7 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
   const isMobile = useIsMobile()
   const updateProfile = useUpdateProfile(profileId)
   const preview = usePreviewProfile(profileId)
-  const baseline = useMemo(() => toDraft(profile), [profile])
+  const baseline = useMemo(() => profileToDraft(profile), [profile])
   const [draft, setDraft] = useState<ProfileDraft>(() => baseline)
   const [baseFormDirty, setBaseFormDirty] = useState(false)
   const draftDirty = useMemo(
@@ -541,8 +498,8 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
       return
     }
     try {
-      const saved = await updateProfile.mutateAsync(toProfileInput(draft))
-      setDraft(toDraft(saved))
+      const saved = await updateProfile.mutateAsync(profileDraftToInput(draft))
+      setDraft(profileToDraft(saved))
       message.success('Profile 已保存')
     } catch {
       // 错误通过 Header 下方 ErrorAlert 展示。
@@ -559,7 +516,7 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
       return
     }
     try {
-      await preview.mutateAsync({ profile: toProfileInput(draft) })
+      await preview.mutateAsync({ profile: profileDraftToInput(draft) })
     } catch {
       // 错误通过预览面板外的 ErrorAlert 展示。
     }

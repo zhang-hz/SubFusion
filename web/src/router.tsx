@@ -4,6 +4,7 @@ import { RequireAuth } from './layout/RequireAuth'
 import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { OverviewPage } from './pages/OverviewPage'
+import { DnsConfigPage, GeoIPConfigPage } from './pages/ProfileBaseConfigPage'
 import { ProfileEditorPage } from './pages/ProfileEditorPage'
 import { ProfilePreviewPage } from './pages/ProfilePreviewPage'
 import { ProfileValidatePage } from './pages/ProfileValidatePage'
@@ -35,6 +36,8 @@ export const appRoutes: RouteObject[] = [
           { path: 'profiles/:id', element: <ProfileEditorPage /> },
           { path: 'profiles/:id/preview', element: <ProfilePreviewPage /> },
           { path: 'profiles/:id/validate', element: <ProfileValidatePage /> },
+          { path: 'dns', element: <DnsConfigPage /> },
+          { path: 'geoip', element: <GeoIPConfigPage /> },
           { path: 'subscriptions', element: <SubscriptionsPage /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: '*', element: <NotFoundPage /> },
