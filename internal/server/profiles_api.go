@@ -34,6 +34,39 @@ func (h *apiHandler) handleProfile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleProfileBase serves GET/PATCH /api/profiles/{id}/base. GET returns the
+// raw base plus effective DNS/GeoIP configuration; PATCH applies a structured
+// DNS/GeoIP update. System-generated proxy-server DNS fields are rejected.
+func (h *apiHandler) handleProfileBase(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	switch r.Method {
+	case http.MethodGet:
+		h.withSession(func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+			view, err := h.service.ProfileBase(r.Context(), id)
+			if err != nil {
+				h.writeFailure(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, view)
+		})(w, r)
+	case http.MethodPatch:
+		h.withCSRF(func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+			var patch app.ProfileBasePatch
+			if !h.decodeJSON(w, r, &patch, true) {
+				return
+			}
+			view, err := h.service.UpdateProfileBase(r.Context(), id, patch)
+			if err != nil {
+				h.writeFailure(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, view)
+		})(w, r)
+	default:
+		methodNotAllowed(w, http.MethodGet, http.MethodPatch)
+	}
+}
+
 // handleProfilePreview serves POST /api/profiles/{id}/preview. The body is
 // optional; a supplied draft profile subset overrides the stored definition.
 func (h *apiHandler) handleProfilePreview(w http.ResponseWriter, r *http.Request) {

@@ -143,7 +143,8 @@ BaseConfig 是最终配置中"非机场贡献段"的来源：
 
 - 内置默认模板提供可加载的 modern mihomo 基线。
 - Profile 的 `BaseYAML` 覆盖内置模板。
-- 常规 DNS、TUN、sniffer、ntp、tls、experimental、profile、geox-url、listeners、tunnels、sub-rules、hosts 由 BaseConfig 提供。
+- 常规 DNS、GeoIP 字段（`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url`）、TUN、sniffer、ntp、tls、experimental、profile、listeners、tunnels、sub-rules、hosts 由 BaseConfig 提供。
+- `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 由 `dnsfusion` 按源自动生成，不属于 BaseConfig；Base 中出现时 API 以 422 `BASE_MANAGED_DNS` 拒绝，生成阶段剥离并告警。
 - 机场配置只贡献节点、DNS 解析上下文与 hosts；机场的常规 DNS、TUN、sniffer 等不进入最终配置。
 
 合并优先级固定为 `Profile > Base 内置/覆盖 > 机场源`；逐段规则由 [配置融合流水线](fusion-pipeline.md) 定义。
@@ -201,7 +202,7 @@ ResolverScope 是"源 → 节点域名 → 解析器"的推导结果。
 | Origin | 推导来源：proxy-server-nameserver / 自身监听解引用 / nameserver-policy / nameserver |
 | Warnings | 无法推导、hosts 链异常、自引用等 |
 
-ResolverScope 只在生成期存在，写入最终 `proxy-server-nameserver-policy` 与 DNS 矩阵；不作为用户可编辑配置保存。DNS 冲突是跨源关系，冲突时整次生成失败。
+ResolverScope 只在生成期存在，写入最终 `proxy-server-nameserver-policy` 与 DNS 矩阵；不作为用户可编辑配置保存。生成的 policy 只由源解析器推导产生；Base 不能提供或覆盖 `proxy-server-nameserver` / policy。DNS 冲突是跨源关系，冲突时整次生成失败。
 
 ## 组、规则集与规则
 

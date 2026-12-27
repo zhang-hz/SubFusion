@@ -442,8 +442,11 @@ Content-Type 二选一：
 | `DELETE /api/profiles/:id` | 删除并清理当前配置/provider |
 | `POST /api/profiles/:id/preview` | 生成预览，不发布 |
 | `POST /api/profiles/:id/refresh` | 生成、校验、发布 |
+| `GET /api/profiles/:id/base` | 读取原始 Base 覆盖、有效 DNS/GeoIP 配置与默认值 |
+| `PATCH /api/profiles/:id/base` | 结构化更新 DNS/GeoIP；null 删除覆盖；422 `BASE_MANAGED_DNS` / `BASE_INVALID` |
 
 - profile 可停用；停用只影响生成类操作：`preview`、`refresh` 以及订阅/provider 请求返回 409 `PROFILE_DISABLED` 并带说明诊断，读取与编辑不受影响。
+- Profile 创建/更新（Raw `base`）、预览草稿与 Base PATCH 均不得包含 `dns.proxy-server-nameserver` 或 `dns.proxy-server-nameserver-policy`；出现时返回 422 `BASE_MANAGED_DNS`，提示这两个字段由系统按源自动生成。
 
 ### `POST /api/profiles/:id/preview`
 
@@ -525,6 +528,92 @@ Content-Type 二选一：
 - 停用 profile 的刷新返回 409 `PROFILE_DISABLED`。
 - 刷新失败仍返回 200 + diagnostics；有当前配置时保留并标记 stale，没有当前配置时订阅端点返回 503。
 - 上游超时作为诊断返回，不改变当前配置。
+
+### `GET /api/profiles/:id/base`
+
+返回 Profile Base 的原始覆盖与结构化有效视图：
+
+```json
+{
+  "profile_id": "router",
+  "base": "mixed-port: 7890\ndns:\n  nameserver: [...]\n",
+  "dns": {
+    "effective": {
+      "enable": true,
+      "listen": "",
+      "ipv6": false,
+      "enhanced-mode": "fake-ip",
+      "fake-ip-range": "198.18.0.1/16",
+      "fake-ip-filter": ["+.lan", "*.local"],
+      "use-hosts": true,
+      "respect-rules": false,
+      "default-nameserver": ["223.5.5.5", "119.29.29.29"],
+      "nameserver": ["https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"],
+      "fallback": [],
+      "fallback-filter": {"geoip": true, "geoip-code": "CN", "ipcidr": [], "domain": []},
+      "nameserver-policy": {}
+    },
+    "overrides": {"nameserver": ["https://dns.alidns.com/dns-query"]},
+    "defaults": { "...": "同 effective 字段全集，来自内置模板与 mihomo 默认值" }
+  },
+  "geoip": {
+    "effective": {
+      "geodata-mode": false,
+      "geodata-loader": "memconservative",
+      "geo-auto-update": false,
+      "geo-update-interval": 24,
+      "geox-url": {
+        "geoip": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
+        "geosite": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
+        "mmdb": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb",
+        "asn": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
+      }
+    },
+    "overrides": {},
+    "defaults": { "...": "mihomo v1.19.34 内核默认值" }
+  },
+  "managed_dns": {
+    "keys": ["dns.proxy-server-nameserver", "dns.proxy-server-nameserver-policy"],
+    "ignored": []
+  }
+}
+```
+
+- `effective` 是默认值被 Base 覆盖后的有效值；`overrides` 只含 Base 中显式出现的可编辑字段；`defaults` 为内置模板（DNS）或 mihomo 内核（GeoIP）默认值。
+- DNS 默认值来自内置模板，模板未定义的字段取 mihomo DNS 默认；GeoIP 默认值取 mihomo v1.19.34：`geodata-mode=false`（标准构建）、`geodata-loader=memconservative`、`geo-auto-update=false`、`geo-update-interval=24` 及上表四个 `geox-url`。
+- `dns.effective` / `dns.overrides` / `dns.defaults` 不包含 `proxy-server-nameserver` 与 `proxy-server-nameserver-policy`，不存在可编辑入口。历史 Base 中残留这两个字段时，`managed_dns.ignored` 列出它们，生成阶段忽略并告警。
+- 未知 DNS 字段与未知顶层段保留在 `base` 原文中，不出现在可编辑视图；PATCH 不会丢失它们。
+- 已存 Base YAML 非法，或可编辑字段类型/值非法时返回 422 `BASE_INVALID`，`details` 使用 `CFG_YAML`、`BASE_DNS_INVALID`、`BASE_GEOIP_INVALID`。
+
+### `PATCH /api/profiles/:id/base`
+
+请求只包含要修改的段/字段：
+
+```json
+{
+  "dns": {
+    "nameserver": ["https://doh.example.com/dns-query"],
+    "fake-ip-filter": ["+.lan", "*.local"],
+    "fallback-filter": {"geoip": false, "ipcidr": ["203.0.113.0/24"]},
+    "nameserver-policy": {"example.com": ["https://doh.example.com/dns-query"]}
+  },
+  "geoip": {
+    "geodata-loader": "standard",
+    "geo-auto-update": true,
+    "geo-update-interval": 12,
+    "geox-url": {"geoip": "https://geo.example.com/geoip.dat", "mmdb": null}
+  }
+}
+```
+
+- 只修改请求中出现的字段；省略的字段/段不变。字段值为 `null` 表示删除 Base 覆盖并回退到模板/内核默认；`fallback-filter`、`geox-url` 对象按子字段合并（未提供的子字段与未知子字段保留），`nameserver-policy` 对象整体替换，传 `null` 删除整个映射。
+- 响应 200 返回更新后的 `ProfileBaseView`（字段同 GET），其中 `base` 为更新后的 Raw YAML；Profile 详情同步反映新 `base`；随后自定义 `mihomo -t` 校验与发布仍由 preview/refresh 触发。
+- 其他 Base 段、未知顶层段、未知 DNS 字段与注释/字段顺序在结构化保存中保留；Base 使用别名或合并键时回退为解码后的稳定重编码（未知字段仍保留）。
+- 校验失败返回 422 `BASE_INVALID`，`details` 使用 `BASE_DNS_INVALID` / `BASE_GEOIP_INVALID`（字段路径在 `location.field`）：
+  - DNS：`enhanced-mode` 仅 `fake-ip`/`redir-host`；`fake-ip-range` 为 IPv4 CIDR；`listen` 为 `host:port` 或空；`default-nameserver` 为纯 IP 或 `system`；`nameserver`/`fallback` 为受支持的 DNS 服务器语法；`fallback-filter.geoip` 为布尔、`geoip-code` 非空、`ipcidr` 为 CIDR、`domain` 为非空域名模式；`nameserver-policy` 键合法且去重后唯一、每个值至少一个服务器；有效 `enable=true` 时 `nameserver` 非空且 `default-nameserver` 非空。
+  - GeoIP：`geodata-loader` 为 `memconservative`/`standard`；`geo-update-interval` 为正整数；`geox-url` 四项为绝对 http(s) URL。
+- `dns.proxy-server-nameserver` 或 `dns.proxy-server-nameserver-policy` 出现在请求中（即使值为 `null`），或历史 Base 中仍残留这两个字段时，返回 422 `BASE_MANAGED_DNS`；`details[].code` 同为 `BASE_MANAGED_DNS`，提示字段由系统按源自动生成。删除残留字段需通过 Raw（`PATCH /api/profiles/:id`）。
+- 请求 JSON 非法或包含未知字段返回 400；profile 不存在返回 404；缺少会话 401；缺少 CSRF 403。结构化更新成功后仍执行现有 profile 校验（引用、provider 配置等）。
 
 ## 规则集
 

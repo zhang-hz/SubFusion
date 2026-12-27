@@ -322,9 +322,27 @@ func TestResolverConflictAcrossSources(t *testing.T) {
 	if len(plan.Policy) != 1 || plan.Policy[0].Domain != "node.a.test" {
 		t.Fatalf("policy = %+v, want one deduplicated entry", plan.Policy)
 	}
+
+	// A Base policy entry (legacy, ignored) cannot mask the cross-source
+	// conflict: generation still fails with DNS_POLICY_CONFLICT.
+	baseDNS := testBaseDNS()
+	baseDNS["proxy-server-nameserver"] = []any{"1.1.1.1"}
+	baseDNS["proxy-server-nameserver-policy"] = map[string]any{"node.a.test": []any{"9.9.9.9"}}
+	in.Sources = []domain.SourceSnapshot{mk("src1", "1.1.1.1"), mk("src2", "2.2.2.2")}
+	in.Base = testBase(baseDNS, nil)
+	plan, diags, err = Planner{}.Plan(context.Background(), in)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("Plan with legacy base policy error = %v, want ErrConflict (%+v)", err, diags)
+	}
+	if !hasCode(diags, CodePolicyConflict) {
+		t.Fatalf("missing %s diagnostic with legacy base policy: %+v", CodePolicyConflict, diags)
+	}
+	if len(plan.Policy) != 0 {
+		t.Fatalf("conflicting domain emitted a policy entry: %+v", plan.Policy)
+	}
 }
 
-func TestBasePolicyPriority(t *testing.T) {
+func TestBaseManagedDNSServersAreIgnored(t *testing.T) {
 	baseDNS := testBaseDNS()
 	baseDNS["proxy-server-nameserver"] = []any{"1.1.1.1"}
 	baseDNS["proxy-server-nameserver-policy"] = map[string]any{
@@ -343,28 +361,19 @@ func TestBasePolicyPriority(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v (%+v)", err, diags)
 	}
-	if !hasCode(diags, CodeBasePolicyPriority) {
-		t.Fatalf("missing %s warning: %+v", CodeBasePolicyPriority, diags)
+	// Base proxy-server DNS is owned by the generator: it never enters the plan
+	// and cannot mask the source-derived resolver.
+	if len(plan.Policy) != 1 || plan.Policy[0].Domain != "node.a.test" ||
+		!reflect.DeepEqual(plan.Policy[0].Servers, []string{"9.9.9.9"}) {
+		t.Fatalf("policy = %+v, want only the generated node.a.test entry", plan.Policy)
 	}
-	// Base entries come first in stable (sorted mapping key) order and are
-	// preserved verbatim.
-	wantBase := []string{"+.a.test", ".other.test", "z.test"}
-	if len(plan.Policy) != len(wantBase) {
-		t.Fatalf("policy = %+v, want base entries only (%v)", plan.Policy, wantBase)
-	}
-	for i, want := range wantBase {
-		if plan.Policy[i].Domain != want {
-			t.Fatalf("policy[%d] = %q, want %q", i, plan.Policy[i].Domain, want)
-		}
-	}
-	for _, entry := range plan.Policy {
-		if entry.Domain == "node.a.test" {
-			t.Fatalf("source mapping duplicated a base-covered domain: %+v", plan.Policy)
-		}
+	if !reflect.DeepEqual(plan.NameServers, []string{"9.9.9.9"}) {
+		t.Fatalf("name servers = %v, want generated resolver only", plan.NameServers)
 	}
 	row, _ := matrixRow(plan, "src", "node.a.test")
-	if row.PolicyKey != "+.a.test" {
-		t.Fatalf("matrix policy key = %q, want the winning base key", row.PolicyKey)
+	if row.Origin != domain.ResolverOriginNameserver || row.PolicyKey != "" ||
+		!reflect.DeepEqual(row.Servers, []string{"9.9.9.9"}) {
+		t.Fatalf("matrix row = %+v, want the source nameserver resolver", row)
 	}
 }
 
@@ -520,22 +529,13 @@ func TestPreconditions(t *testing.T) {
 		}
 	})
 
-	t.Run("respect rules requires proxy-server-nameserver", func(t *testing.T) {
+	t.Run("respect rules requires generated proxy-server-nameserver", func(t *testing.T) {
 		baseDNS := testBaseDNS()
 		baseDNS["respect-rules"] = true
-		in := DNSInput{Base: testBase(baseDNS, nil)}
-		_, diags, err := Planner{}.Plan(context.Background(), in)
-		if !errors.Is(err, ErrPrecondition) {
-			t.Fatalf("Plan error = %v, want ErrPrecondition", err)
-		}
-		if !hasCode(diags, CodePolicyPrecond) {
-			t.Fatalf("missing %s diagnostic: %+v", CodePolicyPrecond, diags)
-		}
-	})
-
-	t.Run("base policy requires proxy-server-nameserver", func(t *testing.T) {
-		baseDNS := testBaseDNS()
-		baseDNS["proxy-server-nameserver-policy"] = map[string]any{"x.test": []any{}}
+		// A base proxy-server-nameserver is ignored, so it cannot satisfy the
+		// precondition when no source derives a resolver.
+		baseDNS["proxy-server-nameserver"] = []any{"1.1.1.1"}
+		baseDNS["proxy-server-nameserver-policy"] = map[string]any{"node.a.test": []any{"9.9.9.9"}}
 		in := DNSInput{Base: testBase(baseDNS, nil)}
 		_, diags, err := Planner{}.Plan(context.Background(), in)
 		if !errors.Is(err, ErrPrecondition) {
@@ -884,8 +884,6 @@ func TestServerTagRewrite(t *testing.T) {
 		BaseNodes: []domain.Node{{Raw: map[string]any{"name": "Base Static"}, FinalName: "Base Static"}},
 	}
 	baseDNS := testBaseDNS()
-	baseDNS["proxy-server-nameserver"] = []any{"https://doh.base.test/q"}
-	baseDNS["proxy-server-nameserver-policy"] = map[string]any{"base-other.test": []any{"https://doh.base.test/q#来源节点"}}
 	in := DNSInput{
 		Sources:    []domain.SourceSnapshot{snapshot},
 		Base:       testBase(baseDNS, nil),
@@ -896,11 +894,8 @@ func TestServerTagRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v (%+v)", err, diags)
 	}
-	if len(plan.Policy) != 2 {
-		t.Fatalf("policy = %+v, want base + generated entries", plan.Policy)
-	}
-	if got := plan.Policy[0].Servers; !reflect.DeepEqual(got, []string{"https://doh.base.test/q#[VPN1] 香港 01"}) {
-		t.Fatalf("base policy servers = %v", got)
+	if len(plan.Policy) != 1 {
+		t.Fatalf("policy = %+v, want one generated entry", plan.Policy)
 	}
 	wantGenerated := []string{
 		"https://doh.a.test/dns-query#[VPN1] 香港 01",
@@ -908,7 +903,7 @@ func TestServerTagRewrite(t *testing.T) {
 		"https://doh.c.test/dns-query#h3=true",
 		"https://doh.d.test/dns-query#香港节点",
 	}
-	if got := plan.Policy[1].Servers; !reflect.DeepEqual(got, wantGenerated) {
+	if got := plan.Policy[0].Servers; !reflect.DeepEqual(got, wantGenerated) {
 		t.Fatalf("generated policy servers = %v, want %v", got, wantGenerated)
 	}
 
@@ -930,7 +925,7 @@ func TestServerTagRewrite(t *testing.T) {
 	}
 }
 
-func TestNameServersUnionKeepsBaseFirst(t *testing.T) {
+func TestNameServersUnionComesFromGeneratedPolicy(t *testing.T) {
 	baseDNS := testBaseDNS()
 	baseDNS["proxy-server-nameserver"] = []any{"1.1.1.1"}
 	baseDNS["proxy-server-nameserver-policy"] = map[string]any{
@@ -939,19 +934,25 @@ func TestNameServersUnionKeepsBaseFirst(t *testing.T) {
 		"z.test":      []any{"6.6.6.6"},
 	}
 	in := DNSInput{
-		Sources: []domain.SourceSnapshot{testSnapshot("src", map[string]any{
-			"enable":     true,
-			"nameserver": []any{"9.9.9.9"},
-		}, nil, testNode("hk", "node.a.test"))},
+		Sources: []domain.SourceSnapshot{
+			testSnapshot("src-a", map[string]any{
+				"enable":     true,
+				"nameserver": []any{"9.9.9.9"},
+			}, nil, testNode("hk", "node.a.test")),
+			testSnapshot("src-b", map[string]any{
+				"enable":     true,
+				"nameserver": []any{"8.8.8.8"},
+			}, nil, testNode("jp", "node.b.test")),
+		},
 		Base: testBase(baseDNS, nil),
 	}
 	plan, _, err := Planner{}.Plan(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	want := []string{"1.1.1.1", "5.5.5.5", "4.4.4.4", "6.6.6.6"}
+	want := []string{"9.9.9.9", "8.8.8.8"}
 	if !reflect.DeepEqual(plan.NameServers, want) {
-		t.Fatalf("name servers = %v, want base entries first %v", plan.NameServers, want)
+		t.Fatalf("name servers = %v, want generated union %v", plan.NameServers, want)
 	}
 }
 

@@ -94,7 +94,8 @@ Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的
 - `proxy-server-nameserver` → 自身监听解引用 → `nameserver-policy` → `nameserver` 的优先级。
 - 自身监听识别：回环/通配 + `dns.listen` 端口。
 - hosts 别名 BFS；循环/冲突失败。
-- 同域不同 resolver 冲突；base policy 优先；精确域名 policy 生成。
+- 同域不同 resolver 冲突；精确域名 policy 生成；Base 中残留的受管 DNS 字段被剥离并告警。
+- Base 结构化 API：GET 视图、PATCH 保留未知字段/其他段、null 删除、DNS/GeoIP 字段校验、422 `BASE_MANAGED_DNS`、Raw 保存拒绝、旧 Base 生成忽略。
 - 前置条件：`dns.enable`、`default-nameserver` 纯 IP、`proxy-server-nameserver` 非空、`respect-rules`。
 - DNS 矩阵顺序稳定；源常规 DNS 不进入最终配置。
 

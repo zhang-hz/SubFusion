@@ -1,41 +1,13 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 
 	"subfusion/internal/domain"
 	"subfusion/internal/store"
 )
-
-// validateBaseYAML checks that a profile base override is one YAML mapping
-// document. Base fields are mihomo semantics, so unknown keys pass through.
-func validateBaseYAML(base string) error {
-	if strings.TrimSpace(base) == "" {
-		return nil
-	}
-	decoder := yaml.NewDecoder(bytes.NewReader([]byte(base)))
-	var document map[string]any
-	if err := decoder.Decode(&document); err != nil {
-		if errors.Is(err, io.EOF) {
-			return errors.New("base document is empty")
-		}
-		return err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		if err != nil {
-			return err
-		}
-		return errors.New("base must be a single YAML document")
-	}
-	return nil
-}
 
 // newProfile builds a profile definition from a create input.
 func newProfile(in ProfileInput) (domain.Profile, error) {
@@ -128,8 +100,9 @@ func disabledProfileFailure(profile domain.Profile) error {
 }
 
 // validateProfileDefinition enforces the cross-entity profile invariants: the
-// referenced sources and routing must exist, the base must be valid YAML and
-// provider mode requires a public base URL.
+// referenced sources and routing must exist, the base must be valid YAML that
+// does not set the system-generated proxy-server DNS, and provider mode
+// requires a public base URL.
 func (s *Service) validateProfileDefinition(ctx context.Context, profile domain.Profile) error {
 	if err := profile.Validate(); err != nil {
 		return invalid("PROFILE_INVALID", "profile definition is invalid", errDiagnostic("RTE_PROFILE", domain.ScopeProfile, err.Error()))
@@ -150,8 +123,13 @@ func (s *Service) validateProfileDefinition(ctx context.Context, profile domain.
 		}
 		return err
 	}
-	if err := validateBaseYAML(profile.BaseYAML); err != nil {
-		return invalid("PROFILE_BASE", "profile base is not valid YAML", errDiagnostic("CFG_YAML", domain.ScopeProfile, err.Error()))
+	doc, parseErr := parseBaseDocument(profile.BaseYAML)
+	if parseErr != nil {
+		return invalid("PROFILE_BASE", "profile base is not valid YAML",
+			errDiagnostic("CFG_YAML", domain.ScopeProfile, parseErr.Error()))
+	}
+	if managed := managedBaseDNSFields(doc.mapping); len(managed) > 0 {
+		return managedDNSFailure(managed)
 	}
 	if profile.OutputMode == domain.OutputModeProviders {
 		settings, err := s.settingsSnapshot(ctx)

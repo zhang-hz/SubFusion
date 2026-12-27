@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import {
   Alert,
@@ -20,7 +20,6 @@ import {
   Table,
   Tabs,
   Tag,
-  Tooltip,
   Typography,
   type TableProps,
 } from 'antd'
@@ -41,6 +40,7 @@ import type { PreviewResult, Profile, ProfileInput, SourceSummary } from '../api
 import { CodeEditor } from '../components/CodeEditor'
 import { DiagnosticsTable, LoadingBlock } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
+import { ProfileBaseEditor } from '../components/ProfileBaseEditor'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard'
 import { copyToClipboard } from '../utils/clipboard'
@@ -283,62 +283,6 @@ function RoutingTab({ draft, updateDraft }: DraftTabProps) {
   )
 }
 
-const baseContractGapTabs = [
-  { key: 'general', label: 'General' },
-  { key: 'dns', label: 'DNS' },
-  { key: 'tun', label: 'TUN' },
-  { key: 'sniffer', label: 'Sniffer' },
-  { key: 'advanced', label: 'Advanced' },
-]
-
-function BaseTab({ draft, updateDraft }: DraftTabProps) {
-  return (
-    <Flex vertical gap="middle">
-      <Alert
-        type="info"
-        showIcon
-        title="Base 的结构化字段编辑依赖结构化 base 契约"
-        description="管理 API 目前只暴露 profile.base 文本（OpenAPI Profile.base: string）。常用字段表单在契约补齐前不提供；完整内容可在 Raw 中编辑，保存时由服务端校验。"
-      />
-      <Tabs
-        items={[
-          ...baseContractGapTabs.map((tab) => ({
-            key: tab.key,
-            label: tab.label,
-            children: (
-              <Alert
-                type="warning"
-                showIcon
-                title={`${tab.label} 结构化表单尚未开放`}
-                description="该段需要服务端提供结构化 base 或默认模板；当前请在 Raw 子页编辑完整 YAML。"
-              />
-            ),
-          })),
-          {
-            key: 'raw',
-            label: 'Raw',
-            children: (
-              <Flex vertical gap="middle">
-                <Tooltip title="管理 API 未暴露内置默认 base 模板，无法在前端恢复">
-                  <Button disabled>恢复内置默认</Button>
-                </Tooltip>
-                <CodeEditor
-                  value={draft.base}
-                  language="yaml"
-                  onChange={(value) => {
-                    updateDraft({ base: value })
-                  }}
-                  ariaLabel="Profile base YAML"
-                />
-              </Flex>
-            ),
-          },
-        ]}
-      />
-    </Flex>
-  )
-}
-
 function OutputTab({ draft, updateDraft }: DraftTabProps) {
   return (
     <Form layout="vertical">
@@ -568,17 +512,26 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
   const isMobile = useIsMobile()
   const updateProfile = useUpdateProfile(profileId)
   const preview = usePreviewProfile(profileId)
-  const [draft, setDraft] = useState<ProfileDraft>(() => toDraft(profile))
-  const [dirty, setDirty] = useState(false)
+  const baseline = useMemo(() => toDraft(profile), [profile])
+  const [draft, setDraft] = useState<ProfileDraft>(() => baseline)
+  const [baseFormDirty, setBaseFormDirty] = useState(false)
+  const draftDirty = useMemo(
+    () => JSON.stringify(draft) !== JSON.stringify(baseline),
+    [draft, baseline],
+  )
+  const dirty = draftDirty || baseFormDirty
 
   useUnsavedGuard(dirty)
 
   const updateDraft = (patch: Partial<ProfileDraft>) => {
     setDraft((previous) => ({ ...previous, ...patch }))
-    setDirty(true)
   }
 
   const handleSave = async () => {
+    if (baseFormDirty) {
+      message.error('Base 的 DNS/GeoIP 有未保存修改，请先在对应子页保存或恢复默认')
+      return
+    }
     if (!draft.name.trim()) {
       message.error('Profile 名称不能为空')
       return
@@ -588,8 +541,8 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
       return
     }
     try {
-      await updateProfile.mutateAsync(toProfileInput(draft))
-      setDirty(false)
+      const saved = await updateProfile.mutateAsync(toProfileInput(draft))
+      setDraft(toDraft(saved))
       message.success('Profile 已保存')
     } catch {
       // 错误通过 Header 下方 ErrorAlert 展示。
@@ -597,6 +550,10 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
   }
 
   const handlePreview = async () => {
+    if (baseFormDirty) {
+      message.error('Base 的 DNS/GeoIP 有未保存修改，请先在对应子页保存或恢复默认')
+      return
+    }
     if (!draft.routingId) {
       message.error('请先选择 Routing 再预览')
       return
@@ -628,7 +585,19 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
           {
             key: 'base',
             label: 'Base',
-            children: <BaseTab draft={draft} updateDraft={updateDraft} />,
+            children: (
+              <ProfileBaseEditor
+                profileId={profileId}
+                rawBase={draft.base}
+                onRawBaseChange={(value) => {
+                  updateDraft({ base: value })
+                }}
+                onBaseSaved={(rawBase) => {
+                  updateDraft({ base: rawBase })
+                }}
+                onBaseFormDirtyChange={setBaseFormDirty}
+              />
+            ),
           },
         ]),
     {

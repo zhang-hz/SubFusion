@@ -10,6 +10,7 @@ vi.mock('../hooks/useIsMobile', () => ({
 
 import { ProfilePreviewPage } from '../pages/ProfilePreviewPage'
 import { ProfileValidatePage } from '../pages/ProfileValidatePage'
+import { ProfileEditorPage } from '../pages/ProfileEditorPage'
 import { RoutingImportPage } from '../pages/RoutingImportPage'
 import { SourceDetailPage } from '../pages/SourceDetailPage'
 
@@ -45,6 +46,30 @@ describe('窄屏隐藏复杂编辑器', () => {
 
     expect(await screen.findByText('窄屏不展示 INI 导入向导')).toBeInTheDocument()
     expect(screen.queryByText('导入输入')).not.toBeInTheDocument()
+  })
+
+  it('Profile 编辑器在窄屏隐藏 Base 结构化编辑器且不请求 Base API', async () => {
+    const { requests } = installApiMock([
+      {
+        match: '/api/profiles/router',
+        body: {
+          id: 'router',
+          name: 'Router',
+          enabled: true,
+          source_ids: ['vpn1'],
+          routing_id: 'rt',
+          base: 'mixed-port: 7891\n',
+          output: { mode: 'inline' },
+        },
+      },
+      { match: '/api/sources', body: [] },
+    ])
+
+    renderRoute(<ProfileEditorPage />, { path: '/profiles/:id', route: '/profiles/router' })
+
+    expect(await screen.findByText('窄屏隐藏 Base 编辑器与常驻预览')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Base' })).not.toBeInTheDocument()
+    expect(requests.some((request) => request.url.endsWith('/base'))).toBe(false)
   })
 
   it('配置验证页在窄屏保留结果摘要与步骤、隐藏 mihomo 原始输出', async () => {

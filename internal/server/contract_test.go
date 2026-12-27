@@ -140,6 +140,12 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	}
 	sourceListBody := append([]byte(nil), recorder.Body.Bytes()...)
 
+	recorder = env.authRequest(t, http.MethodGet, "/api/profiles/router/base", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("profile base = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	profileBaseBody := append([]byte(nil), recorder.Body.Bytes()...)
+
 	cases := []struct {
 		schema string
 		body   []byte
@@ -149,6 +155,7 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 		{"Settings", settingsBody},
 		{"Routing", routingBody},
 		{"AuthSession", sessionBody},
+		{"ProfileBaseView", profileBaseBody},
 	}
 	for _, tc := range cases {
 		schema, ok := spec.Components.Schemas[tc.schema]

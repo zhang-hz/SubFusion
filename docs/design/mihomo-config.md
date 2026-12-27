@@ -77,8 +77,8 @@ DefaultRawConfig()
 | `tunnels` | []string/object | 空 | Base 保留；校验引用 |
 | `geo-auto-update` | bool | false | Base 保留 |
 | `geo-update-interval` | int | 24 小时 | Base 保留 |
-| `geodata-mode` | bool | 由构建/平台决定 | Base 保留 |
-| `geodata-loader` | string | `memconservative` | Base 保留 |
+| `geodata-mode` | bool | 由内核构建决定；标准构建为 `false` | Base 保留 |
+| `geodata-loader` | string | `memconservative`；可选 `standard`，`memc` 是 `memconservative` 别名 | Base 保留 |
 | `geosite-matcher` | string | `succinct` | Base 保留 |
 | `tcp-concurrent` | bool | false | Base 保留 |
 | `find-process-mode` | enum | `strict`；`always`/`strict`/`off` | Base 保留 |
@@ -139,8 +139,8 @@ DefaultRawConfig()
 | `cache-algorithm` | string | 空（LRU）/ `arc` |
 | `cache-max-size` | int | 4096 |
 | `nameserver-policy` | ordered map | 空 |
-| `proxy-server-nameserver` | []string | 空；节点域名专用 |
-| `proxy-server-nameserver-policy` | ordered map | 空 |
+| `proxy-server-nameserver` | []string | 空；节点域名专用；由 `dnsfusion` 按源自动生成，Base 不可配置 |
+| `proxy-server-nameserver-policy` | ordered map | 空；由 `dnsfusion` 按源自动生成，Base 不可配置 |
 | `direct-nameserver` | []string | 空 |
 | `direct-nameserver-follow-policy` | bool | false |
 
@@ -174,6 +174,7 @@ fragment/参数：
 - key 支持精确域名、`.suffix`、`+.suffix`、`geosite:code`、`rule-set:name`；逗号分隔多个 key。
 - 域名策略按 trie 最长匹配；geosite/rule-set 策略按出现顺序。
 - `proxy-server-nameserver-policy` 只在 `proxy-server-nameserver` 非空时生效。
+- `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，属于生成段而不是 Base 字段：Profile Base 保存时若包含它们会返回 422 `BASE_MANAGED_DNS`；生成阶段遇到历史 Base 中残留的这两个字段会剥离并产生 `CFG_MANAGED_DNS_IGNORED` warning，生成的 policy 始终优先。
 - `respect-rules=true` 要求 `proxy-server-nameserver` 非空。
 - `dns.enable=true` 时 `nameserver` 不能为空。
 - `default-nameserver` 必须为纯 IP（`system` 等少数形式除外）。
@@ -184,7 +185,8 @@ fragment/参数：
 - 推导只读显式字段：`proxy-server-nameserver` → 自身监听解引用 → `nameserver-policy` → `nameserver`；不替源补默认值。
 - 自身监听解引用：`proxy-server-nameserver` 条目指向源 `dns.listen` 的回环/通配地址时，改用源的 `nameserver-policy`/`nameserver`。
 - `nameserver-policy` 的 `geosite:`/`rule-set:` 键无法在导入期求值；节点域名未命中可求值键时回落 `nameserver`，每个域名仍生成精确 `proxy-server-nameserver-policy` 条目；未命中按源与推导步骤聚合为一条 `DNS_POLICY_MISS` warning（源未配置 `nameserver-policy` 时静默回落）。
-- Base 的常规 DNS 原样保留；生成阶段写入 `proxy-server-nameserver` 与 policy，并保证前置条件。
+- Base 的常规 DNS（`nameserver`、`nameserver-policy`、`fallback`、`fallback-filter`、`fake-ip-*`、`cache-*` 等）原样保留；`proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 只由生成阶段按源写入。Base 中出现这两个字段会被忽略并告警，不能覆盖自动生成的 policy。
+- `respect-rules=true` 且没有源派生解析器时，生成的 `proxy-server-nameserver` 为空，前置条件失败；需要启用至少一个源的 DNS 或关闭 `respect-rules`。
 - DNS 服务器 fragment 指向源内组时按引用重写；`#RULES`/`#h3=true`/网卡名保留。
 
 ## TUN
@@ -385,7 +387,16 @@ hosts:
 
 ### GeoX URL
 
-`geoip`、`mmdb`、`asn`、`geosite`；SubFusion 只写配置，不管理下载。
+`geoip`、`mmdb`、`asn`、`geosite` 四个 URL；SubFusion 只写配置，不管理下载。未覆盖时使用 mihomo v1.19.34 默认值：
+
+| 字段 | 内核默认 |
+|---|---|
+| `geox-url.geoip` | `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat` |
+| `geox-url.geosite` | `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat` |
+| `geox-url.mmdb` | `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb` |
+| `geox-url.asn` | `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb` |
+
+`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url` 由 Base 透传；结构化 Base API 与 Profile Base 页只把显式覆盖写入 Base，留空字段由内核默认值生效。
 
 ### IPTables
 
@@ -425,7 +436,7 @@ hosts:
 
 - Base 可为完整 mihomo 配置或部分片段；必须是明文 YAML。
 - 与内置模板合并：mapping 递归合并；标量/数组由 Base 覆盖模板；未知字段透传。
-- 生成阶段覆盖/注入：`proxies`、`proxy-groups`、`rules`、`proxy-providers`（provider 模式）、`dns.proxy-server-nameserver`、`dns.proxy-server-nameserver-policy`、`hosts` 合并结果。
+- 生成阶段覆盖/注入：`proxies`、`proxy-groups`、`rules`、`proxy-providers`（provider 模式）、`dns.proxy-server-nameserver`、`dns.proxy-server-nameserver-policy`、`hosts` 合并结果。`dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 只由生成阶段拥有；Base 中不允许配置，残留值在生成时剥离并告警。
 - Base 的 `proxy-groups` 作为额外组保留；routing 同名组优先，冲突失败。
 - Base 的 `rules` 在 routing 非 MATCH 规则之后、MATCH 之前插入；`overwrite_original_rules=true` 时忽略。
 - Base 的 `listeners`/`tunnels`/`sub-rules` 保留；生成后校验引用。
@@ -464,6 +475,7 @@ hosts:
 | 规则目标不存在 | mihomo -t 失败 `REF_RULE_TARGET` |
 | listener 类型未知 | mihomo -t 失败 `MIMO_EXIT` |
 | 旧式 `Proxy:` 键 | SubFusion 拒绝 `CFG_LEGACY_KEY` |
+| Base 含 `dns.proxy-server-nameserver` / policy | 保存返回 422 `BASE_MANAGED_DNS`；生成阶段忽略并告警 `CFG_MANAGED_DNS_IGNORED` |
 
 ## 类型锚点
 

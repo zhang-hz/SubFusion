@@ -66,6 +66,7 @@ https://example.com/p/{profileId}/{generationId}/{sourceId}.yaml?token={globalTo
 | `GET/PATCH/DELETE /api/profiles/:id` | Profile 详情/修改/删除 |
 | `POST /api/profiles/:id/preview` | 生成预览（不发布） |
 | `POST /api/profiles/:id/refresh` | 生成、校验、发布当前配置 |
+| `GET/PATCH /api/profiles/:id/base` | Profile Base 原始覆盖/有效 DNS、GeoIP 视图与结构化更新 |
 | `GET /api/rulesets/pending` | 规则集待确认列表 |
 | `POST /api/rulesets/:rulesetId/approve` | 批准 pending |
 | `POST /api/rulesets/:rulesetId/reject` | 拒绝 pending |

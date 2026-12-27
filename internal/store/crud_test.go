@@ -399,6 +399,59 @@ func TestProfileCRUD(t *testing.T) {
 	}
 }
 
+// TestProfileBaseYAMLStoredVerbatim verifies the raw base override survives
+// create/update byte-for-byte, including comments, unknown sections and managed
+// DNS entries stored by an older version (validation belongs to the app layer).
+func TestProfileBaseYAMLStoredVerbatim(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	seedRouting(t, db, "acl4ssr")
+
+	base := `# user comment
+mixed-port: 7890
+alpha-section:
+  keep: true
+dns:
+  cache-max-size: 2048
+  nameserver:
+    - https://doh.example.test/dns-query
+  proxy-server-nameserver:
+    - 1.1.1.1
+`
+	profile := domain.Profile{
+		ID:         "router",
+		Name:       "路由器",
+		SourceIDs:  []string{"vpn1"},
+		RoutingID:  "acl4ssr",
+		BaseYAML:   base,
+		OutputMode: domain.OutputModeInline,
+		Enabled:    true,
+	}
+	if err := db.CreateProfile(ctx, profile); err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	got, err := db.GetProfile(ctx, "router")
+	if err != nil {
+		t.Fatalf("GetProfile: %v", err)
+	}
+	if got.BaseYAML != base {
+		t.Fatalf("CreateProfile base mismatch:\ngot:\n%q\nwant:\n%q", got.BaseYAML, base)
+	}
+
+	next := base + "geox-url:\n  geoip: https://geo.example.test/geoip.dat\n"
+	got.BaseYAML = next
+	if err := db.UpdateProfile(ctx, got); err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+	updated, err := db.GetProfile(ctx, "router")
+	if err != nil {
+		t.Fatalf("GetProfile after update: %v", err)
+	}
+	if updated.BaseYAML != next {
+		t.Fatalf("UpdateProfile base mismatch:\ngot:\n%q\nwant:\n%q", updated.BaseYAML, next)
+	}
+}
+
 func TestReplaceCurrentConfigAtomicity(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()

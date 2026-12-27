@@ -7,6 +7,7 @@ export const queryKeys = {
   routing: (id: string) => ['routings', id] as const,
   profiles: ['profiles'] as const,
   profile: (id: string) => ['profiles', id] as const,
+  profileBase: (id: string) => ['profiles', id, 'base'] as const,
   settings: ['settings'] as const,
   rulesetsPending: ['rulesets', 'pending'] as const,
   rulesetDiff: (rulesetId: string) => ['rulesets', rulesetId, 'diff'] as const,

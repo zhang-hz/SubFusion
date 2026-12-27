@@ -66,6 +66,7 @@ type ProviderFile struct {
 - `default-nameserver` 非空且为纯 IP 或 `system`/`dhcp://` 允许形式。
 - `proxy-server-nameserver` 非空，或不存在需要它的 policy/`respect-rules`。
 - `proxy-server-nameserver-policy` 非空时 `proxy-server-nameserver` 非空。
+- `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 属于生成段，不来自 Base；Base 中出现时保存阶段返回 422 `BASE_MANAGED_DNS`，生成阶段剥离并告警 `CFG_MANAGED_DNS_IGNORED`。
 - policy key 为合法域名、`+.suffix`、`geosite:`、`rule-set:`；域名可通过 trie 校验。
 - policy 值可解析为 DNS 服务器。
 - `fallback-filter` 结构合法；`fake-ip-range` 为 IPv4 前缀；`fake-ip-range6` 为 IPv6 前缀。
@@ -89,8 +90,10 @@ type ProviderFile struct {
 
 - Base 中的 general/DNS/TUN/sniffer 等按 mihomo 语义校验；未知字段透传。
 - 生成段（proxies/groups/rules/providers）必须覆盖对应 base 段；不允许同时出现旧式 `Proxy`/`Proxy Group`/`Rule` 大写键。
+- `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 不允许出现在 Base（Profile 创建/更新、Raw 保存、Base PATCH）中；保存返回 422 `BASE_MANAGED_DNS`，生成阶段遇到残留值剥离并产生 warning，自动生成结果优先。
 - `mode` 必须为 `rule`/`global`/`direct` 之一；订阅配置固定使用 `rule` 或按 base 原值。
 - provider 模式需要 `public_base_url` 非空；缺少时生成阶段已失败，校验复核。
+- 结构化 Base API（`PATCH /api/profiles/:id/base`）在保存前校验 DNS/GeoIP 可编辑字段：`BASE_DNS_INVALID` / `BASE_GEOIP_INVALID` 诊断定位 `location.field`（如 `dns.enhanced-mode`、`geox-url.geoip`）；无效值返回 422 `BASE_INVALID`，不写入 Base。
 
 ## mihomo 校验
 
@@ -174,6 +177,8 @@ if !result.OK:
 | 前缀 | 含义 | 示例 |
 |---|---|---|
 | `CFG_*` | 最终 YAML 结构与类型 | `CFG_YAML`、`CFG_DUP_KEY`、`CFG_TYPE` |
+| `CFG_MANAGED_DNS_IGNORED` | 生成阶段忽略 Base 中残留的受管 DNS 字段（warning） | `CFG_MANAGED_DNS_IGNORED` |
+| `BASE_*` | Base 配置 API | `BASE_MANAGED_DNS`、`BASE_INVALID`、`BASE_DNS_INVALID`、`BASE_GEOIP_INVALID` |
 | `REF_*` | 引用/图 | `REF_PROXY`、`REF_GROUP`、`REF_RULE_TARGET`、`REF_CYCLE` |
 | `DNS_*` | DNS 前置/策略 | `DNS_NAMESERVER_EMPTY`、`DNS_DEFAULT_NS`、`DNS_POLICY_PRECOND`、`DNS_POLICY_CONFLICT` |
 | `NODE_*` | 节点字段 | `NODE_NAME`、`NODE_SERVER`、`NODE_PORT` |

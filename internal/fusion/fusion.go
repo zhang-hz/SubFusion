@@ -38,6 +38,9 @@ const (
 	codeType domain.DiagnosticCode = "CFG_TYPE"
 	// codeLegacyKey marks a legacy capitalised Proxy / Proxy Group / Rule key.
 	codeLegacyKey domain.DiagnosticCode = "CFG_LEGACY_KEY"
+	// codeManagedDNSIgnored marks a legacy base entry for the system-generated
+	// proxy-server DNS that was stripped before planning.
+	codeManagedDNSIgnored domain.DiagnosticCode = "CFG_MANAGED_DNS_IGNORED"
 	// codeSource marks an unusable ordered source snapshot set.
 	codeSource domain.DiagnosticCode = "CFG_SOURCE"
 	// codeProviderConfig marks an inconsistent provider-mode build input.

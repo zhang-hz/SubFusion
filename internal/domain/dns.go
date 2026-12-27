@@ -1,5 +1,13 @@
 package domain
 
+// DNS keys generated from airport sources. They are owned by the DNS planner:
+// a profile base never owns them, and a legacy base carrying them is ignored
+// during generation.
+const (
+	DNSProxyServerNameserver       = "proxy-server-nameserver"
+	DNSProxyServerNameserverPolicy = "proxy-server-nameserver-policy"
+)
+
 // ResolverOrigin names the source DNS field a resolver was derived from. The
 // order below is the derivation priority.
 type ResolverOrigin string

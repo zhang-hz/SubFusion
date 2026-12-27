@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -506,6 +507,135 @@ rules:
 	// overwrite_base_rules defaults to true: the base MATCH must not survive.
 	if len(rules) != 1 || rules[0] != "MATCH,G" {
 		t.Fatalf("rules = %v", rules)
+	}
+}
+
+// TestLegacyBaseManagedDNSIsIgnored verifies the generation invariant that the
+// system-generated proxy-server DNS always wins: a legacy profile base carrying
+// dns.proxy-server-nameserver / -policy is stripped with warnings, the source
+// derived policy is generated unchanged, and the regular base DNS survives.
+func TestLegacyBaseManagedDNSIsIgnored(t *testing.T) {
+	baseYAML := `mixed-port: 7893
+dns:
+  enable: true
+  nameserver:
+    - https://doh.base-resolver.example.test/dns-query
+  fallback:
+    - https://doh.fallback.example.test/dns-query
+  default-nameserver:
+    - 192.0.2.53
+  fake-ip-filter:
+    - "+.lan"
+  fallback-filter:
+    geoip: false
+    geoip-code: US
+  proxy-server-nameserver:
+    - 1.1.1.1
+  proxy-server-nameserver-policy:
+    node.example.test:
+      - 6.6.6.6
+`
+	model := domain.NewRouting()
+	model.Groups = []domain.Group{{
+		Name:    "G",
+		Type:    domain.GroupTypeSelect,
+		Members: []domain.Member{{Ref: strPtr("DIRECT")}},
+	}}
+	model.Rules = []domain.Rule{"MATCH,G"}
+	snapshot := domain.SourceSnapshot{
+		SourceID: "src",
+		Nodes: []domain.Node{{
+			Raw: map[string]any{"name": "node", "type": "socks5", "server": "node.source.test", "port": 1083},
+		}},
+		DNS: map[string]any{
+			"enable":     true,
+			"nameserver": []any{"https://doh.source-resolver.example.test/dns-query"},
+		},
+	}
+	result, err := (fusion.Builder{}).Build(context.Background(), fusion.BuildInput{
+		Generation: fixedGeneration,
+		Profile:    domain.Profile{ID: "p", SourceIDs: []string{"src"}, RoutingID: "r", OutputMode: domain.OutputModeInline},
+		Sources:    []domain.SourceSnapshot{snapshot},
+		Routing:    model,
+		BaseYAML:   baseYAML,
+		OutputMode: domain.OutputModeInline,
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	ignored := 0
+	for _, diag := range result.Diagnostics {
+		if diag.Code == "CFG_MANAGED_DNS_IGNORED" && diag.Severity == domain.SeverityWarning {
+			ignored++
+		}
+	}
+	if ignored != 2 {
+		t.Fatalf("managed DNS warnings = %d, want 2: %+v", ignored, result.Diagnostics)
+	}
+	doc := decodeGenerated(t, result.Config)
+	dns, _ := doc["dns"].(map[string]any)
+	proxyServers, _ := dns["proxy-server-nameserver"].([]any)
+	wantServers := []any{"https://doh.source-resolver.example.test/dns-query"}
+	if !reflect.DeepEqual(proxyServers, wantServers) {
+		t.Fatalf("proxy-server-nameserver = %v, want generated %v", proxyServers, wantServers)
+	}
+	policy, _ := dns["proxy-server-nameserver-policy"].(map[string]any)
+	if _, stale := policy["node.example.test"]; stale {
+		t.Fatalf("legacy base policy entry survived: %v", policy)
+	}
+	if got, _ := policy["node.source.test"].([]any); !reflect.DeepEqual(got, wantServers) {
+		t.Fatalf("generated policy = %v, want node.source.test -> %v", policy, wantServers)
+	}
+	// Regular base DNS is untouched.
+	nameservers, _ := dns["nameserver"].([]any)
+	if len(nameservers) != 1 || nameservers[0] != "https://doh.base-resolver.example.test/dns-query" {
+		t.Fatalf("base nameserver lost: %v", dns["nameserver"])
+	}
+	fallback, _ := dns["fallback"].([]any)
+	if len(fallback) != 1 || fallback[0] != "https://doh.fallback.example.test/dns-query" {
+		t.Fatalf("base fallback lost: %v", dns["fallback"])
+	}
+	filter, _ := dns["fallback-filter"].(map[string]any)
+	if filter["geoip"] != false || filter["geoip-code"] != "US" {
+		t.Fatalf("base fallback-filter lost: %v", dns["fallback-filter"])
+	}
+}
+
+// TestLegacyBaseManagedDNSOnlyIsStripped verifies an old base that only set the
+// managed DNS keys no longer injects them: without source resolvers the output
+// carries neither key and still builds from the regular base DNS.
+func TestLegacyBaseManagedDNSOnlyIsStripped(t *testing.T) {
+	baseYAML := `dns:
+  enable: true
+  nameserver: [https://doh.base.example.test/dns-query]
+  default-nameserver: [192.0.2.53]
+  proxy-server-nameserver: [1.1.1.1]
+  proxy-server-nameserver-policy:
+    other.example.test: [6.6.6.6]
+`
+	model := domain.NewRouting()
+	model.Groups = []domain.Group{{
+		Name:    "G",
+		Type:    domain.GroupTypeSelect,
+		Members: []domain.Member{{Ref: strPtr("DIRECT")}},
+	}}
+	model.Rules = []domain.Rule{"MATCH,G"}
+	input := minimalInput(t, "src", model)
+	input.BaseYAML = baseYAML
+	result, err := (fusion.Builder{}).Build(context.Background(), input)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	doc := decodeGenerated(t, result.Config)
+	dns, _ := doc["dns"].(map[string]any)
+	if _, present := dns["proxy-server-nameserver"]; present {
+		t.Fatalf("legacy proxy-server-nameserver leaked into output: %v", dns)
+	}
+	if _, present := dns["proxy-server-nameserver-policy"]; present {
+		t.Fatalf("legacy proxy-server-nameserver-policy leaked into output: %v", dns)
+	}
+	if result.Diagnostics == nil || !hasDiagCode(result.Diagnostics, "CFG_MANAGED_DNS_IGNORED") {
+		t.Fatalf("missing CFG_MANAGED_DNS_IGNORED warning: %+v", result.Diagnostics)
 	}
 }
 

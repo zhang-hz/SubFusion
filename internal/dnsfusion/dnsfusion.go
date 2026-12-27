@@ -12,7 +12,9 @@
 // The planner owns the DNS sections that are generated from airport sources:
 // "proxy-server-nameserver", "proxy-server-nameserver-policy" and the merged
 // "hosts" mapping. Every other DNS field comes from the base configuration and
-// is only read for precondition checks.
+// is only read for precondition checks. Base values for the generated keys are
+// never read: fusion strips them (with a warning) before planning, so an old
+// profile base can never override the generated policy.
 package dnsfusion
 
 import (
@@ -54,11 +56,9 @@ const (
 	// source without a nameserver-policy falls back silently because that is the
 	// documented normal derivation.
 	CodePolicyMiss domain.DiagnosticCode = "DNS_POLICY_MISS"
-	// CodeBasePolicyPriority is a warning for a source mapping masked by an
-	// existing base policy entry.
-	CodeBasePolicyPriority domain.DiagnosticCode = "DNS_BASE_POLICY_PRIORITY"
 	// CodeNoResolver is a warning for a source that contributes no dedicated
-	// resolver, so its node domains fall back to the base resolver.
+	// resolver, so its node domains fall back to the generated global
+	// proxy-server-nameserver, or to the regular resolver when none exists.
 	CodeNoResolver domain.DiagnosticCode = "DNS_NO_RESOLVER"
 	// CodeDomainInvalid is a warning for a node domain that cannot be used as an
 	// exact policy key.
@@ -85,8 +85,9 @@ var (
 
 // DNSInput is the planner input: the parsed source snapshots in profile order,
 // the merged base configuration and the per-source hosts policy. BaseConfig
-// carries the complete merged mihomo base mapping; the planner reads only its
-// "dns" and "hosts" sections.
+// carries the complete merged mihomo base mapping; the planner reads its "dns"
+// section for regular DNS preconditions and its "hosts" section, and ignores
+// any base "proxy-server-nameserver*" keys.
 //
 // HostsPolicy is keyed by source ID because a source snapshot does not carry
 // its definition; a source marked "ignore" contributes neither hosts entries nor
@@ -95,8 +96,8 @@ var (
 // Pool and GroupNames enable rewriting of DNS server "#name" fragments: the
 // stale source-internal names are mapped to final node/proxy names through the
 // node reference table, and the final routing/base group names are kept as-is.
-// Every generated resolver value (base policy, source policy, source fallback
-// nameserver) is rewritten. When both are empty the planner preserves fragments
+// Every generated resolver value (source policy and source fallback nameserver)
+// is rewritten. When both tables are empty the planner preserves fragments
 // untouched, so a fused configuration with stale tags fails internal validation
 // instead of silently pointing at a wrong target.
 type DNSInput struct {
@@ -111,12 +112,11 @@ type DNSInput struct {
 // derived by the planner; fusion writes the fields into the base DNS section
 // and must not drop base fields it does not touch.
 //
-// NameServers always starts with the base "proxy-server-nameserver" entries,
-// followed by the ordered union of all policy resolvers; Policy always starts
-// with the base policy entries followed by source-derived exact domains.
-// ForceEnable and ForceDefaultNameservers are exceptional overrides: fusion
-// sets "dns.enable: true" / "dns.default-nameserver" when they are set, because
-// the base configuration alone would not satisfy the generated fields.
+// NameServers is the ordered union of all policy resolvers; Policy holds the
+// source-derived exact domains. ForceEnable and ForceDefaultNameservers are
+// exceptional overrides: fusion sets "dns.enable: true" /
+// "dns.default-nameserver" when they are set, because the base configuration
+// alone would not satisfy the generated fields.
 type Plan struct {
 	ForceEnable             bool
 	ForceDefaultNameservers []string
@@ -129,9 +129,9 @@ type Plan struct {
 
 // MatrixRow is one "source + node + domain -> resolver" derivation row of the
 // DNS matrix. It is the diagnostic view of one derived domain: PolicyKey is the
-// policy key that matched (source policy or the base policy that won), Servers
-// and Origin show the effective resolver, Fallback marks a domain without a
-// dedicated resolver and Conflict marks a cross-source conflict.
+// source policy key that matched, Servers and Origin show the effective
+// resolver, Fallback marks a domain without a dedicated resolver and Conflict
+// marks a cross-source conflict.
 type MatrixRow struct {
 	SourceID  string                `json:"source_id"`
 	Node      string                `json:"node,omitempty"`
@@ -164,9 +164,7 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 	baseEnabled := asBool(baseDNS["enable"])
 	baseNameserver := asStrings(baseDNS["nameserver"])
 	baseDefaultNS := asStrings(baseDNS["default-nameserver"])
-	basePSN := asStrings(baseDNS["proxy-server-nameserver"])
 	respectRules := asBool(baseDNS["respect-rules"])
-	basePolicy, _ := parsePolicyMap(baseDNS["proxy-server-nameserver-policy"])
 
 	serverNames := rewriteNames(in)
 	rewriteDiags := domain.Diagnostics{}
@@ -178,9 +176,6 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 		rewriteDiags = append(rewriteDiags, diags...)
 		return rewritten
 	}
-	basePSN = rewrite(basePSN)
-	basePolicy = rewritePolicyEntries(basePolicy, rewrite)
-
 	hosts, hostsDiags, hostsErr := mergeHosts(baseHosts, in.Sources, in.HostsPolicies)
 	plan.Hosts = hosts
 	diags = append(diags, hostsDiags...)
@@ -251,15 +246,14 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 		diags = append(diags, aggregatePolicyMisses(src.SourceID, misses)...)
 		if fallbacks > 0 {
 			diags = append(diags, warning(CodeNoResolver,
-				fmt.Sprintf("source %q contributes no dedicated DNS resolver for %d node domain(s); they fall back to the base resolver", src.SourceID, fallbacks)))
+				fmt.Sprintf("source %q contributes no dedicated DNS resolver for %d node domain(s); they fall back to the generated proxy-server-nameserver, or to the regular resolver when none is generated", src.SourceID, fallbacks)))
 		}
 		scopes = append(scopes, scopeAcc.scopes()...)
 	}
 	plan.Scopes = scopes
 
 	// Policy generation: source order, domain order. Cross-source conflicts are
-	// collected before base priority is applied so the conflict is reported even
-	// when base policy would win.
+	// collected before any further assembly so every disagreement is reported.
 	conflictDiags := domain.Diagnostics{}
 	conflicts := map[string]bool{}
 	generated := make([]domain.PolicyEntry, 0, len(useOrder))
@@ -286,7 +280,7 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 						"resolvers": u.servers,
 					},
 					Message: fmt.Sprintf("node domain %q is mapped to different resolvers by multiple sources", domainName),
-					Hint:    "make the sources agree on one resolver for this domain or override it with a base proxy-server-nameserver-policy entry",
+					Hint:    "make the sources agree on one resolver for this domain",
 				})
 				continue
 			}
@@ -295,27 +289,10 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 	}
 	plan.Matrix = markConflicts(plan.Matrix, conflicts)
 
-	policy := make([]domain.PolicyEntry, 0, len(basePolicy)+len(generated))
-	for _, entry := range basePolicy {
-		policy = append(policy, domain.PolicyEntry{Domain: entry.key, Servers: entry.servers})
-	}
-	for _, entry := range generated {
-		if hit, ok := matchPolicy(entry.Domain, basePolicy); ok {
-			plan.Matrix = setMatrixPolicyKey(plan.Matrix, entry.Domain, hit.key)
-			if !equalStrings(hit.servers, entry.Servers) {
-				msg := fmt.Sprintf("base proxy-server-nameserver-policy key %q wins for node domain %q", hit.key, entry.Domain)
-				diags = append(diags, warning(CodeBasePolicyPriority, msg))
-				plan.Matrix = appendMatrixWarning(plan.Matrix, entry.Domain, msg)
-			}
-			continue
-		}
-		policy = append(policy, entry)
-	}
-	plan.Policy = policy
+	plan.Policy = generated
 
-	nameServers := make([]string, 0, len(basePSN)+len(policy))
-	nameServers = appendUnique(nameServers, basePSN...)
-	for _, entry := range policy {
+	nameServers := make([]string, 0, len(generated))
+	for _, entry := range generated {
 		nameServers = appendUnique(nameServers, entry.Servers...)
 	}
 	plan.NameServers = nameServers
@@ -326,7 +303,7 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 	if len(plan.Policy) > 0 && len(plan.NameServers) == 0 {
 		precondDiags = append(precondDiags, errorDiag(CodePolicyPrecond,
 			"proxy-server-nameserver-policy requires a non-empty proxy-server-nameserver",
-			"add base proxy-server-nameserver entries or node domains that derive resolvers"))
+			"ensure at least one source has DNS enabled and derives node resolvers"))
 	}
 	sourceDerived := len(generated) > 0 || len(conflicts) > 0
 	if !baseEnabled && sourceDerived {
@@ -338,7 +315,7 @@ func (p Planner) Plan(ctx context.Context, in DNSInput) (Plan, domain.Diagnostic
 	if effectiveEnabled && respectRules && len(plan.NameServers) == 0 {
 		precondDiags = append(precondDiags, errorDiag(CodePolicyPrecond,
 			"dns.respect-rules is enabled and requires a non-empty proxy-server-nameserver",
-			"configure base proxy-server-nameserver entries"))
+			"enable source DNS so a proxy-server-nameserver is generated, or disable dns.respect-rules"))
 	}
 	if plan.ForceEnable && len(baseNameserver) == 0 {
 		precondDiags = append(precondDiags, errorDiag(CodeNameserverEmpty,
@@ -390,18 +367,6 @@ func rewriteNames(in DNSInput) map[string]string {
 	return names
 }
 
-// rewritePolicyEntries applies the server tag rewrite to every policy value.
-func rewritePolicyEntries(entries []policyEntry, rewrite func([]string) []string) []policyEntry {
-	if len(entries) == 0 {
-		return entries
-	}
-	out := make([]policyEntry, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, policyEntry{key: entry.key, servers: rewrite(entry.servers)})
-	}
-	return out
-}
-
 func hostsPolicy(policies map[string]domain.HostsPolicy, sourceID string) domain.HostsPolicy {
 	if policies == nil {
 		return domain.HostsPolicyMerge
@@ -427,25 +392,6 @@ func markConflicts(rows []MatrixRow, conflicts map[string]bool) []MatrixRow {
 	for i := range rows {
 		if conflicts[rows[i].Domain] && !rows[i].Fallback {
 			rows[i].Conflict = true
-		}
-	}
-	return rows
-}
-
-func appendMatrixWarning(rows []MatrixRow, domainName, message string) []MatrixRow {
-	for i := range rows {
-		if rows[i].Domain != domainName || rows[i].Fallback {
-			continue
-		}
-		rows[i].Warnings = append(rows[i].Warnings, message)
-	}
-	return rows
-}
-
-func setMatrixPolicyKey(rows []MatrixRow, domainName, policyKey string) []MatrixRow {
-	for i := range rows {
-		if rows[i].Domain == domainName && !rows[i].Fallback {
-			rows[i].PolicyKey = policyKey
 		}
 	}
 	return rows

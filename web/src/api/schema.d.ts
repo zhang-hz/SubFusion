@@ -1180,6 +1180,123 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/{id}/base": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProfileId"];
+            };
+            cookie?: never;
+        };
+        /** 读取 Profile Base 的原始覆盖与有效 DNS/GeoIP 配置 */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["ProfileId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 原始 Base 覆盖、有效 DNS/GeoIP 配置与模板/内核默认值；不包含可编辑的 proxy-server DNS */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProfileBaseView"];
+                    };
+                };
+                /** @description profile 不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description 已存 Base 的 DNS/GeoIP 字段非法 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 结构化更新 Profile Base 的 DNS/GeoIP
+         * @description 只修改请求中出现的字段，null 删除 Base 覆盖并回退到模板/内核默认；其他 Base 段与未知字段保留。
+         *     请求不得包含 dns.proxy-server-nameserver 或 dns.proxy-server-nameserver-policy，否则返回 422 BASE_MANAGED_DNS。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header: {
+                    "X-CSRF-Token": components["parameters"]["CsrfHeader"];
+                };
+                path: {
+                    id: components["parameters"]["ProfileId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProfileBasePatch"];
+                };
+            };
+            responses: {
+                /** @description 更新后的 Profile Base 视图（原始 Base 与有效 DNS/GeoIP 配置） */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProfileBaseView"];
+                    };
+                };
+                /** @description JSON 非法或包含未知字段 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description profile 不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description DNS/GeoIP 字段非法（BASE_INVALID）或包含系统生成的 DNS 字段（BASE_MANAGED_DNS） */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/rulesets/pending": {
         parameters: {
             query?: never;
@@ -1764,11 +1881,167 @@ export interface components {
             summary: components["schemas"]["ImportDiffSummary"];
             changes: components["schemas"]["ImportDiffEntry"][];
         };
+        BaseFallbackFilter: {
+            geoip: boolean;
+            "geoip-code": string;
+            ipcidr: string[];
+            domain: string[];
+        };
+        BaseFallbackFilterOverrides: {
+            geoip?: boolean;
+            "geoip-code"?: string;
+            ipcidr?: string[];
+            domain?: string[];
+        };
+        /** @description 可编辑的 DNS 有效配置；不包含系统生成的 proxy-server DNS */
+        BaseDNSConfig: {
+            enable: boolean;
+            listen: string;
+            ipv6: boolean;
+            /** @enum {string} */
+            "enhanced-mode": "redir-host" | "fake-ip";
+            "fake-ip-range": string;
+            "fake-ip-filter": string[];
+            "use-hosts": boolean;
+            "respect-rules": boolean;
+            "default-nameserver": string[];
+            nameserver: string[];
+            fallback: string[];
+            "fallback-filter": components["schemas"]["BaseFallbackFilter"];
+            "nameserver-policy": {
+                [key: string]: string[];
+            };
+        };
+        /** @description 仅包含 Base 中显式设置的 DNS 字段；系统生成的 proxy-server DNS 永不出现在这里 */
+        BaseDNSOverrides: {
+            enable?: boolean;
+            listen?: string;
+            ipv6?: boolean;
+            /** @enum {string} */
+            "enhanced-mode"?: "redir-host" | "fake-ip";
+            "fake-ip-range"?: string;
+            "fake-ip-filter"?: string[];
+            "use-hosts"?: boolean;
+            "respect-rules"?: boolean;
+            "default-nameserver"?: string[];
+            nameserver?: string[];
+            fallback?: string[];
+            "fallback-filter"?: components["schemas"]["BaseFallbackFilterOverrides"];
+            "nameserver-policy"?: {
+                [key: string]: string[];
+            };
+        };
+        BaseDNSView: {
+            effective: components["schemas"]["BaseDNSConfig"];
+            overrides: components["schemas"]["BaseDNSOverrides"];
+            defaults: components["schemas"]["BaseDNSConfig"];
+        };
+        BaseGeoXUrl: {
+            geoip: string;
+            geosite: string;
+            mmdb: string;
+            asn: string;
+        };
+        BaseGeoXUrlOverrides: {
+            geoip?: string;
+            geosite?: string;
+            mmdb?: string;
+            asn?: string;
+        };
+        /** @description 有效的 GeoIP/geodata 配置；缺省字段使用 mihomo 内核默认值 */
+        BaseGeoIPConfig: {
+            "geodata-mode": boolean;
+            /** @enum {string} */
+            "geodata-loader": "memconservative" | "memc" | "standard";
+            "geo-auto-update": boolean;
+            "geo-update-interval": number;
+            "geox-url": components["schemas"]["BaseGeoXUrl"];
+        };
+        /** @description 仅包含 Base 中显式设置的 GeoIP 字段 */
+        BaseGeoIPOverrides: {
+            "geodata-mode"?: boolean;
+            /** @enum {string} */
+            "geodata-loader"?: "memconservative" | "memc" | "standard";
+            "geo-auto-update"?: boolean;
+            "geo-update-interval"?: number;
+            "geox-url"?: components["schemas"]["BaseGeoXUrlOverrides"];
+        };
+        BaseGeoIPView: {
+            effective: components["schemas"]["BaseGeoIPConfig"];
+            overrides: components["schemas"]["BaseGeoIPOverrides"];
+            defaults: components["schemas"]["BaseGeoIPConfig"];
+        };
+        BaseManagedDNS: {
+            /** @description 由系统按源自动生成、不允许在 Base 中配置的 DNS 字段 */
+            keys: string[];
+            /** @description 旧 Base 中存在并被生成阶段忽略的受管字段（只读提示） */
+            ignored: string[];
+        };
+        ProfileBaseView: {
+            profile_id: string;
+            /** @description 原始 Base YAML 覆盖（与 Profile.base 一致） */
+            base: string;
+            dns: components["schemas"]["BaseDNSView"];
+            geoip: components["schemas"]["BaseGeoIPView"];
+            managed_dns: components["schemas"]["BaseManagedDNS"];
+        };
+        /** @description 只修改出现的子字段；null 删除对应 Base 覆盖 */
+        BaseFallbackFilterPatch: {
+            geoip?: boolean | null;
+            "geoip-code"?: string | null;
+            ipcidr?: string[] | null;
+            domain?: string[] | null;
+        };
+        /**
+         * @description 只修改请求中出现的字段；null 删除 Base 覆盖。未出现的字段与其他 Base 段/未知字段保持不变。
+         *     不得包含 dns.proxy-server-nameserver 与 dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS）。
+         */
+        BaseDNSPatch: {
+            enable?: boolean | null;
+            listen?: string | null;
+            ipv6?: boolean | null;
+            "enhanced-mode"?: string | null;
+            "fake-ip-range"?: string | null;
+            "fake-ip-filter"?: string[] | null;
+            "use-hosts"?: boolean | null;
+            "respect-rules"?: boolean | null;
+            "default-nameserver"?: string[] | null;
+            nameserver?: string[] | null;
+            fallback?: string[] | null;
+            "fallback-filter"?: null | components["schemas"]["BaseFallbackFilterPatch"];
+            "nameserver-policy"?: null | {
+                [key: string]: string[];
+            };
+        };
+        /** @description 只修改出现的 URL 子字段；null 删除对应 Base 覆盖 */
+        BaseGeoXUrlPatch: {
+            geoip?: string | null;
+            geosite?: string | null;
+            mmdb?: string | null;
+            asn?: string | null;
+        };
+        /** @description 只修改出现的字段；null 删除 Base 覆盖并回退到内核默认 */
+        BaseGeoIPPatch: {
+            "geodata-mode"?: boolean | null;
+            "geodata-loader"?: string | null;
+            "geo-auto-update"?: boolean | null;
+            "geo-update-interval"?: number | null;
+            "geox-url"?: null | components["schemas"]["BaseGeoXUrlPatch"];
+        };
+        /**
+         * @description 结构化 Base 更新。dns/geoip 省略表示不修改该段；对象内的 null 删除对应字段。
+         *     不能修改系统生成的 proxy-server DNS；包含这些字段会返回 422 BASE_MANAGED_DNS。
+         */
+        ProfileBasePatch: {
+            dns?: components["schemas"]["BaseDNSPatch"];
+            geoip?: components["schemas"]["BaseGeoIPPatch"];
+        };
         ProfileInput: {
             id?: string;
             name: string;
             source_ids: string[];
             routing_id: string;
+            /** @description Base YAML 片段；不得包含 dns.proxy-server-nameserver / dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS） */
             base?: string;
             output: {
                 /** @enum {string} */

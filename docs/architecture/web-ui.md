@@ -144,7 +144,11 @@ Layout
 
 - **Sources**：`Table rowSelection` 选择源；上移/下移调整顺序。顺序决定节点顺序、DNS policy 顺序与 `!!GROUPID`。源参数不在 profile 覆盖。
 - **Routing**：`Select` 选择 routing；展示组/规则集/规则计数；跳转编辑。
-- **Base**：`Tabs` General / DNS / TUN / Sniffer / Advanced / Raw。常用字段用 `Form`，其余用 CodeMirror；提供恢复内置默认的 `Button`。
+- **Base**：子 `Tabs` DNS / GeoIP / Raw。顶部 `Alert` 明确 `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，DNS 页不提供编辑，Raw 也不能覆盖。
+  - **DNS**：AntD `Form`/`Switch`/`Select mode="tags"`/`Form.List`/`Collapse` 编辑 `enable`、`listen`、`ipv6`、`enhanced-mode`、`fake-ip-range`、`fake-ip-filter`、`use-hosts`、`respect-rules`、`default-nameserver`、`nameserver`、`fallback`、可展开的 `fallback-filter` 与可增删行的 `nameserver-policy`；`恢复模板默认` 清空覆盖。保存只提交与当前有效值不同的字段，回退默认时发送 `null`。
+  - **GeoIP**：`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval` 与 `geox-url` 四个 URL；表单展示 Base 覆盖值，placeholder 展示 mihomo 默认值/“留空使用内核默认”，`恢复内核默认` 清除全部覆盖并发送 `null`。
+  - **Raw**：完整 YAML CodeMirror，保留其他段与未知字段；含受管 DNS 的保存展示后端 422 `BASE_MANAGED_DNS`，不静默丢弃文本。Raw 有未保存修改时 DNS/GeoIP 子页只读（可放弃 Raw 修改）；DNS/GeoIP 有未保存修改时 Raw 只读且顶部保存被阻断，避免互相覆盖。结构化保存成功后同步草稿 `base` 与 Raw 页；Raw 保存成功后重新拉取 Base 视图。
+  - 结构化的 DNS/GeoIP 保存通过 `PATCH /api/profiles/:id/base` 独立提交；Raw 与其他 Profile 字段由顶部保存（`PATCH /api/profiles/:id`）提交。
 - **Output**：inline/providers、provider interval/health-check。
 - **Subscription**：订阅 URL 可复制、`QRCode`、stale/pending `Alert`。
 
@@ -233,6 +237,7 @@ header 的“配置验证”入口跳转 `/profiles/:id/validate`；预览与验
 | INI 预览/提交 | `POST /api/routings/import/preview`、`POST /api/routings` |
 | 组试算 | `POST /api/routings/:id/test-group` |
 | Profile CRUD | `GET/POST /api/profiles`、`GET/PATCH/DELETE /api/profiles/:id` |
+| Profile Base 结构化配置 | `GET/PATCH /api/profiles/:id/base`（DNS/GeoIP 视图与更新；系统生成的 proxy-server DNS 不可编辑/覆盖） |
 | 预览/验证/刷新 | `POST /api/profiles/:id/preview`（含 `validation`）、`POST /api/profiles/:id/refresh` |
 | token 轮换 | `POST /api/subscription-token/rotate`（设置页） |
 | 规则集 pending | `GET /api/rulesets/pending`、`POST /api/rulesets/:rulesetId/approve`、`POST /api/rulesets/:rulesetId/reject` |
@@ -257,6 +262,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 ## 测试
 
-- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、订阅复制、配置验证页成功/失败/未运行/provider 模式、入口导航、移动端隐藏编辑器。
+- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、订阅复制、配置验证页成功/失败/未运行/provider 模式、Profile Base 的 DNS/GeoIP 页面与保存、Raw 同步、`BASE_MANAGED_DNS` 422 展示、Raw 与结构化只读互锁、入口导航、移动端隐藏编辑器。
+- Playwright 冒烟（`web/e2e/profile-base.spec.ts`）在真实 Chromium 中覆盖 Profile Base 的 DNS/GeoIP 保存、CodeMirror Raw 同步与受管 DNS 422 展示；Base API、真实生成与 `mihomo -t` 链路由 Go 集成测试与本地真实 server 验证覆盖。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
 - 静态约束检查：无自研 CSS 文件、无内联样式、无 `Drawer`、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。

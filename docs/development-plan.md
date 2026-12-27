@@ -92,7 +92,7 @@
 
 - 源解析器推导：`proxy-server-nameserver` → 自身监听解引用 → `nameserver-policy` → `nameserver`。
 - hosts 别名 BFS；自身监听识别；无专用 resolver 告警。
-- 生成 `proxy-server-nameserver`/`proxy-server-nameserver-policy`；精确域名；冲突失败；base policy 优先。
+- 生成 `proxy-server-nameserver`/`proxy-server-nameserver-policy`；精确域名；冲突失败；Base 不可覆盖自动生成 policy。
 - 前置条件：dns enable、default-nameserver 纯 IP、respect-rules。
 - DNS 矩阵；常规 DNS 来自 Base；源常规 DNS 忽略。
 

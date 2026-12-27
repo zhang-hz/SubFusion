@@ -108,6 +108,7 @@ func loadBase(extra domain.BaseConfig, profileBaseYAML string) (map[string]any, 
 	if diags.HasErrors() {
 		return nil, baseSections{}, diags, newError(ErrInvalidBase, diags)
 	}
+	diags = append(diags, stripManagedDNS(merged)...)
 
 	sections, sectionDiags := extractBaseSections(merged)
 	diags = append(diags, sectionDiags...)
@@ -115,6 +116,34 @@ func loadBase(extra domain.BaseConfig, profileBaseYAML string) (map[string]any, 
 		return merged, sections, diags, newError(ErrInvalidBase, diags)
 	}
 	return merged, sections, diags, nil
+}
+
+// stripManagedDNS removes the system-generated proxy-server DNS fields from the
+// merged base. They belong to the DNS planner: a legacy base may still carry
+// them, but they must never override the generated policy. The removal is
+// reported as a warning so a stale base is visible in diagnostics instead of
+// silently changing behaviour.
+func stripManagedDNS(merged map[string]any) domain.Diagnostics {
+	dns, ok := merged["dns"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var diags domain.Diagnostics
+	for _, key := range []string{domain.DNSProxyServerNameserver, domain.DNSProxyServerNameserverPolicy} {
+		if _, present := dns[key]; !present {
+			continue
+		}
+		delete(dns, key)
+		diags = append(diags, domain.Diagnostic{
+			Severity: domain.SeverityWarning,
+			Code:     codeManagedDNSIgnored,
+			Scope:    domain.ScopeRender,
+			Location: domain.Location{"section": "dns", "field": key},
+			Message:  fmt.Sprintf("base dns.%s is generated from sources and was ignored", key),
+			Hint:     fmt.Sprintf("remove dns.%s from the profile base; the generated value always wins", key),
+		})
+	}
+	return diags
 }
 
 // yamlDiag converts one strict-YAML violation into a diagnostic.

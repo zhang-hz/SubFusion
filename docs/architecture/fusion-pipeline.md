@@ -126,7 +126,7 @@ mihomo 的节点解析器是全局单例：所有节点的域名解析共享一�
    - 其他条目原样保留。
 3. 否则若源 `nameserver-policy` 命中该域名，使用其值。
 4. 否则使用源 `nameserver`。
-5. 源 DNS 未启用或全部为空时，该源无专用解析器；节点域名回落到 base 的常规解析器，并记录告警。
+5. 源 DNS 未启用或全部为空时，该源无专用解析器；节点域名不生成 policy 条目，解析回落到全局 `proxy-server-nameserver`（由其他源生成时）或常规解析器（没有源生成 `proxy-server-nameserver` 时），并记录 `DNS_NO_RESOLVER` 告警。
 
 `proxy-server-nameserver-policy` 与 `nameserver-policy` 的 `geosite:` / `rule-set:` 键无法在导入期求值；这类键不参与按域名匹配。
 
@@ -149,13 +149,14 @@ DNS 服务器条目的 fragment 可能包含 `#组名`、`#RULES`、`#h3=true`�
 - 默认使用精确域名作为 policy key。
 - 同一域名/后缀被不同源映射到不同解析器时，生成失败并输出冲突清单（源、域名、解析器）。
 - 同一域名映射到相同解析器时去重合并。
-- base 已有 policy 优先；源映射与 base 冲突时 base 生效并记录告警。
+- 生成 policy 只来自源推导结果，不存在 Base 优先条目：`dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 属于生成段，Base 中不允许配置；生成前合并阶段会剥离历史 Base 中残留的这两个字段，并记录每个被忽略字段的 `CFG_MANAGED_DNS_IGNORED` warning。
 - 新节点域名在每次生成时自动生成精确 policy，不需要人工确认。
+- 没有源派生解析器时（例如唯一源未启用 DNS，或节点均为 IP），不生成 `proxy-server-nameserver` 与 policy；mihomo 通过常规 DNS 解析节点域名，Base 的常规 DNS 与前缀条件照常生效。
 
 ### 输出 DNS
 
-- `proxy-server-nameserver`：base 条目 + 所有 policy 引用解析器的有序并集；去重；保持非空。
-- `proxy-server-nameserver-policy`：base policy + 源 policy；保持域名顺序稳定。
+- `proxy-server-nameserver`：所有 policy 引用解析器的有序并集；去重；存在源派生解析器时非空。
+- `proxy-server-nameserver-policy`：源推导生成的精确域名 policy；保持域名与源顺序稳定。
 - 常规 `nameserver`、`fallback`、`fake-ip-*`、`cache-*`、`respect-rules` 等全部来自 base；机场常规 DNS 不输出。
 - 若 base 未启用 DNS 但存在源解析器，生成强制启用 DNS 并补齐必需项；若仍无法满足前置条件则失败。
 - DNS 矩阵作为诊断输出：源、域名、解析器、origin、冲突与告警。
@@ -194,7 +195,8 @@ provider 模式要求配置 `public_base_url`；provider URL 携带当前 genera
 
 | 段 | 来源 | 规则 |
 |---|---|---|
-| general / ports / mode / 常规 DNS / TUN / sniffer / ntp / tls / experimental / profile / geox-url / listeners / tunnels / sub-rules | 内置 base ← profile base | profile 覆盖；机场忽略 |
+| general / ports / mode / 常规 DNS / GeoIP 字段（`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url`）/ TUN / sniffer / ntp / tls / experimental / profile / listeners / tunnels / sub-rules | 内置 base ← profile base | profile 覆盖；机场忽略 |
+| `dns.proxy-server-nameserver` / `dns.proxy-server-nameserver-policy` | 源推导（`dnsfusion`） | 只由生成阶段写入；Base 配置被 API 拒绝（422），残留值在生成时剥离并告警，生成结果优先 |
 | hosts | base ← 源 hosts | base 优先；冲突失败；可按源忽略 |
 | proxies | base 静态节点 + 源节点 | 源节点前缀/过滤/去重；重名失败 |
 | proxy-providers | base + 当前 generation 生成 | provider 模式 |
