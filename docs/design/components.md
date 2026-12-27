@@ -403,7 +403,9 @@ app 接收文件/zip/layers/URLs
   → legacyini.Importer.Preview
   → 返回 ImportTree/routing/report
   → 用户确认
-  → store 保存原生 routing 与 import_meta
+  → store 保存原生 routing 与 import_meta（tree/report/source）
+  → URL 来源后续可经 POST /routings/{id}/refresh 按当前设置重新拉取并 diff
+  → 确认仍走 {import_id, routing_id} 整体替换
 ```
 
 ## 并发与所有权

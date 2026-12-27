@@ -79,6 +79,19 @@ export function useImportPreview() {
   })
 }
 
+/**
+ * 从保存的 INI 来源重新拉取并生成 diff 预览；不修改 routing，确认仍走
+ * POST /routings 的 {import_id, routing_id} 整体替换。
+ */
+export function useRefreshRouting(id: string | undefined) {
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<ImportPreview>(`/routings/${encodeURIComponent(id ?? '')}/refresh`, {
+        method: 'POST',
+      }),
+  })
+}
+
 export function useTestGroup(id: string | undefined) {
   return useMutation({
     mutationFn: (request: GroupTestRequest) =>

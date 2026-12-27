@@ -60,6 +60,7 @@ func (h *apiHandler) routes() {
 	m.HandleFunc("/api/routings/import/preview", h.handleImportPreview)
 	m.HandleFunc("/api/routings/{id}", h.handleRouting)
 	m.HandleFunc("/api/routings/{id}/test-group", h.handleGroupTest)
+	m.HandleFunc("/api/routings/{id}/refresh", h.handleRoutingRefresh)
 
 	m.HandleFunc("/api/profiles", h.handleProfiles)
 	m.HandleFunc("/api/profiles/{id}", h.handleProfile)

@@ -10,7 +10,7 @@ const session = {
   expires_at: '2099-01-01T00:00:00Z',
 }
 
-type ApiResult = { status?: number; body: unknown }
+type ApiResult = { status?: number; body: unknown | (() => unknown) }
 
 const defaultApi: Record<string, ApiResult> = {
   '/api/auth/me': { body: session },
@@ -43,10 +43,12 @@ async function mockApi(page: Page, routes: Record<string, ApiResult>): Promise<v
         })
         return
       }
+      const resolvedBody =
+        typeof result.body === 'function' ? (result.body as () => unknown)() : result.body
       await route.fulfill({
         status: result.status ?? 200,
         contentType: 'application/json',
-        body: JSON.stringify(result.body),
+        body: JSON.stringify(resolvedBody),
       })
     },
   )
@@ -246,4 +248,131 @@ test('新建源 Modal 居中并在取消后关闭', async ({ page }) => {
 
   await dialog.getByRole('button', { name: /取\s*消/ }).click()
   await expect(dialog).toBeHidden()
+})
+
+test('路由列表同步 INI：自动打开居中 Modal、展示 diff 并确认整体替换', async ({ page }) => {
+  const routingDetail = {
+    id: 'rt-sync',
+    name: '同步路由',
+    model: 'version: 1\ngroups:\n  - name: OldGroup\n    type: select\n    members:\n      - ref: DIRECT\n',
+    counts: { groups: 2, rulesets: 1, rules: 2 },
+    refreshable: true,
+    import_source: {
+      refreshable: true,
+      entry: 'raw.githubusercontent.com',
+      urls: ['gist.githubusercontent.com'],
+      layers: [],
+    },
+    groups: [
+      { name: '🚀 节点选择', type: 'select', members: [{ kind: 'all', value: 'true' }] },
+      { name: 'OldGroup', type: 'select', members: [{ kind: 'ref', value: 'DIRECT' }] },
+    ],
+    rulesets: [],
+    rules: ['MATCH,🚀 节点选择'],
+    compile_options: { enable_rules: true, overwrite_base_rules: true },
+  }
+  const replacedDetail = {
+    ...routingDetail,
+    model: 'version: 1\ngroups:\n  - name: NewGroup\n    type: select\n    members:\n      - ref: DIRECT\n',
+    counts: { groups: 4, rulesets: 1, rules: 1 },
+    groups: [
+      { name: '🚀 节点选择', type: 'select', members: [{ kind: 'all', value: 'true' }] },
+      { name: 'NewGroup', type: 'select', members: [{ kind: 'ref', value: 'DIRECT' }] },
+    ],
+    rules: ['MATCH,🚀 节点选择'],
+  }
+  const preview = {
+    import_id: 'imp-e2e-sync',
+    routing: {
+      model: replacedDetail.model,
+      counts: replacedDetail.counts,
+      groups: replacedDetail.groups,
+      rulesets: [],
+      rules: [{ rule: 'MATCH,🚀 节点选择', type: 'MATCH' }],
+    },
+    tree: {
+      ref: 'https://raw.githubusercontent.com/o/r/main/main.ini',
+      kind: 'entry',
+      source: 'url',
+      hash: 'abc123',
+      items: 4,
+    },
+    report: { groups: 4, rulesets: 1, rules: 1, unsupported: [], diagnostics: [] },
+    diff: {
+      target_routing_id: 'rt-sync',
+      changed: true,
+      summary: {
+        groups: { added: 1, removed: 1, modified: 0, reordered: false },
+        rulesets: { added: 0, removed: 0, modified: 0, reordered: false },
+        rules: { added: 0, removed: 0, modified: 0, reordered: false },
+        compile_options: { added: 0, removed: 0, modified: 0, reordered: false },
+        node_ops: { added: 0, removed: 0, modified: 0, reordered: false },
+        total: { added: 1, removed: 1, modified: 0, reordered: false },
+      },
+      changes: [
+        { kind: 'groups', op: 'add', name: 'NewGroup' },
+        { kind: 'groups', op: 'remove', name: 'OldGroup' },
+      ],
+    },
+    diagnostics: [
+      {
+        severity: 'warning',
+        code: 'INI015',
+        scope: 'routing',
+        message: 'historical group typo ".[]DIRECT" normalized to "[]DIRECT"',
+      },
+    ],
+  }
+  let currentDetail = routingDetail
+  await mockApi(page, {
+    ...defaultApi,
+    'GET /api/routings': {
+      body: [
+        { id: 'rt-sync', name: '同步路由', counts: { groups: 2, rulesets: 1, rules: 2 }, refreshable: true },
+        { id: 'rt-native', name: '原生路由', counts: { groups: 1, rulesets: 0, rules: 1 }, refreshable: false },
+      ],
+    },
+    '/api/routings/rt-sync': { body: () => currentDetail },
+    'POST /api/routings/rt-sync/refresh': { body: preview },
+    'POST /api/routings': {
+      body: () => {
+        currentDetail = replacedDetail
+        return replacedDetail
+      },
+    },
+    '/api/rulesets/pending': { body: { items: [] } },
+  })
+
+  await page.goto('/routing')
+  await expect(page.getByRole('heading', { name: '路由' })).toBeVisible()
+  await expect(page.getByText('可同步', { exact: true })).toBeVisible()
+  await expect(page.getByText('不可同步', { exact: true })).toBeVisible()
+  const syncRow = page.getByRole('row', { name: /同步路由/ })
+  await expect(syncRow.getByRole('button', { name: /同步 INI/ })).toBeEnabled()
+  const nativeRow = page.getByRole('row', { name: /原生路由/ })
+  await expect(nativeRow.getByRole('button', { name: /同步 INI/ })).toBeDisabled()
+
+  await syncRow.getByRole('button', { name: /同步 INI/ }).click()
+  await expect(page).toHaveURL(/\/routing\/rt-sync\?sync=1$/)
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expectHorizontallyCentered(page, dialog)
+  await expect(dialog.getByText('重新导入会整体替换现有 routing')).toBeVisible()
+  await expect(dialog.getByText(/所有手工修改都会被导入结果替换/)).toBeVisible()
+  await expect(dialog.getByText('替换后不会自动刷新 Profile 当前配置')).toBeVisible()
+  await expect(dialog.getByText('NewGroup')).toBeVisible()
+  await expect(dialog.getByText('INI015')).toBeVisible()
+
+  const commitRequest = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === '/api/routings' && request.method() === 'POST',
+  )
+  await dialog.getByRole('button', { name: '确认整体替换' }).click()
+  const request = await commitRequest
+  expect(request.postDataJSON()).toEqual({ import_id: 'imp-e2e-sync', routing_id: 'rt-sync' })
+
+  await expect(page.getByText('已从 INI 来源同步并整体替换 routing')).toBeVisible()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('组 4')).toBeVisible()
 })

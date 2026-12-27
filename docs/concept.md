@@ -77,7 +77,7 @@ SubFusion 的系统范围包括：
 ## 使用模型
 
 1. **添加源**：录入机场 YAML URL 或链接订阅；配置前缀、include/exclude、伪节点规则、hosts 策略与请求头。系统测试拉取并展示节点统计、解析器推导、ignored sections 与告警。
-2. **建立路由**：导入 ACL4SSR/subconverter INI，或直接维护原生 routing。导入是快照；重新导入展示 diff，确认后整体替换。
+2. **建立路由**：导入 ACL4SSR/subconverter INI，或直接维护原生 routing。URL 导入保存可刷新的来源，可随时重新拉取、查看 diff 并确认整体替换；上传/zip/粘贴/本地导入是快照，重新导入同样先 diff 再整体替换。
 3. **创建 Profile**：选择有序源子集、routing、base、输出模式；预览生成结果、校验报告与 DNS 矩阵。
 4. **发布与订阅**：刷新生成当前配置；客户端通过 `/sub/{profileId}.yaml?token=...` 拉取。provider 模式额外提供当前 generation 的 provider 内容。
 5. **持续维护**：源内容在订阅请求时实时拉取；规则集内容变化进入待确认；当前配置在校验通过后原子替换，失败时保持原状。
@@ -94,6 +94,6 @@ SubFusion 的系统范围包括：
 
 - 内联与 provider 两种输出都能通过 `mihomo -t`，且 DNS 作用域矩阵与源解析器一致。
 - 同一域名在不同源上要求不同解析器时，系统明确失败，不产生静默错误配置。
-- INI 的条目级片段、整文件级联、多 layer、zip 导入产生一致的 routing 模型；重新导入可 diff。
+- INI 的条目级片段、整文件级联、多 layer、zip 导入产生一致的 routing 模型；重新导入可 diff，URL 来源可同步且失败不改动当前 routing。
 - 源/规则集拉取失败时，当前配置继续服务；无当前配置时返回可诊断的 503。
 - Web UI 只使用 Ant Design 组件与官方图标，CodeMirror 仅用于 YAML/JSON 与 diff；运行时不依赖 Node.js。

@@ -12,10 +12,11 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
   type TableProps,
 } from 'antd'
-import { ImportOutlined, PlusOutlined } from '@ant-design/icons'
+import { ImportOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons'
 import { useCreateRouting, useDeleteRouting, useRoutings } from '../api/routings'
 import type { RoutingSummary } from '../api/types'
 import { LoadingBlock } from '../components/DiagnosticsTable'
@@ -121,10 +122,35 @@ export function RoutingListPage() {
       render: (value: string | undefined) => formatDateTime(value),
     },
     {
+      title: 'INI 同步',
+      key: 'sync',
+      width: 110,
+      render: (_value, record) =>
+        record.refreshable ? <Tag color="blue">可同步</Tag> : <Tag>不可同步</Tag>,
+    },
+    {
       title: '操作',
       key: 'actions',
       render: (_value, record) => (
         <Space size="small">
+          <Tooltip
+            title={
+              record.refreshable
+                ? '打开编辑器并同步保存的 INI URL 来源'
+                : '该路由没有可同步的 URL 来源；打开编辑器查看原因'
+            }
+          >
+            <span>
+              <Button
+                size="small"
+                icon={<SyncOutlined />}
+                disabled={!record.refreshable}
+                onClick={() => navigate(`/routing/${record.id ?? ''}?sync=1`)}
+              >
+                同步 INI
+              </Button>
+            </span>
+          </Tooltip>
           <Button size="small" onClick={() => navigate(`/routing/${record.id ?? ''}`)} disabled={!record.id}>
             编辑
           </Button>

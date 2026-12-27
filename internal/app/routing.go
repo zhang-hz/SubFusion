@@ -165,6 +165,7 @@ func routingDetailFromRecord(record domain.RoutingRecord, routing domain.Routing
 		Rulesets:       rulesets,
 		Rules:          rules,
 		CompileOptions: routing.CompileOptions,
+		ImportSource:   routingImportSourceForRecord(record),
 	}
 }
 
@@ -201,11 +202,12 @@ func routingRulesetKind(ruleset domain.Ruleset) string {
 // model.
 func routingSummaryFromModel(record domain.RoutingRecord, routing domain.Routing) RoutingSummary {
 	return RoutingSummary{
-		ID:        record.ID,
-		Name:      record.Name,
-		Counts:    countRouting(routing),
-		CreatedAt: record.CreatedAt,
-		UpdatedAt: record.UpdatedAt,
+		ID:          record.ID,
+		Name:        record.Name,
+		Counts:      countRouting(routing),
+		Refreshable: routingRefreshable(record),
+		CreatedAt:   record.CreatedAt,
+		UpdatedAt:   record.UpdatedAt,
 	}
 }
 
@@ -395,6 +397,48 @@ func (s *Service) DeleteRouting(ctx context.Context, id string) error {
 // PreviewImport converts one import request. Converted failures stay a
 // successful preview with diagnostics and no import id, as documented.
 func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportPreview, error) {
+	return s.previewImport(ctx, req)
+}
+
+// RefreshRouting re-fetches the saved INI source of one routing with the current
+// settings (GitHub mirror, allow_private_sources) and returns an import preview
+// diffed against the current model. It never modifies the routing: committing
+// the returned import_id through CreateRouting remains the only write path, so a
+// failed refresh leaves the stored model and import metadata untouched. A
+// routing without a refreshable saved source is rejected with
+// ROUTING_NOT_REFRESHABLE.
+func (s *Service) RefreshRouting(ctx context.Context, id string) (ImportPreview, error) {
+	routingID := strings.TrimSpace(id)
+	record, err := s.Store.GetRouting(ctx, routingID)
+	if errors.Is(err, store.ErrNotFound) {
+		return ImportPreview{}, notFound("ROUTING_NOT_FOUND", "routing "+routingID+" does not exist")
+	}
+	if err != nil {
+		return ImportPreview{}, err
+	}
+	source, imported := importSourceForRecord(record)
+	if !imported || !source.Refreshable {
+		reason := source.Reason
+		if !imported {
+			reason = "routing was not imported from an INI source; there is no saved source to sync"
+		}
+		return ImportPreview{}, conflict("ROUTING_NOT_REFRESHABLE", "routing cannot be refreshed: "+reason)
+	}
+	if s.Importer == nil {
+		return ImportPreview{}, unavailable("IMPORT_UNAVAILABLE", "INI import engine is not wired")
+	}
+	ctx, cancel := s.operationContext(ctx)
+	defer cancel()
+	return s.previewImport(ctx, ImportRequest{
+		Entry:           source.Entry,
+		URLs:            append([]string(nil), source.URLs...),
+		TargetRoutingID: routingID,
+	})
+}
+
+// previewImport is the shared import preview use case behind both the import
+// wizard and routing source synchronization.
+func (s *Service) previewImport(ctx context.Context, req ImportRequest) (ImportPreview, error) {
 	if s.Importer == nil {
 		return ImportPreview{}, unavailable("IMPORT_UNAVAILABLE", "INI import engine is not wired")
 	}
@@ -430,7 +474,12 @@ func (s *Service) PreviewImport(ctx context.Context, req ImportRequest) (ImportP
 	if err != nil {
 		return ImportPreview{}, err
 	}
-	importMetaJSON, err := json.Marshal(map[string]any{"tree": result.Tree, "report": result.Report})
+	source := deriveImportSource(req)
+	importMetaJSON, err := json.Marshal(storedImportMeta{
+		Tree:   result.Tree,
+		Report: result.Report,
+		Source: &source,
+	})
 	if err != nil {
 		return ImportPreview{}, fmt.Errorf("app: encode import metadata: %w", err)
 	}

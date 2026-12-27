@@ -5,8 +5,11 @@ export interface ApiMockRoute {
   /** 完整路径（含 /api 前缀）精确匹配，或用正则匹配完整 URL。 */
   match: string | RegExp
   status?: number
-  body?: unknown
+  /** 响应体；函数形式在请求时求值，用于模拟会被写操作改变的服务端状态。 */
+  body?: unknown | (() => unknown)
   headers?: Record<string, string>
+  /** 可选延迟（毫秒），用于断言 loading 态。 */
+  delayMs?: number
 }
 
 export interface RecordedRequest {
@@ -53,8 +56,12 @@ export function installApiMock(routes: ApiMockRoute[]) {
         { status: 404, headers: { 'Content-Type': 'application/json' } },
       )
     }
+    if (route.delayMs) {
+      await new Promise((resolve) => setTimeout(resolve, route.delayMs))
+    }
     const status = route.status ?? 200
-    const payload = route.body === undefined ? undefined : JSON.stringify(route.body)
+    const resolvedBody = typeof route.body === 'function' ? route.body() : route.body
+    const payload = resolvedBody === undefined ? undefined : JSON.stringify(resolvedBody)
     return new Response(payload, {
       status,
       headers: { 'Content-Type': 'application/json', ...route.headers },

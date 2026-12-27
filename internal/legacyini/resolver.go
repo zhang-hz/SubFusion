@@ -502,11 +502,15 @@ func (r *resolver) fetchURL(parsed *url.URL) (readResult, error) {
 		return readResult{}, newError(errorDiag(CodeFetch,
 			fmt.Sprintf("import URL scheme %q is not supported", canonical.Scheme)))
 	}
-	display := canonical.Redacted()
+	display := safeURLDisplay(&canonical)
 	content, err := r.fetcher.Fetch(r.ctx, canonical.String(), r.request.AllowPrivate)
 	if err != nil {
+		rawURLs := []string{canonical.String()}
+		if parsed != nil {
+			rawURLs = append(rawURLs, parsed.String())
+		}
 		return readResult{}, newError(withHint(errorDiag(CodeFetch,
-			fmt.Sprintf("fetch %s: %v", display, err)),
+			fmt.Sprintf("fetch %s: %s", display, scrubImportURL(err.Error(), rawURLs...))),
 			"check the import URL; private network targets require allow_private_sources"))
 	}
 	if len(content) > MaxImportFileBytes {

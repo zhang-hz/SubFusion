@@ -63,9 +63,92 @@ func (f mirrorFetcher) Fetch(ctx context.Context, ref string, allowPrivate bool)
 	effective, applied := githubmirror.Apply(f.prefix, f.targets, ref)
 	content, err := f.fetcher.Fetch(ctx, effective, allowPrivate)
 	if err != nil && applied {
-		return nil, errors.New(githubmirror.ScrubURL(err.Error(), effective))
+		return nil, errors.New(scrubImportURL(err.Error(), effective, ref))
 	}
 	return content, err
+}
+
+// safeURLDisplay is the display form of an import URL used by the import tree,
+// diagnostics and error messages: scheme, host and path only. Userinfo, query
+// and fragment are dropped, so saved access tokens and credentials never appear
+// in trees, API responses or logs. The canonical full URL stays the dedupe key
+// and fetch target.
+func safeURLDisplay(target *url.URL) string {
+	if target == nil {
+		return ""
+	}
+	safe := url.URL{
+		Scheme: strings.ToLower(target.Scheme),
+		Host:   strings.ToLower(target.Host),
+		Path:   target.Path,
+	}
+	return safe.String()
+}
+
+// scrubImportURL replaces raw URLs and their masked userinfo renderings in a
+// transport error with the safe display form. The Go HTTP client renders the
+// request URL (including query tokens) in its errors, so scrubbing is what keeps
+// saved URLs and tokens out of diagnostics.
+func scrubImportURL(text string, rawURLs ...string) string {
+	for _, raw := range rawURLs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		safe := safeURLDisplay(parsed)
+		variants := urlRenderings(raw, parsed)
+		for _, variant := range variants {
+			if variant == "" || variant == safe {
+				continue
+			}
+			text = strings.ReplaceAll(text, variant, safe)
+		}
+		text = githubmirror.ScrubURL(text, raw)
+		// A mirror error renders prefix + raw URL, so the raw reference can appear
+		// again after userinfo scrubbing; drop every rendering a second time.
+		for _, variant := range variants {
+			if variant == "" || variant == safe {
+				continue
+			}
+			text = strings.ReplaceAll(text, variant, safe)
+		}
+	}
+	return text
+}
+
+// urlRenderings returns the URL forms a transport error may contain: the raw
+// URL, the URL without userinfo and the masked userinfo renderings Go's HTTP
+// client produces. Query strings are kept so they can be replaced with the
+// query-free safe display.
+func urlRenderings(raw string, parsed *url.URL) []string {
+	variants := make([]string, 0, 5)
+	add := func(value string) {
+		for _, existing := range variants {
+			if existing == value {
+				return
+			}
+		}
+		if value != "" {
+			variants = append(variants, value)
+		}
+	}
+	add(raw)
+	withoutUser := *parsed
+	withoutUser.User = nil
+	add(withoutUser.String())
+	if parsed.User != nil {
+		for _, mask := range []string{"***", "xxxxx"} {
+			masked := *parsed
+			masked.User = url.UserPassword(parsed.User.Username(), mask)
+			add(masked.String())
+		}
+		add(strings.Replace(raw, parsed.User.String()+"@", "", 1))
+	}
+	return variants
 }
 
 // Fetch implements Fetcher.

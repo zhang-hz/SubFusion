@@ -114,6 +114,7 @@ Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的
 - 合并：组覆盖保留位置；ruleset 去重；node_ops 追加；FINAL 最后覆盖。
 - 错误：缺失引用、循环、越界、zip slip、PCRE 构造、unsupported type、非法正则。
 - 重新导入 diff；整体替换提示手工修改丢失。
+- 导入来源存储与旧 `tree` 推断；URL-only / URL+layers 同步、上传/zip/本地快照不可刷新；同步失败不改 routing；镜像/SSRF 设置按当前值生效；URL 凭据与 query token 不出现在展示/错误。
 
 ### 存储与 API
 
@@ -130,6 +131,7 @@ Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的
 
 - AntD 组件渲染；页面路由；表单校验；错误/空态/加载态。
 - 源测试、INI 导入向导、组编辑器、规则集 pending diff、Profile 预览、订阅复制。
+- 路由同步 INI：可用性/禁用原因、加载、diff、手工修改警告、无变化“已是最新”、确认替换、失败诊断、居中 Modal、窄屏隐藏完整 diff、列表入口自动打开。
 - 静态约束：无自研 CSS 文件/内联样式；无 ProComponents/Tailwind/拖拽库；CodeMirror 仅 YAML/JSON/diff。
 - 窄屏隐藏复杂编辑器；订阅轻操作可用。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅；用 `page.route` 模拟管理 API，不依赖 Go 后端。
@@ -148,6 +150,7 @@ Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的
 - 合成 VPN1/VPN2 + ACL4SSR INI：inline 与 provider 输出均通过 `mihomo -t`。
 - DNS 矩阵：每个机场节点域名映射到自身有效 resolver；无串用；policy 前置满足。
 - INI 五种输入形态均可导入；重新导入有 diff；错误场景有稳定诊断。
+- URL 导入可同步：上游修改后刷新出 diff、确认整体替换、再次刷新无变化；上游失败或 INI 非法不改变 routing。
 - 订阅请求超时/失败时返回当前配置 + stale；无当前配置 503。
 - 规则集 pending 不进入生成；批准后下一次生成生效。
 - provider 与主配置同 generation；旧 URL 404。

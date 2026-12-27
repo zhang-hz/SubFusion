@@ -441,14 +441,14 @@ export function RoutingImportPage() {
                 type="warning"
                 showIcon
                 title="提交会整体替换现有 routing"
-                description={`目标：${targetLabel}（${targetRoutingId}）。当前模型（含所有手工修改）会被导入结果完全替换，且不保留历史版本。`}
+                description={`目标：${targetLabel}（${targetRoutingId}）。当前模型（含所有手工修改）会被导入结果完全替换，且不保留历史版本。URL 导入会保存可刷新的来源，之后可在编辑器“同步 INI”；含上传文件、zip、粘贴层或本地路径的导入是快照，不能同步。`}
               />
             ) : (
               <Alert
                 type="warning"
                 showIcon
                 title="提交会创建原生 routing"
-                description="导入是快照；确认后保存原生 routing 与 import_meta，之后需要手工在原始 YAML 中维护。"
+                description="确认后保存原生 routing 与 import_meta。URL 导入会保存可刷新的来源，之后可在路由编辑器“同步 INI”；含上传文件、zip、粘贴层或本地路径的导入是快照，不能同步，之后需要手工在原始 YAML 中维护。"
               />
             )}
             {replacing ? null : (

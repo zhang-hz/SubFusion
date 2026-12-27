@@ -145,7 +145,7 @@ function DuplicateTable({ duplicates }: { duplicates: ImportReportDuplicate[] })
 }
 
 /** ImportDiagnostics 汇总未支持语法、诊断与重复定义，供解析结果与预览页复用。 */
-function ImportDiagnostics({ preview }: { preview: ImportPreview }) {
+export function ImportDiagnostics({ preview }: { preview: ImportPreview }) {
   const diagnostics = preview.diagnostics ?? []
   const duplicates = preview.report?.duplicates ?? []
   return (
@@ -553,4 +553,3 @@ export function ImportModelPreview({ preview, target }: ImportModelPreviewProps)
     </Flex>
   )
 }
-

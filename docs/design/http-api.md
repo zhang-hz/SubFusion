@@ -242,13 +242,14 @@
 
 ### DTO
 
-列表项只有计数摘要：
+列表项只有计数摘要与 `refreshable`（是否可从保存的 INI URL 来源同步）：
 
 ```json
 {
   "id": "acl4ssr",
   "name": "ACL4SSR DIY",
   "counts": {"groups": 55, "rulesets": 47, "rules": 651},
+  "refreshable": true,
   "created_at": "...",
   "updated_at": "..."
 }
@@ -284,6 +285,13 @@
   ],
   "rules": ["DOMAIN-SUFFIX,example.test,🚀 SubProxy", "MATCH,🚀 SubProxy"],
   "compile_options": {"enable_rules": true, "overwrite_base_rules": true},
+  "refreshable": true,
+  "import_source": {
+    "refreshable": true,
+    "entry": "raw.githubusercontent.com",
+    "urls": ["gist.githubusercontent.com"],
+    "layers": []
+  },
   "created_at": "...",
   "updated_at": "..."
 }
@@ -292,6 +300,8 @@
 - `groups[].members` 是声明式成员选择器（`kind` + `value`），不是展开后的节点列表；展开结果只能通过 `test-group` 按 Profile 节点池计算。组参数 `url`/`interval`/`timeout`/`tolerance`/`strategy`/`hash_key` 按需出现。
 - `rulesets[].kind` 是单一来源类型：`url`/`geosite`/`geoip`/`inline`；`inline` 携带内联规则行，其余来源只有引用字段。规则集在 Profile 生成时按已批准内容展开为内联 `rules`，不生成 rule-providers。
 - `rules` 是路由模型的显式规则字符串，按模型顺序；`MATCH` 唯一且最后。
+- `import_source` 只在 routing 来自 INI 导入时返回；`entry`/`urls`/`layers` 是安全展示：URL 只展示 host（不含凭据、query、fragment 与路径），上传/粘贴/本地引用只展示文件名；`reason` 在不可刷新时说明原因。原生 routing 不返回该字段。
+- `refreshable` 是来源是否可同步的摘要；原生 routing 与上传/zip/粘贴/本地路径的快照导入为 `false`。
 
 ### 端点
 
@@ -304,6 +314,7 @@
 | `DELETE /api/routings/:id` | 删除；被 profile 引用返回 409 |
 | `POST /api/routings/import/preview` | INI 导入预览；带 `target_routing_id` 时返回重新导入 diff |
 | `POST /api/routings/:id/test-group` | 组匹配试算（完整匹配节点列表） |
+| `POST /api/routings/:id/refresh` | 从保存的 INI URL 来源同步：重新拉取/解析并返回与当前 routing 的 diff；不修改 routing |
 
 ### `POST /api/routings/import/preview`
 
@@ -377,9 +388,23 @@ Content-Type 二选一：
 ### `POST /api/routings`（import 提交）
 
 - 新建：`{"import_id": "...", "name": "..."}` 返回 201。也可直接带 `model`。
-- 重新导入：`{"import_id": "...", "routing_id": "acl4ssr"}` 返回 200，整体替换该 routing 的 `model` 与 `import_meta`，保留 ID 与名称；替换会丢失旧模型的全部手工修改，不保留历史版本。
+- 重新导入或确认同步：`{"import_id": "...", "routing_id": "acl4ssr"}` 返回 200，整体替换该 routing 的 `model` 与 `import_meta`（含新的导入来源描述），保留 ID 与名称；替换会丢失旧模型的全部手工修改，不保留历史版本。
 - `routing_id` 必须搭配 `import_id`，否则 400 `IMPORT_REQUIRED`；同时给出不同 `id` 与 `routing_id` 返回 400 `ROUTING_ID_CONFLICT`；目标不存在返回 404 `ROUTING_NOT_FOUND`。
 - 创建与替换都先校验模型再落库；替换是单条原子 UPDATE，失败时不修改现有 routing。
+
+### 导入来源与 `POST /api/routings/:id/refresh`
+
+导入提交在 routing 的 `import_meta` 中保存 `tree`、`report` 与 `source` 来源描述：
+
+- URL 入口 + URL 层（含 URL-only 的第一个 URL 作入口、其余作层）是可刷新来源：`source.refreshable=true`，保存可重新拉取的入口 URL 与 URL 层，并沿用导入时的 URL-only 入口提升语义。
+- 含上传文件、zip、粘贴/内联层、本地引用、`import_root` 或非 URL 层的导入是快照：`source.refreshable=false` 并记录 `reason`；不保存 INI 正文或本地内容，`entry`/`urls`/`layers` 只保存安全展示形式。
+- 旧 routing 兼容：`import_meta` 只有 `tree` 且根节点为 URL（`kind=entry`、`source=url`）时，以树根 URL 作为来源；树中 `kind=layer` 的 URL 子节点一并恢复为 URL 层。出现非 URL 层、非 URL 入口，或旧树中的 URL 凭据已被脱敏时不可刷新。
+- `POST /api/routings/:id/refresh`（无请求体，需会话与 CSRF）：读取保存的来源，使用**当前设置**（`github_mirror_prefix`、`github_mirror_targets`、`allow_private_sources`）重新拉取并走与导入相同的 legacyini 解析，返回与 import preview 同构的 `import_id`/`routing`/`tree`/`report`/`diff`/`diagnostics`；`diff.target_routing_id` 恒为当前 routing。本端点只创建待提交预览，不修改 routing。
+- 上游不可达或 INI 非法：返回 200 + `import_id: null` + 真实 `diagnostics`（如 `INI009`/`INI007`），不产生可提交的半成品，routing 保持不变；`.[]DIRECT` 兼容告警（`INI015`）与其他解析告警照常返回。
+- 上游内容与当前模型一致：`diff.changed=false`，仍返回 `import_id`（提交路径不变）；UI 显示“已是最新”且不要求替换。
+- 不可刷新（原生 routing 或快照导入）返回 409 `ROUTING_NOT_REFRESHABLE`，`message` 带保存的原因；routing 不存在返回 404 `ROUTING_NOT_FOUND`；当前模型不可解析返回 422 `ROUTING_INVALID`。
+- 确认替换继续调用 `POST /api/routings` 的 `{import_id, routing_id}`：整体替换模型与 `import_meta`（含新的来源描述），保留 ID 与名称；失败不修改 routing。替换成功后不自动刷新 Profile 当前配置，仍由之后的 Profile 预览或订阅重新生成。
+- 安全：保存的 URL 仅用于重新拉取（可能包含访问 token），不出现在日志、错误响应或 `import_source` 展示中；同步仍走导入时的 SSRF 与 GitHub 镜像规则，镜像只改变实际请求目标，来源标识、ImportTree 与诊断仍按原始 URL 的安全展示形式输出。
 
 ### `POST /api/routings/:id/test-group`
 

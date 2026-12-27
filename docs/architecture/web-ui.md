@@ -49,8 +49,8 @@ Layout
 | `/` | 轻概览 | Row / Col / Card / Statistic / Badge / Alert / Button |
 | `/sources` | 源列表 | Card / Table / Input.Search / Select / Button / Tag / Badge / Modal |
 | `/sources/:id` | 源详情与编辑 | Tabs / Form / Input / Select / Switch / Descriptions / Alert |
-| `/routing` | 路由列表 | Card / Table / Button / Modal |
-| `/routing/:id` | 路由编辑器 | Tabs / Table / Select / Descriptions / Modal / Alert |
+| `/routing` | 路由列表 | Card / Table / Button / Modal / Tag / Tooltip |
+| `/routing/:id` | 路由编辑器 | Tabs / Table / Select / Descriptions / Modal / Alert / Tooltip |
 | `/routing/import` | INI 导入向导 | Steps / Upload.Dragger / Form / Table / Tree / Alert / Modal |
 | `/profiles` | Profile 列表 | Card / List / Table / Badge / Button / Modal |
 | `/profiles/:id` | Profile 编辑器 | Splitter / Tabs / Form / Table / Select / Switch / CodeMirror |
@@ -89,6 +89,13 @@ Layout
 ## 路由编辑器
 
 `Tabs`：策略组 / 规则集 / 规则 / 原始 YAML。前三者读取路由详情返回的结构化模型摘要（`groups`/`rulesets`/`rules`），不提供结构化增删改；模型编辑在原始 YAML 中完成，保存前由服务端校验。
+
+路由来源与同步：
+
+- 顶部展示来源 `Alert`：可同步的 URL 导入路由说明入口 host、URL 层与替换语义；不可刷新的导入路由展示 `import_source.reason`；原生 routing 明确说明没有 INI 同步来源。Header 的“同步 INI”按钮只有 `import_source.refreshable=true` 时可用，禁用时 Tooltip 给出原因。
+- 点击“同步 INI”打开居中 `Modal`（宽 1100；窄屏 100%）：显示 loading，随后按结果展示真实错误/解析诊断、与当前 routing 的 diff（桌面端复用 `ImportDiffSection` 的 Table，含手工修改丢失警告）以及“替换后不会自动刷新 Profile 当前配置”的说明。无变化显示“已是最新”，不提供替换；上游/解析失败展示真实诊断且不提供替换。
+- 有差异时“确认整体替换”复用 `POST /api/routings` 的 `{import_id, routing_id}`，成功后关闭弹窗、更新详情缓存与编辑器模型/计数；确认失败保留弹窗并展示真实错误，当前 routing 不变。替换后 Profile 当前配置不自动刷新。
+- 路由列表的“INI 同步”列用 Tag 标识“可同步/不可同步”；可同步行提供“同步 INI”入口，跳转 `/routing/:id?sync=1` 并自动打开同步预览，不可同步行按钮禁用并提示原因。
 
 **策略组**：
 
@@ -134,7 +141,7 @@ Layout
 
 向导不生成最终配置，也不把中间模型伪装成最终 rules；最终展开结果以 Profile 预览/订阅为准。
 
-重新导入走同一向导；完成前展示与当前 routing 的 diff，并提示整体替换会丢失手工修改。
+重新导入走同一向导；完成前展示与当前 routing 的 diff，并提示整体替换会丢失手工修改。Commit 页说明 URL 导入会保存可刷新来源（之后可在编辑器“同步 INI”），含上传文件、zip、粘贴层或本地路径的导入保存为不可同步快照。
 
 ## Profile 编辑器
 
@@ -231,6 +238,7 @@ header 的“配置验证”入口跳转 `/profiles/:id/validate`；预览与验
 | 源测试/拉取 | `POST /api/sources/test`、`POST /api/sources/:id/fetch` |
 | 路由 CRUD | `GET/POST /api/routings`、`GET/PATCH/DELETE /api/routings/:id` |
 | INI 预览/提交 | `POST /api/routings/import/preview`、`POST /api/routings` |
+| 路由来源同步 | `POST /api/routings/:id/refresh`（预览 + diff；确认复用 `POST /api/routings`） |
 | 组试算 | `POST /api/routings/:id/test-group` |
 | Profile CRUD | `GET/POST /api/profiles`、`GET/PATCH/DELETE /api/profiles/:id` |
 | 预览/验证/刷新 | `POST /api/profiles/:id/preview`（含 `validation`）、`POST /api/profiles/:id/refresh` |
@@ -245,6 +253,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 - `Grid.useBreakpoint` 判断窄屏。
 - 窄屏隐藏路由、Base、导入向导、预览编辑等复杂编辑器，展示 `Alert` 或只读 `Descriptions`/`Table`。
+- 路由同步弹窗在窄屏保留居中 `Modal`、差异摘要与手工修改/不自动刷新警告，隐藏完整 diff 表。
 - 保留订阅 URL 复制、二维码、刷新、启停等轻操作。
 - 不写自研响应式 CSS；只用 AntD 断点与组件属性。
 
@@ -257,6 +266,6 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 ## 测试
 
-- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、订阅复制、配置验证页成功/失败/未运行/provider 模式、入口导航、移动端隐藏编辑器。
+- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、路由 INI 同步（可用性/加载/diff/无变化/确认替换/错误/窄屏隐藏完整 diff/列表入口）、订阅复制、配置验证页成功/失败/未运行/provider 模式、入口导航、移动端隐藏编辑器。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
 - 静态约束检查：无自研 CSS 文件、无内联样式、无 `Drawer`、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。
