@@ -61,6 +61,25 @@ func (h *apiHandler) handleGroupTest(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
+// handleRoutingRefresh serves POST /api/routings/{id}/refresh: it re-fetches
+// the saved INI source and returns a preview diffed against the stored model.
+// It never modifies the routing; confirmation reuses POST /api/routings.
+func (h *apiHandler) handleRoutingRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	id := r.PathValue("id")
+	h.withCSRF(func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+		preview, err := h.service.RefreshRouting(r.Context(), id)
+		if err != nil {
+			h.writeFailure(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+	})(w, r)
+}
+
 func (h *apiHandler) listRoutings(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 	routings, err := h.service.Routings(r.Context())
 	if err != nil {

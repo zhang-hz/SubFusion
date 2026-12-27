@@ -590,7 +590,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 路由列表 */
+        /** 路由列表（含 refreshable 标记） */
         get: {
             parameters: {
                 query?: never;
@@ -903,6 +903,83 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["GroupTestResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routings/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["RoutingId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 从已保存的 INI 来源同步：重新拉取/解析并返回与当前 routing 的 diff，不修改 routing
+         * @description 使用导入时保存的 URL 入口与 URL 层，以当前设置（GitHub 镜像、allow_private_sources）
+         *     重新走同一套 legacyini 解析，并返回与导入预览同构的 import_id/tree/report/routing/diff/diagnostics。
+         *     本端点不写入 routing；确认替换仍通过 `POST /routings` 的 `{import_id, routing_id}`。
+         *     不可刷新（原生 routing、上传/zip/粘贴/本地路径快照）返回 409 `ROUTING_NOT_REFRESHABLE`；
+         *     上游不可达或 INI 非法时返回 200 + diagnostics，`import_id` 为 null，不产生可提交的半成品；
+         *     `.[]DIRECT` 兼容告警（INI015）照常保留。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "X-CSRF-Token": components["parameters"]["CsrfHeader"];
+                };
+                path: {
+                    id: components["parameters"]["RoutingId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 与导入预览同构的预览；上游/解析失败时 import_id 为 null 且 diagnostics 有 error */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ImportPreview"];
+                    };
+                };
+                /** @description routing 不存在（ROUTING_NOT_FOUND） */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description 路由没有可刷新的 INI 来源（ROUTING_NOT_REFRESHABLE），原因见 message */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description 当前 routing 模型不可解析（ROUTING_INVALID） */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
             };
@@ -1674,10 +1751,12 @@ export interface components {
                 rulesets?: number;
                 rules?: number;
             };
+            /** @description 是否可从此前保存的 INI URL 来源重新拉取同步；原生 routing 与快照导入为 false */
+            refreshable: boolean;
             created_at?: string;
             updated_at?: string;
         };
-        /** @description 路由详情。model 是原生 routing YAML；groups/rulesets/rules 是同一份已存模型解析出的结构化摘要，读取时解析失败返回 422 ROUTING_INVALID 与真实诊断，不返回半成品。列表接口只返回 RoutingSummary。 */
+        /** @description 路由详情。model 是原生 routing YAML；groups/rulesets/rules 是同一份已存模型解析出的结构化摘要，读取时解析失败返回 422 ROUTING_INVALID 与真实诊断，不返回半成品。列表接口只返回 RoutingSummary。来自 INI 导入的 routing 附带 import_source 来源摘要；原生 routing 缺席该字段。 */
         Routing: components["schemas"]["RoutingSummary"] & {
             /** @description 原生 routing YAML */
             model: string;
@@ -1685,6 +1764,20 @@ export interface components {
             rulesets: components["schemas"]["RoutingRulesetSummary"][];
             rules: string[];
             compile_options: components["schemas"]["RoutingCompileOptions"];
+            import_source?: components["schemas"]["RoutingImportSource"];
+        };
+        /** @description 保存的 INI 导入来源摘要（安全展示）。仅当 routing 来自 INI 导入时返回；entry/urls 中的 URL 只展示 host，不含凭据、query、fragment 或路径，其他引用只展示文件名。 */
+        RoutingImportSource: {
+            /** @description 是否可使用当前设置从保存的 URL 来源重新拉取解析 */
+            refreshable: boolean;
+            /** @description 入口的安全展示（URL 仅 host；上传/本地引用为文件名） */
+            entry?: string;
+            /** @description URL 层的安全展示（仅 host，顺序与导入时一致） */
+            urls: string[];
+            /** @description 非 URL 层（上传、粘贴、本地引用）的安全展示文件名 */
+            layers: string[];
+            /** @description 不可刷新原因；refreshable=true 时缺席 */
+            reason?: string;
         };
         RoutingCompileOptions: {
             /** @description false 时最终配置不输出规则集与显式规则，也不再要求 MATCH */
@@ -1736,7 +1829,7 @@ export interface components {
             name?: string;
             model?: string;
             import_id?: string;
-            /** @description 非空时用 import_id 预览整体替换该 routing，id 与名称保持不变 */
+            /** @description 非空时用 import_id 预览整体替换该 routing，id 与名称保持不变；替换同时保存新的 import_meta（含导入来源） */
             routing_id?: string;
         };
         RoutingPatch: {
@@ -1776,6 +1869,7 @@ export interface components {
             /** @description 非空时与现有 routing 做模型 diff；目标不存在返回 404 */
             target_routing_id?: string;
         };
+        /** @description 导入预览响应；`POST /routings/import/preview` 与 `POST /routings/{id}/refresh` 共用同一结构。 */
         ImportPreview: {
             import_id?: string | null;
             /** @description 导入后的路由中间模型；导入失败时不返回 */

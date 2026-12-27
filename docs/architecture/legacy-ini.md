@@ -173,6 +173,7 @@ imports:
 - zip 引用相对 bundle entry 解析；禁止 zip slip。
 - 禁止路径逃逸、symlink 逃逸与越界读取。
 - 限制：深度 8；单文件 5MB；单次总 20MB；最多 10,000 条目；按 canonical path/URL 检测循环。
+- ImportTree 与诊断中的 URL 只展示安全形式（scheme/host/path，不含 userinfo、query 与 fragment）；完整 URL 只作为拉取目标与去重键，URL 中的访问 token 不进入日志或响应展示。
 
 ## 合并语义
 
@@ -200,13 +201,14 @@ INI 节点操作是全局操作，作用于 profile 选中的全部源：
 
 节点操作的执行顺序由 [配置融合流水线](fusion-pipeline.md) 固定；组匹配看到最终名称。
 
-## 重新导入
+## 重新导入与来源同步
 
-- 保存原始层、引用与内容 hash；不把 INI 作为运行时依赖。
-- 重新导入时解析新内容，生成 ImportTree 与新 routing 预览。
-- UI 展示与当前 routing 的 diff；确认后整体替换。
-- 整体替换会丢失手工修改；确认前明确提示。
-- 导入失败不修改当前 routing；只返回诊断。
+- 导入提交保存原生 routing 与 `import_meta`（`tree`、`report`、`source`）；不保存 INI 正文作为运行时依赖。
+- `source` 区分可刷新 URL 来源与快照：URL 入口 + URL 层（含 URL-only 的入口提升）可刷新；上传文件、zip、内联层、本地路径与 `import_root` 是快照，`refreshable=false` 并记录原因，不把正文或本地内容写入元数据。
+- 旧 routing 的 `import_meta` 只有 `tree` 时，URL 根节点（及 URL 层子节点）可作为刷新来源；非 URL 入口/层或已脱敏的 URL 凭据不可刷新。
+- 同步/刷新读取保存的来源，用当前设置（GitHub 镜像、`allow_private_sources`）重新拉取，并复用同一套 legacyini 解析、级联与合并语义，生成新的 ImportTree、routing 预览与模型级 diff；解析告警（含 `.[]DIRECT` → `INI015`）完整保留。
+- 同步只生成预览，不修改 routing；不可刷新返回 `ROUTING_NOT_REFRESHABLE`；上游/解析失败返回真实诊断且不产生可提交预览。
+- UI 展示与当前 routing 的 diff；确认后整体替换模型与来源。整体替换会丢失手工修改且不保留历史，确认前明确提示；替换后 Profile 当前配置不自动刷新，由之后预览/订阅重新生成。
 
 ## 兼容性矩阵
 
@@ -258,5 +260,6 @@ INI 节点操作是全局操作，作用于 profile 选中的全部源：
 - 节点操作全局应用；机场前缀最后。
 - 所有规则最终内联；MATCH 唯一且最后。
 - 重新导入整体替换，不静默保留手工修改。
+- URL 入口 + URL 层可重新拉取同步；快照导入不可刷新并说明原因。
 
 详细词法、合并算法与诊断见 [INI 解析与转换](../design/ini-parser.md)。

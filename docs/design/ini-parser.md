@@ -132,6 +132,7 @@ resolve(entry, base):
 - zip 内路径必须规范化且不越出 bundle 根；禁止 zip slip。
 - URL 默认拒绝私网/回环/链路本地地址；受 `allow_private_sources` 控制。
 - 配置 `github_mirror_prefix` 且 host 命中 `github_mirror_targets` 时，GitHub 文件 URL 的实际请求为「前缀 + 原始 URL」，SSRF 校验作用于实际 mirror 主机；引用 canonical key、ImportTree 与诊断仍使用原始 URL，镜像失败不静默回退直连。
+- ImportTree、诊断与错误信息中的 URL 只展示 scheme/host/path 的安全形式，不包含 userinfo、query 与 fragment；完整 URL 只用于拉取、去重与循环检测，URL 中的访问 token 不进入日志或响应展示。
 - 资源上限：深度 8、单文件 5MiB、单次总 20MiB、条目 10,000；超限报 `INI003`。
 - 循环检测按规范化路径/URL 的 canonical key；循环报 `INI002`。
 
@@ -324,12 +325,13 @@ INI sections
 
 转换后 routing 必须通过原生 routing 校验：组名唯一、成员可解析、规则目标存在、MATCH 唯一最后。
 
-## 重新导入
+## 重新导入与来源同步
 
-- 保存原始层、引用与 hash；不保存 INI 为运行时依赖。
-- 重新导入生成新 routing 预览；与当前 routing 做模型级 diff。
-- 确认后整体替换；提示手工修改会丢失。
-- 导入失败不修改当前 routing；只返回诊断。
+- 导入提交保存原生 routing 与 `import_meta`（`tree`、`report`、`source`）；不保存 INI 为运行时依赖。
+- URL 入口 + URL 层（含 URL-only 的入口提升）是可刷新来源；上传文件、zip、内联层、本地路径与 `import_root` 是快照并记录原因，元数据不保存正文。旧 `import_meta` 只有 `tree` 时，从 URL 根节点与 URL 层子节点恢复来源；非 URL 入口/层或已脱敏的 URL 凭据不可刷新。
+- 同步/刷新重新拉取来源并复用同一套解析器，生成新 routing 预览；与当前 routing 做模型级 diff，兼容告警（如 `INI015`）完整保留。
+- 同步只产生预览；不可刷新返回 `ROUTING_NOT_REFRESHABLE`，上游/解析失败返回真实诊断且不产生可提交预览。
+- 确认后整体替换模型与来源，提示手工修改会丢失；替换后 Profile 当前配置不自动刷新，由之后预览/订阅重新生成。
 
 ## 诊断
 
@@ -403,4 +405,5 @@ layers:
 - 合并顺序确定；重复处理可预测。
 - 所有规则最终内联；MATCH 唯一且最后。
 - 导入失败不改变当前 routing。
+- URL 来源可重新拉取同步；快照不可刷新且原因可诊断；保存的 URL 凭据与 token 不进入展示、日志或错误。
 - 路径/URL/zip 访问受 import_root、SSRF 与大小限制约束。

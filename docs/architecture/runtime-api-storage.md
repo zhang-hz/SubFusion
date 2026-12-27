@@ -62,6 +62,7 @@ https://example.com/p/{profileId}/{generationId}/{sourceId}.yaml?token={globalTo
 | `GET/PATCH/DELETE /api/routings/:id` | 路由详情/修改/删除 |
 | `POST /api/routings/import/preview` | INI 导入预览（multipart/JSON） |
 | `POST /api/routings/:id/test-group` | 组匹配试算 |
+| `POST /api/routings/:id/refresh` | 从保存的 INI URL 来源重新拉取并返回 diff（不修改 routing） |
 | `GET/POST /api/profiles` | Profile 列表/创建 |
 | `GET/PATCH/DELETE /api/profiles/:id` | Profile 详情/修改/删除 |
 | `POST /api/profiles/:id/preview` | 生成预览（不发布） |
@@ -75,7 +76,7 @@ https://example.com/p/{profileId}/{generationId}/{sourceId}.yaml?token={globalTo
 
 `rulesetId` 是规则集 URL 的稳定内部标识（hash），避免 URL 路径编码问题；规则集内容仍按 URL 去重与确认。
 
-`POST /api/routings/import/preview` 接收文件、zip、entrypoint、layers、URLs 与 import_root 依据；返回 ImportTree、routing 预览、ImportReport 与临时 `import_id`。提交接口使用 `import_id` 保存原生 routing 与 import_meta。
+`POST /api/routings/import/preview` 接收文件、zip、entrypoint、layers、URLs 与 import_root 依据；返回 ImportTree、routing 预览、ImportReport 与临时 `import_id`。提交接口使用 `import_id` 保存原生 routing 与 import_meta；import_meta 保存 ImportTree、ImportReport 与导入来源（可刷新 URL 来源或快照原因）。`POST /api/routings/:id/refresh` 从保存的 URL 来源按当前设置重新拉取并返回 diff；确认替换仍复用 `POST /api/routings` 的 `{import_id, routing_id}`。
 
 ## 认证与授权
 

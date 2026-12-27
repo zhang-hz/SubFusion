@@ -82,7 +82,7 @@ CREATE TABLE routings (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   model_yaml TEXT NOT NULL,
-  import_meta TEXT NOT NULL DEFAULT '', -- JSON
+  import_meta TEXT NOT NULL DEFAULT '', -- JSON: tree/report/source
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -168,6 +168,7 @@ CREATE INDEX idx_routing_imports_routing ON routing_imports(routing_id, position
 - `source_ids` 是 JSON 数组，不建关联表；应用层校验源存在与唯一性。
 - `ruleset_approved` / `ruleset_pending` 以 URL hash 为 identity；规则集内容可被多个 routing 共享。
 - `provider_current` 每 profile/source 一行；写入新 generation 时覆盖，旧 generation 不保留。
+- `routings.import_meta` 保存 `tree`、`report` 与 `source` 来源描述：可刷新 URL 来源保存重新拉取所需的入口/URL 层；快照只保存安全展示与不可刷新原因；不保存 INI 正文、zip 或本地文件内容。旧行只有 `tree` 时由应用层按 URL 树推断来源。
 - 无配置历史表、无 provider 历史表。
 
 ## 迁移

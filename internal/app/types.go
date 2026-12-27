@@ -212,13 +212,16 @@ type RoutingCounts struct {
 	Rules    int `json:"rules"`
 }
 
-// RoutingSummary is the list representation of a routing.
+// RoutingSummary is the list representation of a routing. Refreshable reports
+// whether the routing can be re-fetched from a saved INI URL source; native
+// routings and snapshot imports are false.
 type RoutingSummary struct {
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Counts    RoutingCounts `json:"counts"`
-	CreatedAt time.Time     `json:"created_at"`
-	UpdatedAt time.Time     `json:"updated_at"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Counts      RoutingCounts `json:"counts"`
+	Refreshable bool          `json:"refreshable"`
+	CreatedAt   time.Time     `json:"created_at"`
+	UpdatedAt   time.Time     `json:"updated_at"`
 }
 
 // RoutingDetail is the detail representation of a routing: the native model
@@ -233,6 +236,22 @@ type RoutingDetail struct {
 	Rulesets       []RoutingRulesetSummary `json:"rulesets"`
 	Rules          []string                `json:"rules"`
 	CompileOptions domain.CompileOptions   `json:"compile_options"`
+	// ImportSource summarizes the saved INI import source. It is absent for a
+	// native routing that was not created from an INI import.
+	ImportSource *RoutingImportSource `json:"import_source,omitempty"`
+}
+
+// RoutingImportSource is the detail summary of a routing's saved INI import
+// source. Entry, URLs and Layers are display-safe references: URL entries are
+// reduced to their host, local paths to their base name, and credentials, query
+// strings and fragments never reach the client. Reason is set when the routing
+// cannot be re-fetched from the saved source.
+type RoutingImportSource struct {
+	Refreshable bool     `json:"refreshable"`
+	Entry       string   `json:"entry,omitempty"`
+	URLs        []string `json:"urls"`
+	Layers      []string `json:"layers"`
+	Reason      string   `json:"reason,omitempty"`
 }
 
 // RoutingGroupSummary is one policy group of the native routing model. Members

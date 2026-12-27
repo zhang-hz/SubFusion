@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   Alert,
   App as AntdApp,
@@ -16,10 +16,11 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   type TableProps,
 } from 'antd'
-import { SaveOutlined } from '@ant-design/icons'
+import { SaveOutlined, SyncOutlined } from '@ant-design/icons'
 import { useProfiles } from '../api/profiles'
 import {
   useApproveRuleset,
@@ -27,7 +28,13 @@ import {
   useRejectRuleset,
   useRulesetDiff,
 } from '../api/rulesets'
-import { useRouting, useTestGroup, useUpdateRouting } from '../api/routings'
+import {
+  useCreateRouting,
+  useRefreshRouting,
+  useRouting,
+  useTestGroup,
+  useUpdateRouting,
+} from '../api/routings'
 import type {
   GroupTestMember,
   GroupTestResult,
@@ -43,6 +50,10 @@ import { LoadingBlock } from '../components/DiagnosticsTable'
 import { ErrorAlert } from '../components/ErrorAlert'
 import { GroupMemberTags, RulesetSourceText } from '../components/RoutingSummary'
 import {
+  RoutingSourceAlert,
+  RoutingSyncModal,
+} from '../components/RoutingSync'
+import {
   groupTypeLabels,
   rulesetFormatLabels,
   rulesetKindColors,
@@ -52,6 +63,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard'
 import { errorMessage } from '../utils/errors'
 import { formatBytes } from '../utils/format'
+import { syncUnavailableReason } from '../utils/routingSync'
 
 function PendingRulesetsSection() {
   const { message } = AntdApp.useApp()
@@ -705,14 +717,87 @@ function RoutingEditorContent({ routingId, routing }: RoutingEditorContentProps)
   const navigate = useNavigate()
   const { message } = AntdApp.useApp()
   const isMobile = useIsMobile()
+  const [searchParams, setSearchParams] = useSearchParams()
   const updateRouting = useUpdateRouting(routingId)
+  const refreshSync = useRefreshRouting(routingId)
+  const createRouting = useCreateRouting()
   const [model, setModel] = useState(() => routing.model ?? '')
   const [savedModel, setSavedModel] = useState(() => routing.model ?? '')
   const [activeTab, setActiveTab] = useState('groups')
+  const autoSyncRequested = searchParams.get('sync') === '1'
+  const [syncOpen, setSyncOpen] = useState(
+    () => autoSyncRequested && routing.import_source?.refreshable === true,
+  )
+  const [syncCommitError, setSyncCommitError] = useState<unknown>(null)
+  const autoSyncRef = useRef(false)
 
   const dirty = model !== savedModel
+  const syncAvailable = routing.import_source?.refreshable === true
 
   useUnsavedGuard(dirty)
+
+  const clearSyncParam = () => {
+    if (searchParams.get('sync')) {
+      setSearchParams({}, { replace: true })
+    }
+  }
+
+  const openSync = () => {
+    setSyncCommitError(null)
+    createRouting.reset()
+    refreshSync.reset()
+    setSyncOpen(true)
+    refreshSync.mutate()
+  }
+
+  const closeSync = () => {
+    setSyncOpen(false)
+    setSyncCommitError(null)
+    createRouting.reset()
+    refreshSync.reset()
+    clearSyncParam()
+  }
+
+  // 路由列表的“同步 INI”入口通过 ?sync=1 打开编辑器并自动触发一次同步预览；
+  // 弹窗初始打开状态由 query 直接初始化，effect 只发起请求，避免级联渲染。
+  useEffect(() => {
+    if (autoSyncRef.current || !autoSyncRequested) {
+      return
+    }
+    autoSyncRef.current = true
+    if (routing.import_source?.refreshable) {
+      refreshSync.mutate()
+    }
+  }, [autoSyncRequested, routing.import_source?.refreshable, refreshSync])
+
+  const handleSyncRetry = () => {
+    setSyncCommitError(null)
+    createRouting.reset()
+    refreshSync.reset()
+    refreshSync.mutate()
+  }
+
+  const handleSyncConfirm = async () => {
+    const importID = refreshSync.data?.import_id
+    if (!importID) {
+      return
+    }
+    setSyncCommitError(null)
+    try {
+      const updated = await createRouting.mutateAsync({
+        import_id: importID,
+        routing_id: routingId,
+      })
+      setModel(updated.model ?? '')
+      setSavedModel(updated.model ?? '')
+      setSyncOpen(false)
+      clearSyncParam()
+      message.success('已从 INI 来源同步并整体替换 routing')
+    } catch (error) {
+      // 保留弹窗并展示真实错误；失败时当前 routing 未被修改。
+      setSyncCommitError(error)
+    }
+  }
 
   const handleSave = async () => {
     try {
@@ -735,6 +820,17 @@ function RoutingEditorContent({ routingId, routing }: RoutingEditorContentProps)
           {dirty ? <Tag color="gold">有未保存修改</Tag> : null}
         </Space>
         <Space>
+          <Tooltip title={syncUnavailableReason(routing)}>
+            <span>
+              <Button
+                icon={<SyncOutlined />}
+                disabled={!syncAvailable}
+                onClick={openSync}
+              >
+                同步 INI
+              </Button>
+            </span>
+          </Tooltip>
           <Button onClick={() => navigate('/routing')}>返回列表</Button>
           <Button
             type="primary"
@@ -750,6 +846,7 @@ function RoutingEditorContent({ routingId, routing }: RoutingEditorContentProps)
         </Space>
       </Flex>
 
+      <RoutingSourceAlert routing={routing} />
       {updateRouting.isError ? <ErrorAlert error={updateRouting.error} title="保存路由失败" /> : null}
 
       <Card>
@@ -801,6 +898,21 @@ function RoutingEditorContent({ routingId, routing }: RoutingEditorContentProps)
           ]}
         />
       </Card>
+      <RoutingSyncModal
+        open={syncOpen}
+        routing={routing}
+        isMobile={isMobile}
+        preview={refreshSync.data}
+        loading={refreshSync.isPending}
+        error={refreshSync.isError ? refreshSync.error : null}
+        commitError={syncCommitError}
+        confirming={createRouting.isPending}
+        onRetry={handleSyncRetry}
+        onClose={closeSync}
+        onConfirm={() => {
+          void handleSyncConfirm()
+        }}
+      />
     </Flex>
   )
 }
