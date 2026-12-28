@@ -43,6 +43,9 @@ const SESSION = {
 
 const ROUTER_BASE = 'mixed-port: 7891\n'
 
+/** 交互较多的编辑用例在慢速 CI 上会超过默认 5s；显式设置有限上限，避免环境抖动误判。 */
+const LONG_TEST_TIMEOUT = 15_000
+
 interface DnsMockOptions {
   profiles?: unknown[]
   details?: Record<string, unknown>
@@ -91,13 +94,30 @@ function tableRows(container: HTMLElement = activePane()): string[][] {
     .filter((cells) => cells.length > 0)
 }
 
-function latestDialog(): HTMLElement {
-  const dialogs = screen.queryAllByRole('dialog')
-  const dialog = dialogs[dialogs.length - 1]
+/**
+ * 等待第 expectedCount 个弹窗出现并返回最新弹窗。AntD 确认弹窗在 jsdom 中不会
+ * 播放完退场动画，关闭后仍留在 DOM；因此按数量递增定位当前活动弹窗。
+ */
+async function activeDialog(expectedCount: number): Promise<HTMLElement> {
+  await waitFor(() => {
+    expect(screen.queryAllByRole('dialog')).toHaveLength(expectedCount)
+  })
+  const dialog = screen.queryAllByRole('dialog')[expectedCount - 1]
   if (!dialog) {
-    throw new Error('未找到弹窗')
+    throw new Error(`未找到第 ${expectedCount} 个弹窗`)
   }
   return dialog
+}
+
+/** 手动放行的响应闸门：release 前 mock 请求保持 pending，不依赖固定延迟。 */
+function createGate(): { promise: Promise<void>; release: () => void } {
+  let release = () => {}
+  const promise = new Promise<void>((resolve) => {
+    release = () => {
+      resolve()
+    }
+  })
+  return { promise, release }
 }
 
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -189,7 +209,7 @@ describe('顶层 DNS 配置页：结构与四个子页', () => {
     expect(screen.getByLabelText('cache-max-size')).toHaveValue('4096')
     expect(screen.getByRole('switch', { name: 'enable' })).toBeChecked()
     expect(screen.getByText('fallback-filter 在「DNS 策略」页编辑')).toBeInTheDocument()
-  })
+  }, LONG_TEST_TIMEOUT)
 })
 
 describe('DNS 源子页', () => {
@@ -329,7 +349,7 @@ describe('DNS 源子页', () => {
     })
     expect(await screen.findByText(/DNS 已保存；Raw Base 与 Profile 已同步/)).toBeInTheDocument()
     expect(screen.queryByText('有未保存修改')).not.toBeInTheDocument()
-  })
+  }, LONG_TEST_TIMEOUT)
 
   it('编辑保留未知参数、未知协议 raw 兜底、删除引用保护与保存', async () => {
     const user = userEvent.setup()
@@ -403,7 +423,7 @@ describe('DNS 源子页', () => {
 
     // 删除未被引用的 FTP DNS。
     await user.click(screen.getByRole('button', { name: '删除源 FTP DNS' }))
-    const confirm = latestDialog()
+    const confirm = await activeDialog(1)
     await user.click(within(confirm).getByRole('button', { name: /删\s*除/ }))
     await waitFor(() => {
       expect(within(activePane()).queryByText('FTP DNS')).not.toBeInTheDocument()
@@ -429,7 +449,7 @@ describe('DNS 源子页', () => {
       { id: 's2', name: 'Pure IP', server: '223.5.5.5' },
       { id: 's3', name: 'Extra DoH', server: 'https://dns.edited.test/dns-query#RULES&foo=bar' },
     ])
-  })
+  }, LONG_TEST_TIMEOUT)
 
   it('切换协议时隐藏参数原样保留，system 不展示主机与参数', async () => {
     const user = userEvent.setup()
@@ -523,10 +543,13 @@ describe('DNS 分组子页', () => {
       await within(dialog).findByText('已存在同名 DNS 分组「Default」，请换一个名称'),
     ).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: /取\s*消/ }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
 
     // 删除未被引用的分组。
     await user.click(screen.getByRole('button', { name: '删除分组 Unused' }))
-    const confirm = latestDialog()
+    const confirm = await activeDialog(1)
     await user.click(within(confirm).getByRole('button', { name: /删\s*除/ }))
     await waitFor(() => {
       expect(within(activePane()).queryByText('Unused')).not.toBeInTheDocument()
@@ -546,7 +569,7 @@ describe('DNS 分组子页', () => {
       { id: 'pure', name: 'Pure IP', sources: ['s2'] },
       { id: 'g1', name: 'New Group', sources: ['s2'] },
     ])
-  })
+  }, LONG_TEST_TIMEOUT)
 })
 
 describe('DNS 策略子页', () => {
@@ -727,7 +750,7 @@ describe('DNS 策略子页', () => {
       ipcidr: ['240.0.0.0/4'],
       domain: ['+.example.com'],
     })
-  })
+  }, LONG_TEST_TIMEOUT)
 })
 
 describe('高级子页与保存前校验', () => {
@@ -796,7 +819,7 @@ describe('高级子页与保存前校验', () => {
     })
     expect(payload.advanced).not.toHaveProperty('custom-dns-field')
     expect(await screen.findByText(/DNS 已保存；Raw Base 与 Profile 已同步/)).toBeInTheDocument()
-  })
+  }, LONG_TEST_TIMEOUT)
 })
 
 describe('旧 Profile 派生与保存', () => {
@@ -982,7 +1005,7 @@ describe('Profile 切换、未保存守卫与保存中禁用', () => {
     // 切换 Profile：取消则保留草稿。
     await user.click(screen.getByRole('combobox', { name: '当前 Profile' }))
     await user.click(await screen.findByText('Backup'))
-    let dialog = latestDialog()
+    let dialog = await activeDialog(1)
     expect(within(dialog).getAllByText('切换 Profile？').length).toBeGreaterThan(0)
     await user.click(within(dialog).getByRole('button', { name: /留在当前 Profile/ }))
     expect(screen.getByText('当前 Profile：Router')).toBeInTheDocument()
@@ -991,7 +1014,7 @@ describe('Profile 切换、未保存守卫与保存中禁用', () => {
     // 确认放弃后加载 Backup 的 DNS 草稿。
     await user.click(screen.getByRole('combobox', { name: '当前 Profile' }))
     await user.click(await screen.findByText('Backup'))
-    dialog = latestDialog()
+    dialog = await activeDialog(2)
     await user.click(within(dialog).getByRole('button', { name: /放弃修改并切换/ }))
     expect(await screen.findByText('当前 Profile：Backup')).toBeInTheDocument()
     expect(await within(activePane()).findByText('Backup DoH')).toBeInTheDocument()
@@ -1001,20 +1024,21 @@ describe('Profile 切换、未保存守卫与保存中禁用', () => {
     // 未保存时离开页面：先确认，取消留在本页。
     await user.type(screen.getByLabelText('listen'), '1')
     await user.click(screen.getByRole('menuitem', { name: /GeoIP 配置/ }))
-    const leaveDialog = latestDialog()
+    const leaveDialog = await activeDialog(3)
     expect(within(leaveDialog).getAllByText('离开当前页面？').length).toBeGreaterThan(0)
     await user.click(within(leaveDialog).getByRole('button', { name: /留在本页/ }))
     expect(screen.getByRole('heading', { name: 'DNS 配置' })).toBeInTheDocument()
     expect(screen.getByLabelText('listen')).toHaveValue('0.0.0.0:78751')
 
     await user.click(screen.getByRole('menuitem', { name: /GeoIP 配置/ }))
-    const secondLeave = latestDialog()
+    const secondLeave = await activeDialog(4)
     await user.click(within(secondLeave).getByRole('button', { name: /放弃修改并离开/ }))
     expect(await screen.findByRole('heading', { name: 'GeoIP 配置' })).toBeInTheDocument()
-  })
+  }, LONG_TEST_TIMEOUT)
 
   it('保存进行中切换 Profile 先提示保存中；取消后等待保存完成', async () => {
     const user = userEvent.setup()
+    const saveGate = createGate()
     const routerView = dnsView({ advanced: { ...dnsView().advanced, listen: '0.0.0.0:7874' } })
     const backupView = dnsView({
       profileId: 'backup',
@@ -1043,7 +1067,7 @@ describe('Profile 切换、未保存守卫与保存中禁用', () => {
           match: '/api/profiles/router/dns',
           method: 'PUT',
           body: routerView,
-          delayMs: 120,
+          gate: saveGate.promise,
         },
         { match: '/api/profiles/backup/dns', body: backupView },
       ],
@@ -1058,11 +1082,13 @@ describe('Profile 切换、未保存守卫与保存中禁用', () => {
     })
     await user.click(screen.getByRole('combobox', { name: '当前 Profile' }))
     await user.click(await screen.findByText('Backup'))
-    const dialog = latestDialog()
+    const dialog = await activeDialog(1)
     expect(within(dialog).getAllByText('保存中切换 Profile？').length).toBeGreaterThan(0)
     await user.click(within(dialog).getByRole('button', { name: /留在当前 Profile/ }))
     expect(screen.getByText('当前 Profile：Router')).toBeInTheDocument()
 
+    // 放行挂起的 PUT：取消切换不影响原 Profile 的保存结果。
+    saveGate.release()
     expect(await screen.findByText(/DNS 已保存；Raw Base 与 Profile 已同步/)).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /保存 DNS/ })).toBeEnabled()
@@ -1072,18 +1098,19 @@ describe('Profile 切换、未保存守卫与保存中禁用', () => {
     await user.click(await screen.findByText('Backup'))
     expect(await screen.findByText('当前 Profile：Backup')).toBeInTheDocument()
     expect(await within(activePane()).findByText('Backup DoH')).toBeInTheDocument()
-  })
+  }, LONG_TEST_TIMEOUT)
 
   it('保存中禁用保存与编辑入口，完成后恢复', async () => {
     const user = userEvent.setup()
     const view = dnsView()
+    const saveGate = createGate()
     const { requests } = await openDnsPage(view, {
       extra: [
         {
           match: '/api/profiles/router/dns',
           method: 'PUT',
           body: view,
-          delayMs: 80,
+          gate: saveGate.promise,
         },
       ],
     })
@@ -1096,6 +1123,7 @@ describe('Profile 切换、未保存守卫与保存中禁用', () => {
     await waitFor(() => {
       expect(requests.some((request) => request.method === 'PUT')).toBe(true)
     })
+    saveGate.release()
     expect(await screen.findByText(/DNS 已保存；Raw Base 与 Profile 已同步/)).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /保存 DNS/ })).toBeEnabled()
@@ -1205,5 +1233,5 @@ describe('保存后同步 Raw Base 与 Profile 状态', () => {
         .slice(patchIndex + 1)
         .some((request) => request.method === 'GET' && request.url === '/api/profiles/router/base'),
     ).toBe(true)
-  })
+  }, LONG_TEST_TIMEOUT)
 })

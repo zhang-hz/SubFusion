@@ -10,6 +10,11 @@ export interface ApiMockRoute {
   headers?: Record<string, string>
   /** 可选延迟（毫秒），用于断言 loading 态。 */
   delayMs?: number
+  /**
+   * 可选响应闸门：响应在 Promise 完成后返回，用于精确控制请求保持 pending 的
+   * 时机，避免依赖固定延迟去猜慢速环境下的交互耗时。
+   */
+  gate?: Promise<void>
 }
 
 export interface RecordedRequest {
@@ -58,6 +63,9 @@ export function installApiMock(routes: ApiMockRoute[]) {
     }
     if (route.delayMs) {
       await new Promise((resolve) => setTimeout(resolve, route.delayMs))
+    }
+    if (route.gate) {
+      await route.gate
     }
     const status = route.status ?? 200
     const resolvedBody = typeof route.body === 'function' ? route.body() : route.body
