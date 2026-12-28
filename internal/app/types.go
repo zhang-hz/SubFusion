@@ -243,9 +243,10 @@ type RoutingDetail struct {
 
 // RoutingImportSource is the detail summary of a routing's saved INI import
 // source. Entry, URLs and Layers are display-safe references: URL entries are
-// reduced to their host, local paths to their base name, and credentials, query
-// strings and fragments never reach the client. Reason is set when the routing
-// cannot be re-fetched from the saved source.
+// reduced to scheme://host/path with a redacted query marker when parameters
+// were present, local paths to their base name, and credentials, query strings
+// and fragments never reach the client. Reason is set when the routing cannot be
+// re-fetched from the saved source.
 type RoutingImportSource struct {
 	Refreshable bool     `json:"refreshable"`
 	Entry       string   `json:"entry,omitempty"`

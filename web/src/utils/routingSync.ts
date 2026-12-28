@@ -1,5 +1,39 @@
 import type { ImportTree, Routing, Settings } from '../api/types'
 
+/** redactedQueryMarker 与后端安全展示一致：查询参数已隐藏，只标记存在。 */
+const redactedQueryMarker = '?<redacted>'
+
+const httpSourcePattern = /^(https?):\/\/([^/?#]+)((?:\/[^?#]*)?)/i
+const hostPortPattern = /^(?:\[[^\]]+\]|[^\s:/?#]+)(?::\d*)?$/i
+
+/**
+ * displayImportSourceReference 渲染一条 import_source 引用的安全展示：
+ * HTTP(S) URL 只保留 scheme://host/path，隐藏账号、查询参数与 fragment，存在
+ * 查询参数时以 ?<redacted> 标记；非 URL 引用（文件名、粘贴层标签）原样展示。
+ * 后端已输出安全展示；前端再兜底一次，避免旧响应或回归把凭据带进页面。
+ */
+export function displayImportSourceReference(reference: string | undefined): string {
+  const trimmed = (reference ?? '').trim()
+  if (!trimmed) {
+    return ''
+  }
+  const match = httpSourcePattern.exec(trimmed)
+  if (!match) {
+    // 形如 HTTP(S) 但无法解析的引用不展示，避免把可能含账号的文本当作文件名。
+    return /^https?:\/\//i.test(trimmed) ? '' : trimmed
+  }
+  const scheme = match[1].toLowerCase()
+  const authority = match[2]
+  const path = match[3] ?? ''
+  const host = authority.slice(authority.lastIndexOf('@') + 1)
+  if (!host || !hostPortPattern.test(host)) {
+    return ''
+  }
+  const rest = trimmed.slice(match[0].length)
+  const query = rest.startsWith('?') ? rest.slice(1).split('#', 1)[0] : ''
+  return `${scheme}://${host.toLowerCase()}${path}${query ? redactedQueryMarker : ''}`
+}
+
 /** ImportTreeStats 是一次同步重新遍历的导入树统计。 */
 export interface ImportTreeStats {
   /** 整棵树（含根 entry）的节点总数。 */

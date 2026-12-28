@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"subfusion/internal/domain"
 )
@@ -16,6 +17,143 @@ const (
 
 // joinRefs renders a reference list for compact assertions.
 func joinRefs(values []string) string { return strings.Join(values, "|") }
+
+// TestSafeSourceReference pins the display form of one import reference:
+// HTTP(S) URLs keep scheme://host/path so the imported INI file stays
+// recognizable, while userinfo, query and fragment stay hidden and a query is
+// marked as "?<redacted>".
+func TestSafeSourceReference(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "empty", raw: "  ", want: ""},
+		{name: "plain URL keeps path", raw: syncEntryURL, want: syncEntryURL},
+		{name: "trimmed URL keeps path", raw: " " + syncEntryURL + " ", want: syncEntryURL},
+		{
+			name: "uppercase scheme and host normalize, path case stays",
+			raw:  "HTTPS://RAW.Example.TEST/O/R/Main.INI",
+			want: "https://raw.example.test/O/R/Main.INI",
+		},
+		{
+			name: "userinfo is dropped",
+			raw:  "https://user:pass@raw.example.test/o/r/main.ini",
+			want: "https://raw.example.test/o/r/main.ini",
+		},
+		{
+			name: "query is marked redacted",
+			raw:  "https://raw.example.test/o/r/main.ini?token=secret",
+			want: "https://raw.example.test/o/r/main.ini?<redacted>",
+		},
+		{
+			name: "userinfo and query are dropped together",
+			raw:  "https://user:pass@raw.example.test/o/r/main.ini?token=secret",
+			want: "https://raw.example.test/o/r/main.ini?<redacted>",
+		},
+		{
+			name: "fragment is dropped",
+			raw:  "https://raw.example.test/o/r/main.ini#section",
+			want: "https://raw.example.test/o/r/main.ini",
+		},
+		{
+			name: "query and fragment together",
+			raw:  "https://user:pass@raw.example.test/o/r/main.ini?token=secret#section",
+			want: "https://raw.example.test/o/r/main.ini?<redacted>",
+		},
+		{
+			name: "empty query is not marked",
+			raw:  "https://raw.example.test/o/r/main.ini?",
+			want: "https://raw.example.test/o/r/main.ini",
+		},
+		{
+			name: "empty query value is marked",
+			raw:  "https://raw.example.test/o/r/main.ini?token=",
+			want: "https://raw.example.test/o/r/main.ini?<redacted>",
+		},
+		{
+			name: "query inside fragment is not a query",
+			raw:  "https://raw.example.test/o/r/main.ini#?token=secret",
+			want: "https://raw.example.test/o/r/main.ini",
+		},
+		{
+			name: "host without path keeps the query marker",
+			raw:  "https://raw.example.test?token=secret",
+			want: "https://raw.example.test?<redacted>",
+		},
+		{
+			name: "encoded path is preserved",
+			raw:  "https://raw.example.test/o%20r/main.ini",
+			want: "https://raw.example.test/o%20r/main.ini",
+		},
+		{
+			name: "port is kept",
+			raw:  "http://127.0.0.1:8080/imports/main.ini",
+			want: "http://127.0.0.1:8080/imports/main.ini",
+		},
+		{
+			name: "malformed URL with userinfo renders empty",
+			raw:  "https://user:secret",
+			want: "",
+		},
+		{
+			name: "URL without host renders empty",
+			raw:  "https://user:secret@",
+			want: "",
+		},
+		{
+			name: "URL with invalid port renders empty",
+			raw:  "https://raw.example.test:badport/o/r/main.ini",
+			want: "",
+		},
+		{name: "local path shows base name", raw: "/srv/imports/sub/main.ini", want: "main.ini"},
+		{name: "windows path shows base name", raw: `C:\Users\me\main.ini`, want: "main.ini"},
+		{name: "bare file name stays", raw: "override.ini", want: "override.ini"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := safeSourceReference(tc.raw); got != tc.want {
+				t.Fatalf("safeSourceReference(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSafeSourceReferenceBoundsDisplayLength pins the 200-byte display bound:
+// long URLs are cut without splitting a rune, and a redacted query marker is
+// kept inside the bound so the UI still knows parameters were stripped.
+func TestSafeSourceReferenceBoundsDisplayLength(t *testing.T) {
+	longPath := "/" + strings.Repeat("a", 300) + "/main.ini"
+	plain := safeSourceReference("https://raw.example.test" + longPath)
+	if len(plain) > 200 {
+		t.Fatalf("plain display length = %d, want <= 200", len(plain))
+	}
+	if !strings.HasPrefix(plain, "https://raw.example.test/") {
+		t.Fatalf("plain display = %q, want the scheme, host and path prefix", plain)
+	}
+	if strings.Contains(plain, "?") {
+		t.Fatalf("plain display = %q, want no query marker", plain)
+	}
+
+	marked := safeSourceReference("https://raw.example.test" + longPath + "?token=secret-value")
+	if len(marked) > 200 {
+		t.Fatalf("marked display length = %d, want <= 200", len(marked))
+	}
+	if len(marked) != 200 || !strings.HasSuffix(marked, "?<redacted>") {
+		t.Fatalf("marked display = %q, want 200 bytes ending in the redacted marker", marked)
+	}
+	if strings.Contains(marked, "secret-value") || strings.Contains(marked, "token=") {
+		t.Fatalf("marked display leaks the query: %q", marked)
+	}
+	if !utf8.ValidString(marked) {
+		t.Fatalf("marked display is not valid UTF-8: %q", marked)
+	}
+
+	unicodeDisplay := safeSourceReference("https://" + strings.Repeat("中", 100) + ".example.test/main.ini")
+	if len(unicodeDisplay) > 200 || !utf8.ValidString(unicodeDisplay) {
+		t.Fatalf("unicode display length = %d valid=%v, want <= 200 valid UTF-8", len(unicodeDisplay), utf8.ValidString(unicodeDisplay))
+	}
+}
 
 // TestDeriveImportSourceURLOnly pins the refreshable source shapes: a URL entry
 // plus URL layers (including the URL-only first-URL-is-entry promotion) is
@@ -124,7 +262,7 @@ func TestDeriveImportSourceSnapshots(t *testing.T) {
 				Entry:  syncEntryURL,
 				Layers: []ImportLayer{{Name: "override.ini", Content: []byte("[custom]\n")}},
 			},
-			wantEntry:   "raw.githubusercontent.com",
+			wantEntry:   syncEntryURL,
 			wantLayers:  "override.ini",
 			wantReasons: []string{"inline layer content"},
 		},
@@ -140,7 +278,7 @@ func TestDeriveImportSourceSnapshots(t *testing.T) {
 				Entry:  syncEntryURL,
 				Layers: []ImportLayer{{Name: "fragments/base.ini"}},
 			},
-			wantEntry:   "raw.githubusercontent.com",
+			wantEntry:   syncEntryURL,
 			wantLayers:  "base.ini",
 			wantReasons: []string{"non-URL layer reference"},
 		},
@@ -150,7 +288,7 @@ func TestDeriveImportSourceSnapshots(t *testing.T) {
 				Entry: syncEntryURL,
 				Files: map[string][]byte{"fragments/base.ini": []byte("[custom]\n")},
 			},
-			wantEntry:   "raw.githubusercontent.com",
+			wantEntry:   syncEntryURL,
 			wantReasons: []string{"uploaded files (1)"},
 		},
 		{
@@ -160,8 +298,8 @@ func TestDeriveImportSourceSnapshots(t *testing.T) {
 				URLs:   []string{syncLayerURL},
 				Layers: []ImportLayer{{Name: "local.ini"}},
 			},
-			wantEntry:   "raw.githubusercontent.com",
-			wantURLs:    "raw.githubusercontent.com",
+			wantEntry:   syncEntryURL,
+			wantURLs:    syncLayerURL,
 			wantLayers:  "local.ini",
 			wantReasons: []string{"non-URL layer reference"},
 		},
@@ -211,15 +349,17 @@ func TestImportSourceLegacyInference(t *testing.T) {
 		return domain.ImportNode{Ref: ref, Kind: "layer", Source: "url"}
 	}
 	cases := []struct {
-		name            string
-		importMeta      string
-		wantImported    bool
-		wantRefreshable bool
-		wantEntry       string
-		wantURLs        string
-		wantLayers      string
-		wantReason      string
-		forbiddenInJSON []string
+		name             string
+		importMeta       string
+		wantImported     bool
+		wantRefreshable  bool
+		wantEntry        string
+		wantURLs         string
+		wantLayers       string
+		wantSummaryEntry string
+		wantSummaryURLs  string
+		wantReason       string
+		forbiddenInJSON  []string
 	}{
 		{
 			name:         "native routing has no import source",
@@ -227,11 +367,12 @@ func TestImportSourceLegacyInference(t *testing.T) {
 			wantImported: false,
 		},
 		{
-			name:            "legacy URL entry only",
-			importMeta:      treeMeta(domain.ImportTree{Ref: syncEntryURL, Kind: "entry", Source: "url"}),
-			wantImported:    true,
-			wantRefreshable: true,
-			wantEntry:       syncEntryURL,
+			name:             "legacy URL entry only",
+			importMeta:       treeMeta(domain.ImportTree{Ref: syncEntryURL, Kind: "entry", Source: "url"}),
+			wantImported:     true,
+			wantRefreshable:  true,
+			wantEntry:        syncEntryURL,
+			wantSummaryEntry: syncEntryURL,
 		},
 		{
 			name: "legacy URL entry with URL layers and relative imports",
@@ -242,10 +383,12 @@ func TestImportSourceLegacyInference(t *testing.T) {
 					{Ref: "https://raw.githubusercontent.com/o/r/main/fragments/base.ini", Kind: "document", Source: "url"},
 				},
 			}),
-			wantImported:    true,
-			wantRefreshable: true,
-			wantEntry:       syncEntryURL,
-			wantURLs:        syncLayerURL,
+			wantImported:     true,
+			wantRefreshable:  true,
+			wantEntry:        syncEntryURL,
+			wantURLs:         syncLayerURL,
+			wantSummaryEntry: syncEntryURL,
+			wantSummaryURLs:  syncLayerURL,
 		},
 		{
 			name: "legacy URL entry with a file layer is a snapshot",
@@ -253,36 +396,40 @@ func TestImportSourceLegacyInference(t *testing.T) {
 				Ref: syncEntryURL, Kind: "entry", Source: "url",
 				Children: []domain.ImportNode{{Ref: "override.ini", Kind: "layer", Source: "file"}},
 			}),
-			wantImported:    true,
-			wantRefreshable: false,
-			wantEntry:       "raw.githubusercontent.com",
-			wantLayers:      "override.ini",
-			wantReason:      "non-URL layer",
+			wantImported:     true,
+			wantRefreshable:  false,
+			wantEntry:        syncEntryURL,
+			wantLayers:       "override.ini",
+			wantSummaryEntry: syncEntryURL,
+			wantReason:       "non-URL layer",
 		},
 		{
-			name:            "legacy file entry is not refreshable",
-			importMeta:      treeMeta(domain.ImportTree{Ref: "main.ini", Kind: "entry", Source: "file"}),
-			wantImported:    true,
-			wantRefreshable: false,
-			wantEntry:       "main.ini",
-			wantReason:      "entry is not a URL",
+			name:             "legacy file entry is not refreshable",
+			importMeta:       treeMeta(domain.ImportTree{Ref: "main.ini", Kind: "entry", Source: "file"}),
+			wantImported:     true,
+			wantRefreshable:  false,
+			wantEntry:        "main.ini",
+			wantSummaryEntry: "main.ini",
+			wantReason:       "entry is not a URL",
 		},
 		{
-			name:            "legacy redacted URL credentials are not refreshable",
-			importMeta:      treeMeta(domain.ImportTree{Ref: "https://user:xxxxx@raw.example.test/o/r/main.ini", Kind: "entry", Source: "url"}),
-			wantImported:    true,
-			wantRefreshable: false,
-			wantEntry:       "raw.example.test",
-			wantReason:      "credentials were redacted",
-			forbiddenInJSON: []string{"xxxxx", "user"},
+			name:             "legacy redacted URL credentials are not refreshable",
+			importMeta:       treeMeta(domain.ImportTree{Ref: "https://user:xxxxx@raw.example.test/o/r/main.ini", Kind: "entry", Source: "url"}),
+			wantImported:     true,
+			wantRefreshable:  false,
+			wantEntry:        "https://raw.example.test/o/r/main.ini",
+			wantSummaryEntry: "https://raw.example.test/o/r/main.ini",
+			wantReason:       "credentials were redacted",
+			forbiddenInJSON:  []string{"xxxxx", "user"},
 		},
 		{
-			name:            "legacy URL with query token is refreshable but never displayed",
-			importMeta:      treeMeta(domain.ImportTree{Ref: "https://raw.githubusercontent.com/o/r/main/main.ini?token=legacy-secret", Kind: "entry", Source: "url"}),
-			wantImported:    true,
-			wantRefreshable: true,
-			wantEntry:       syncEntryURL + "?token=legacy-secret",
-			forbiddenInJSON: []string{"legacy-secret"},
+			name:             "legacy URL with query token is refreshable but never displayed",
+			importMeta:       treeMeta(domain.ImportTree{Ref: "https://raw.githubusercontent.com/o/r/main/main.ini?token=legacy-secret", Kind: "entry", Source: "url"}),
+			wantImported:     true,
+			wantRefreshable:  true,
+			wantEntry:        syncEntryURL + "?token=legacy-secret",
+			wantSummaryEntry: syncEntryURL + "?<redacted>",
+			forbiddenInJSON:  []string{"legacy-secret", "token="},
 		},
 		{
 			name:            "legacy empty metadata object has no source",
@@ -331,6 +478,12 @@ func TestImportSourceLegacyInference(t *testing.T) {
 			if summary == nil {
 				t.Fatalf("imported routing returned no import source summary")
 			}
+			if summary.Entry != tc.wantSummaryEntry {
+				t.Fatalf("summary entry = %q, want %q", summary.Entry, tc.wantSummaryEntry)
+			}
+			if got := joinRefs(summary.URLs); got != tc.wantSummaryURLs {
+				t.Fatalf("summary urls = %q, want %q", got, tc.wantSummaryURLs)
+			}
 			encoded, err := json.Marshal(summary)
 			if err != nil {
 				t.Fatalf("marshal summary: %v", err)
@@ -345,11 +498,12 @@ func TestImportSourceLegacyInference(t *testing.T) {
 }
 
 // TestImportSourceStoredCredentialsAreRedacted pins safe display for a newly
-// stored source that carries credentials or query tokens: the raw references
-// stay in the fetchable descriptor, while the detail summary only exposes hosts.
+// stored source that carries credentials, query tokens and fragments: the raw
+// references stay in the fetchable descriptor, while the detail summary shows
+// scheme://host/path with the query replaced by the redacted marker.
 func TestImportSourceStoredCredentialsAreRedacted(t *testing.T) {
-	entry := "https://user:supersecret@raw.example.test/o/r/main.ini?token=entry-secret"
-	layer := "https://layeruser:layersecret@gist.example.test/layers/override.ini?token=layer-secret"
+	entry := "https://user:supersecret@raw.example.test/o/r/main.ini?token=entry-secret#entry-fragment"
+	layer := "https://layeruser:layersecret@gist.example.test/layers/override.ini?token=layer-secret#layer-fragment"
 	meta := storedImportMeta{Source: &importSourceMeta{
 		Refreshable: true,
 		Entry:       entry,
@@ -370,13 +524,90 @@ func TestImportSourceStoredCredentialsAreRedacted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal summary: %v", err)
 	}
-	for _, forbidden := range []string{"supersecret", "layersecret", "entry-secret", "layer-secret", "user:", "/o/r/"} {
+	for _, forbidden := range []string{
+		"supersecret", "layersecret", "entry-secret", "layer-secret",
+		"entry-fragment", "layer-fragment", "user:", "layeruser", "?token=",
+	} {
 		if strings.Contains(string(encoded), forbidden) {
 			t.Fatalf("summary leaks %q: %s", forbidden, encoded)
 		}
 	}
-	if summary.Entry != "raw.example.test" || joinRefs(summary.URLs) != "gist.example.test" {
-		t.Fatalf("summary = %+v, want host-only references", summary)
+	wantEntry := "https://raw.example.test/o/r/main.ini?<redacted>"
+	wantLayer := "https://gist.example.test/layers/override.ini?<redacted>"
+	if summary.Entry != wantEntry || joinRefs(summary.URLs) != wantLayer {
+		t.Fatalf("summary = %+v, want %q with %q", summary, wantEntry, wantLayer)
+	}
+}
+
+// TestImportDefaultNameDropsURLSecrets pins the default routing name of a URL
+// import: only the path base is used, never the query token, fragment or
+// userinfo text.
+func TestImportDefaultNameDropsURLSecrets(t *testing.T) {
+	cases := []struct {
+		entry string
+		want  string
+	}{
+		{entry: syncEntryURL, want: "main"},
+		{entry: syncEntryURL + "?token=legacy-secret#frag", want: "main"},
+		{entry: "https://user:supersecret@raw.example.test?token=secret", want: "raw.example.test"},
+		{entry: "https://raw.example.test/o/r/override", want: "override"},
+		{entry: "main.ini", want: "main"},
+		{entry: "/srv/imports/sub/main.ini", want: "main"},
+	}
+	for _, tc := range cases {
+		if got := importDefaultName(tc.entry); got != tc.want {
+			t.Fatalf("importDefaultName(%q) = %q, want %q", tc.entry, got, tc.want)
+		}
+	}
+}
+
+// TestImportPreviewTokenURLDefaultNameIsRedacted pins that committing a URL
+// import without an explicit name never leaks credentials or query tokens
+// through the default routing name or the source summary.
+func TestImportPreviewTokenURLDefaultNameIsRedacted(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	const (
+		user  = "name-user"
+		pass  = "name-pass-secret"
+		token = "name-token-secret"
+		frag  = "name-fragment-secret"
+	)
+	secretEntry := "https://" + user + ":" + pass + "@raw.example.test/o/r/main.ini?token=" + token + "#" + frag
+	env.service.Importer = &fakeImporter{result: ImportResult{
+		Routing: newImportTestRouting(t),
+		Tree:    domain.ImportTree{Ref: secretEntry, Kind: "entry", Source: "url"},
+		Report:  domain.ImportReport{Groups: 1, Rules: 1},
+	}}
+	preview, err := env.service.PreviewImport(ctx, ImportRequest{Entry: secretEntry})
+	if err != nil {
+		t.Fatalf("PreviewImport: %v", err)
+	}
+	if preview.ImportID == nil {
+		t.Fatalf("preview failed: %+v", preview.Diagnostics)
+	}
+	created, err := env.service.CreateRouting(ctx, RoutingCreateInput{ImportID: *preview.ImportID})
+	if err != nil {
+		t.Fatalf("CreateRouting: %v", err)
+	}
+	if created.Name != "main" {
+		t.Fatalf("default name = %q, want main", created.Name)
+	}
+	detail, err := env.service.Routing(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("Routing: %v", err)
+	}
+	if detail.ImportSource == nil || detail.ImportSource.Entry != "https://raw.example.test/o/r/main.ini?<redacted>" {
+		t.Fatalf("detail import_source = %+v", detail.ImportSource)
+	}
+	encoded, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatalf("marshal detail: %v", err)
+	}
+	for _, secret := range []string{user, pass, token, frag, "?token="} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("detail leaks %q: %s", secret, encoded)
+		}
 	}
 }
 
@@ -489,8 +720,8 @@ func TestImportPreviewStoresSourceAndCommitExposesSummary(t *testing.T) {
 		t.Fatalf("detail refreshable = false, want true")
 	}
 	if detail.ImportSource == nil || !detail.ImportSource.Refreshable ||
-		detail.ImportSource.Entry != "raw.githubusercontent.com" ||
-		joinRefs(detail.ImportSource.URLs) != "raw.githubusercontent.com" ||
+		detail.ImportSource.Entry != syncEntryURL ||
+		joinRefs(detail.ImportSource.URLs) != syncLayerURL ||
 		detail.ImportSource.Reason != "" {
 		t.Fatalf("detail import_source = %+v", detail.ImportSource)
 	}

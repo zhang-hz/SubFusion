@@ -74,7 +74,7 @@ Internal: SQLite + /data, mihomo validation subprocess
 - zip 解压禁止 zip slip；限制解压条目数、单文件大小与总大小。
 - 文本内容限制大小、行数与嵌套深度；YAML 拒绝多文档、重复键与超深结构。
 - 导入是显式操作；失败不修改当前 routing。
-- 从保存来源同步时按当前设置的 SSRF 与 GitHub 镜像规则重新拉取；保存的 URL 仅用于服务端拉取，日志、错误、ImportTree 与 `import_source` 只展示安全形式（不含 userinfo/query/fragment；`import_source` 只展示 host 或文件名），URL 中的访问 token 不进入响应。
+- 从保存来源同步时按当前设置的 SSRF 与 GitHub 镜像规则重新拉取；保存的 URL 仅用于服务端拉取，日志、错误、ImportTree 与 `import_source` 只展示安全形式（不含 userinfo/query/fragment；`import_source` 展示 `scheme://host/path` 与文件名，原 URL 带查询参数时只以 `?<redacted>` 标记存在；ImportTree 不显示参数），URL 中的访问 token 不进入响应。
 
 ### 校验子进程
 

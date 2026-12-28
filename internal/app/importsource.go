@@ -15,6 +15,15 @@ import (
 // API clients get one stable explanation of what can be synchronized.
 const nonRefreshableHint = "only a URL entry with URL layers can be refreshed"
 
+const (
+	// sourceDisplayLimit bounds one rendered import reference so a saved URL
+	// cannot bloat API responses or UI layout.
+	sourceDisplayLimit = 200
+	// redactedQueryMarker marks that a saved URL carried query parameters
+	// without exposing their names or values.
+	redactedQueryMarker = "?<redacted>"
+)
+
 // importSourceMeta is the persisted import source descriptor stored in a
 // routing's import_meta under "source". When Refreshable is true, Entry and URLs
 // hold the fetchable references needed to re-run the import and Layers is
@@ -181,13 +190,13 @@ func deriveImportSource(req ImportRequest) importSourceMeta {
 		return nonRefreshableSource("import request has no entrypoint")
 	}
 	var (
-		entryInline  bool
-		entryNotURL  bool
-		inlineLayer  bool
-		nonURLLayer  bool
-		urlLayers    = make([]string, 0)
-		urlLayerHost = make([]string, 0)
-		displayLayer = make([]string, 0)
+		entryInline     bool
+		entryNotURL     bool
+		inlineLayer     bool
+		nonURLLayer     bool
+		urlLayers       = make([]string, 0)
+		urlLayerDisplay = make([]string, 0)
+		displayLayer    = make([]string, 0)
 	)
 	if entry.inline {
 		entryInline = true
@@ -202,7 +211,7 @@ func deriveImportSource(req ImportRequest) importSourceMeta {
 		default:
 			if raw, isURL := httpURL(layer.ref); isURL {
 				urlLayers = append(urlLayers, raw)
-				urlLayerHost = append(urlLayerHost, safeSourceReference(raw))
+				urlLayerDisplay = append(urlLayerDisplay, safeSourceReference(raw))
 			} else {
 				nonURLLayer = true
 				displayLayer = append(displayLayer, safeSourceReference(layer.ref))
@@ -242,7 +251,7 @@ func deriveImportSource(req ImportRequest) importSourceMeta {
 	return importSourceMeta{
 		Refreshable: false,
 		Entry:       displayEntry,
-		URLs:        urlLayerHost,
+		URLs:        urlLayerDisplay,
 		Layers:      displayLayer,
 		Reason:      reason,
 	}
@@ -371,16 +380,27 @@ func routingRefreshable(record domain.RoutingRecord) bool {
 	return imported && source.Refreshable
 }
 
-// safeSourceReference renders one import reference for API/UI display: an
-// HTTP(S) URL is reduced to its host (dropping credentials, query, fragment and
-// path), every other reference to its base name (dropping local directories).
+// safeSourceReference renders one import reference for API/UI display. An
+// HTTP(S) URL keeps scheme, host and path so the imported INI file stays
+// recognizable; userinfo, query and fragment are dropped, and a URL that
+// carried a query is marked with "?<redacted>" so the UI can still say that
+// parameters exist. Every other reference is reduced to its base name (dropping
+// local directories). An HTTP(S)-shaped reference that cannot be parsed renders
+// empty instead of falling back to a base name, because that fallback could
+// expose userinfo text.
 func safeSourceReference(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
-	if parsed, err := url.Parse(trimmed); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
-		return sanitizeDisplay(parsed.Host)
+	if parsed, err := url.Parse(trimmed); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+		if parsed.Host == "" {
+			return ""
+		}
+		return sanitizeSourceURL(parsed)
+	}
+	if hasHTTPSchemePrefix(trimmed) {
+		return ""
 	}
 	cleaned := strings.ReplaceAll(trimmed, `\`, "/")
 	base := path.Base(cleaned)
@@ -388,6 +408,29 @@ func safeSourceReference(raw string) string {
 		return ""
 	}
 	return sanitizeDisplay(base)
+}
+
+// hasHTTPSchemePrefix reports whether a malformed reference still looks like an
+// HTTP(S) URL, so parse failures do not fall through to the base-name path.
+func hasHTTPSchemePrefix(value string) bool {
+	lower := strings.ToLower(value)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+// sanitizeSourceURL renders a parsed HTTP(S) URL as scheme://host/path, keeping
+// the path so the imported INI file is identifiable while hiding userinfo,
+// query and fragment. A query is represented only by the redacted marker, whose
+// room is reserved inside the display bound so truncation cannot hide it.
+func sanitizeSourceURL(parsed *url.URL) string {
+	display := (&url.URL{
+		Scheme: strings.ToLower(parsed.Scheme),
+		Host:   strings.ToLower(parsed.Host),
+		Path:   parsed.Path,
+	}).String()
+	if parsed.RawQuery == "" {
+		return sanitizeDisplay(display)
+	}
+	return sanitizeDisplayLimit(display, sourceDisplayLimit-len(redactedQueryMarker)) + redactedQueryMarker
 }
 
 // safeSourceReferences maps safeSourceReference over a reference list and
@@ -405,12 +448,18 @@ func safeSourceReferences(values []string) []string {
 // sanitizeDisplay strips control characters and bounds the display length of
 // one imported reference.
 func sanitizeDisplay(value string) string {
+	return sanitizeDisplayLimit(value, sourceDisplayLimit)
+}
+
+// sanitizeDisplayLimit strips control characters and bounds the display to
+// limit bytes without splitting a UTF-8 rune.
+func sanitizeDisplayLimit(value string, limit int) string {
 	var builder strings.Builder
 	for _, r := range value {
 		if r < 0x20 || r == 0x7f || r == utf8.RuneError {
 			continue
 		}
-		if builder.Len() >= 200 {
+		if builder.Len()+utf8.RuneLen(r) > limit {
 			break
 		}
 		builder.WriteRune(r)

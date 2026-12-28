@@ -133,7 +133,7 @@ Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的
 
 - AntD 组件渲染；页面路由；表单校验；错误/空态/加载态。
 - 源测试、INI 导入向导、组编辑器、规则集 pending diff、Profile 预览、订阅复制。
-- 路由同步 INI：可用性/禁用原因、加载、diff、手工修改警告、无变化“已重新遍历 N 个导入节点”文案、来源 host 与层数量、导入树统计与可展开层级、镜像缓存提示、确认替换、失败诊断、居中 Modal、窄屏隐藏完整 diff 与导入树明细、列表入口自动打开。
+- 路由同步 INI：可用性/禁用原因、加载、diff、手工修改警告、无变化“已重新遍历 N 个导入节点”文案、来源完整展示路径（入口 + URL 层）与层数量、账号/查询参数隐藏且不渲染假链接、不可刷新 URL 来源仍展示路径与真实原因、导入树统计与可展开层级、镜像缓存提示、确认替换、失败诊断、居中 Modal、窄屏隐藏完整 diff 与导入树明细、列表入口自动打开。
 - 静态约束：无自研 CSS 文件/内联样式；无 ProComponents/Tailwind/拖拽库；CodeMirror 仅 YAML/JSON/diff。
 - 窄屏隐藏复杂编辑器；订阅轻操作可用。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅；用 `page.route` 模拟管理 API，不依赖 Go 后端。

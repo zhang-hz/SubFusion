@@ -8,7 +8,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -55,16 +54,6 @@ func newSyncINIFixture(t *testing.T, bodies map[string]string) *syncINIFixture {
 
 // url renders one fixture path as an absolute URL.
 func (f *syncINIFixture) url(path string) string { return f.server.URL + path }
-
-// host returns the fixture host (with port) used by safe import source display.
-func (f *syncINIFixture) host(t *testing.T) string {
-	t.Helper()
-	parsed, err := url.Parse(f.server.URL)
-	if err != nil {
-		t.Fatalf("parse fixture URL: %v", err)
-	}
-	return parsed.Host
-}
 
 // set replaces one fixture body.
 func (f *syncINIFixture) set(path, body string) {
@@ -354,7 +343,7 @@ func TestRoutingRefreshURLOnlyEndToEnd(t *testing.T) {
 		t.Fatalf("initial detail refreshable = false, want true")
 	}
 	if initial.ImportSource == nil || !initial.ImportSource.Refreshable ||
-		initial.ImportSource.Entry != fixture.host(t) ||
+		initial.ImportSource.Entry != fixture.url(syncMainPath) ||
 		len(initial.ImportSource.URLs) != 0 || initial.ImportSource.Reason != "" {
 		t.Fatalf("initial import_source = %+v", initial.ImportSource)
 	}
@@ -406,7 +395,7 @@ func TestRoutingRefreshURLOnlyEndToEnd(t *testing.T) {
 	if !strings.Contains(replaced.Model, "广告拦截") {
 		t.Fatalf("replacement model was not updated: %s", replaced.Model)
 	}
-	if replaced.ImportSource == nil || !replaced.ImportSource.Refreshable || replaced.ImportSource.Entry != fixture.host(t) {
+	if replaced.ImportSource == nil || !replaced.ImportSource.Refreshable || replaced.ImportSource.Entry != fixture.url(syncMainPath) {
 		t.Fatalf("replacement import_source = %+v", replaced.ImportSource)
 	}
 	afterCommit, err := env.store.GetRouting(ctx, routingID)
@@ -774,9 +763,9 @@ func TestRoutingRefreshURLLayers(t *testing.T) {
 	if initial.ImportSource == nil || !initial.ImportSource.Refreshable {
 		t.Fatalf("layered import_source = %+v, want refreshable", initial.ImportSource)
 	}
-	if initial.ImportSource.Entry != fixture.host(t) ||
-		strings.Join(initial.ImportSource.URLs, "|") != fixture.host(t) {
-		t.Fatalf("layered import_source = %+v, want entry and one URL layer host", initial.ImportSource)
+	if initial.ImportSource.Entry != fixture.url(syncMainPath) ||
+		strings.Join(initial.ImportSource.URLs, "|") != fixture.url(syncOverPath) {
+		t.Fatalf("layered import_source = %+v, want entry and one URL layer path", initial.ImportSource)
 	}
 	if strings.Contains(initial.Model, "Extra2") {
 		t.Fatalf("initial model unexpectedly contains the future layer group")
@@ -914,6 +903,52 @@ func TestRoutingRefreshRejectsSnapshotImports(t *testing.T) {
 			t.Fatalf("zip refresh error = %+v", failure)
 		}
 	})
+
+	t.Run("URL entry with uploaded file keeps the path", func(t *testing.T) {
+		fixture := newSyncINIFixture(t, syncInitialBodies())
+		const snapshotToken = "snapshot-token-secret"
+		preview := postImportPreview(t, env, map[string]any{
+			"entry": fixture.url(syncMainPath) + "?token=" + snapshotToken,
+			"files": map[string]string{
+				"override.ini": "[custom]\ncustom_proxy_group=Extra`select`[]DIRECT\n",
+			},
+		})
+		if preview.ImportID == nil {
+			t.Fatalf("URL+file preview failed: %+v", preview.Diagnostics)
+		}
+		recorder := env.authRequest(t, http.MethodPost, "/api/routings", mustJSON(t, map[string]any{
+			"import_id": *preview.ImportID,
+			"name":      "URL 快照",
+		}))
+		if recorder.Code != http.StatusCreated {
+			t.Fatalf("commit URL+file = %d body=%s", recorder.Code, recorder.Body.String())
+		}
+		var created refreshRoutingDetail
+		decodeJSON(t, recorder, &created)
+		detail := getRoutingDetail(t, env, created.ID)
+		if detail.Refreshable || detail.ImportSource == nil || detail.ImportSource.Refreshable {
+			t.Fatalf("URL+file detail reported refreshable: %+v", detail)
+		}
+		wantEntry := fixture.url(syncMainPath) + "?<redacted>"
+		if detail.ImportSource.Entry != wantEntry ||
+			!strings.Contains(detail.ImportSource.Reason, "uploaded files") {
+			t.Fatalf("URL+file import_source = %+v, want entry %q with the snapshot reason", detail.ImportSource, wantEntry)
+		}
+		detailBody, err := json.Marshal(detail)
+		if err != nil {
+			t.Fatalf("marshal detail: %v", err)
+		}
+		if strings.Contains(string(detailBody), snapshotToken) || strings.Contains(string(detailBody), "?token=") {
+			t.Fatalf("URL+file detail leaked the query token: %s", detailBody)
+		}
+		status, _, recorder := refreshRouting(t, env, created.ID)
+		if status != http.StatusConflict {
+			t.Fatalf("URL+file refresh = %d body=%s, want 409", status, recorder.Body.String())
+		}
+		if failure := decodeFailure(t, recorder); failure.Code != "ROUTING_NOT_REFRESHABLE" {
+			t.Fatalf("URL+file refresh error = %+v", failure)
+		}
+	})
 }
 
 // postMultipartZipImport uploads one zip bundle with an entrypoint and decodes
@@ -979,9 +1014,9 @@ func TestRoutingRefreshLegacyTreeInference(t *testing.T) {
 	if !detail.Refreshable || detail.ImportSource == nil || !detail.ImportSource.Refreshable {
 		t.Fatalf("legacy URL detail = %+v, want refreshable", detail)
 	}
-	if detail.ImportSource.Entry != fixture.host(t) ||
-		strings.Join(detail.ImportSource.URLs, "|") != fixture.host(t) {
-		t.Fatalf("legacy URL import_source = %+v, want the URL layer recovered", detail.ImportSource)
+	if detail.ImportSource.Entry != fixture.url(syncMainPath) ||
+		strings.Join(detail.ImportSource.URLs, "|") != fixture.url(syncOverPath) {
+		t.Fatalf("legacy URL import_source = %+v, want the URL layer path recovered", detail.ImportSource)
 	}
 
 	status, preview, recorder := refreshRouting(t, env, "legacy-url")
@@ -1149,35 +1184,48 @@ func TestRoutingRefreshUsesCurrentAllowPrivateSetting(t *testing.T) {
 	requireRoutingUnchanged(t, before, after)
 }
 
-// TestRoutingRefreshRedactsSavedURLToken pins that a saved URL query token helps
-// the fetch but never reaches the detail summary, the refresh tree/diagnostics
-// or the error envelope.
+// TestRoutingRefreshRedactsSavedURLToken pins that saved URL credentials, query
+// token and fragment help the fetch but never reach the detail summary, the
+// refresh tree/diagnostics or the error envelope; the summary keeps the INI path
+// and marks the stripped query.
 func TestRoutingRefreshRedactsSavedURLToken(t *testing.T) {
 	fixture := newSyncINIFixture(t, syncInitialBodies())
 	env := newURLImportServer(t)
 	ctx := context.Background()
 
-	const token = "refresh-token-secret"
-	secretURL := fixture.url(syncMainPath) + "?token=" + token
+	const (
+		basicUser = "sync-user"
+		basicPass = "sync-pass-secret"
+		token     = "refresh-token-secret"
+		fragment  = "sync-fragment-secret"
+	)
+	baseURL := fixture.url(syncMainPath)
+	wantEntry := baseURL + "?<redacted>"
+	secretURL := strings.Replace(baseURL, "http://", "http://"+basicUser+":"+basicPass+"@", 1) +
+		"?token=" + token + "#" + fragment
+	forbidden := []string{token, "?token=", basicUser, basicPass, fragment}
 	routingID := importURLOnly(t, env, []string{secretURL}, "脱敏同步")
 
 	detail := getRoutingDetail(t, env, routingID)
-	if detail.ImportSource == nil || detail.ImportSource.Entry != fixture.host(t) {
-		t.Fatalf("detail import_source = %+v, want host-only entry", detail.ImportSource)
+	if detail.ImportSource == nil || detail.ImportSource.Entry != wantEntry {
+		t.Fatalf("detail import_source = %+v, want entry %q", detail.ImportSource, wantEntry)
 	}
 	detailBody, err := json.Marshal(detail)
 	if err != nil {
 		t.Fatalf("marshal detail: %v", err)
 	}
-	if strings.Contains(string(detailBody), token) || strings.Contains(string(detailBody), "?token=") {
-		t.Fatalf("detail leaked the saved URL token: %s", detailBody)
+	for _, secret := range forbidden {
+		if strings.Contains(string(detailBody), secret) {
+			t.Fatalf("detail leaked %q: %s", secret, detailBody)
+		}
 	}
-	// The raw saved URL (including the token) is what refresh re-fetches.
+	// The raw saved URL (including credentials, token and fragment) is what
+	// refresh re-fetches.
 	stored, err := env.store.GetRouting(ctx, routingID)
 	if err != nil {
 		t.Fatalf("GetRouting: %v", err)
 	}
-	if !strings.Contains(stored.ImportMeta, token) {
+	if !strings.Contains(stored.ImportMeta, token) || !strings.Contains(stored.ImportMeta, basicPass) {
 		t.Fatalf("import_meta did not keep the fetchable URL: %s", stored.ImportMeta)
 	}
 
@@ -1189,8 +1237,10 @@ func TestRoutingRefreshRedactsSavedURLToken(t *testing.T) {
 	if preview.ImportID == nil || preview.Tree == nil || preview.Tree.Ref != fixture.url(syncMainPath) {
 		t.Fatalf("token refresh tree = %+v, want the safe URL", preview.Tree)
 	}
-	if strings.Contains(recorder.Body.String(), token) {
-		t.Fatalf("refresh response leaked the saved URL token: %s", recorder.Body.String())
+	for _, secret := range forbidden {
+		if strings.Contains(recorder.Body.String(), secret) {
+			t.Fatalf("refresh response leaked %q: %s", secret, recorder.Body.String())
+		}
 	}
 
 	// Upstream failure diagnostics must not echo the token through transport
@@ -1200,8 +1250,10 @@ func TestRoutingRefreshRedactsSavedURLToken(t *testing.T) {
 	if status != http.StatusOK || failed.ImportID != nil {
 		t.Fatalf("token failure refresh = %d body=%s", status, failedRecorder.Body.String())
 	}
-	if strings.Contains(failedRecorder.Body.String(), token) {
-		t.Fatalf("refresh failure leaked the saved URL token: %s", failedRecorder.Body.String())
+	for _, secret := range forbidden {
+		if strings.Contains(failedRecorder.Body.String(), secret) {
+			t.Fatalf("refresh failure leaked %q: %s", secret, failedRecorder.Body.String())
+		}
 	}
 	if !hasDiagnosticCode(failed.Diagnostics, "INI009") {
 		t.Fatalf("token failure diagnostics = %+v, want INI009", failed.Diagnostics)

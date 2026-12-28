@@ -288,8 +288,8 @@
   "refreshable": true,
   "import_source": {
     "refreshable": true,
-    "entry": "raw.githubusercontent.com",
-    "urls": ["gist.githubusercontent.com"],
+    "entry": "https://raw.githubusercontent.com/o/r/main/main.ini",
+    "urls": ["https://raw.githubusercontent.com/o/r/main/override.ini"],
     "layers": []
   },
   "created_at": "...",
@@ -300,7 +300,7 @@
 - `groups[].members` 是声明式成员选择器（`kind` + `value`），不是展开后的节点列表；展开结果只能通过 `test-group` 按 Profile 节点池计算。组参数 `url`/`interval`/`timeout`/`tolerance`/`strategy`/`hash_key` 按需出现。
 - `rulesets[].kind` 是单一来源类型：`url`/`geosite`/`geoip`/`inline`；`inline` 携带内联规则行，其余来源只有引用字段。规则集在 Profile 生成时按已批准内容展开为内联 `rules`，不生成 rule-providers。
 - `rules` 是路由模型的显式规则字符串，按模型顺序；`MATCH` 唯一且最后。
-- `import_source` 只在 routing 来自 INI 导入时返回；`entry`/`urls`/`layers` 是安全展示：URL 只展示 host（不含凭据、query、fragment 与路径），上传/粘贴/本地引用只展示文件名；`reason` 在不可刷新时说明原因。原生 routing 不返回该字段。
+- `import_source` 只在 routing 来自 INI 导入时返回；`entry`/`urls`/`layers` 是安全展示：URL 展示 `scheme://host/path` 以便识别实际同步的 INI 文件，不含凭据、query 与 fragment；原 URL 带查询参数时只以 `?<redacted>` 标记存在，不显示参数名与值；上传/粘贴/本地引用只展示文件名；单条展示最长 200 字节。`reason` 在不可刷新时说明原因；不可刷新来源中的 URL 同样展示 `scheme://host/path`。原生 routing 不返回该字段。
 - `refreshable` 是来源是否可同步的摘要；原生 routing 与上传/zip/粘贴/本地路径的快照导入为 `false`。
 
 ### 端点
@@ -399,7 +399,7 @@ Content-Type 二选一：
 导入提交在 routing 的 `import_meta` 中保存 `tree`、`report` 与 `source` 来源描述：
 
 - URL 入口 + URL 层（含 URL-only 的第一个 URL 作入口、其余作层）是可刷新来源：`source.refreshable=true`，保存可重新拉取的入口 URL 与 URL 层，并沿用导入时的 URL-only 入口提升语义。来源只保存入口与 URL 层引用，不保存导入正文或子树；刷新从入口重新解析，不使用旧 `tree` 作为缓存。
-- 含上传文件、zip、粘贴/内联层、本地引用、`import_root` 或非 URL 层的导入是快照：`source.refreshable=false` 并记录 `reason`；不保存 INI 正文或本地内容，`entry`/`urls`/`layers` 只保存安全展示形式。
+- 含上传文件、zip、粘贴/内联层、本地引用、`import_root` 或非 URL 层的导入是快照：`source.refreshable=false` 并记录 `reason`；不保存 INI 正文或本地内容，`entry`/`urls`/`layers` 只保存安全展示形式（URL 为 `scheme://host/path`，带查询参数时追加 `?<redacted>`）。
 - 旧 routing 兼容：`import_meta` 只有 `tree` 且根节点为 URL（`kind=entry`、`source=url`）时，以树根 URL 作为来源；树中 `kind=layer` 的 URL 子节点一并恢复为 URL 层。出现非 URL 层、非 URL 入口，或旧树中的 URL 凭据已被脱敏时不可刷新。
 - `POST /api/routings/:id/refresh`（无请求体，需会话与 CSRF）：读取保存的来源，使用**当前设置**（`github_mirror_prefix`、`github_mirror_targets`、`allow_private_sources`）重新拉取并走与导入相同的 legacyini 解析，返回与 import preview 同构的 `import_id`/`routing`/`tree`/`report`/`diff`/`diagnostics`；`diff.target_routing_id` 恒为当前 routing。本端点只创建待提交预览，不修改 routing。
 - 刷新会重新遍历整棵导入树：保存的 URL 入口与 URL 层之外，入口及其子文件中的整文件 `import`/`include`/`imports`、条目级 `!!import:` 片段与原生 YAML `imports` 都会重新拉取；即使入口正文未变，子文件、片段或 YAML import 的变化也会进入 diff 与新的 `tree`。
@@ -408,7 +408,7 @@ Content-Type 二选一：
 - 不可刷新（原生 routing 或快照导入）返回 409 `ROUTING_NOT_REFRESHABLE`，`message` 带保存的原因；routing 不存在返回 404 `ROUTING_NOT_FOUND`；当前模型不可解析返回 422 `ROUTING_INVALID`。
 - 确认替换继续调用 `POST /api/routings` 的 `{import_id, routing_id}`：整体替换模型与 `import_meta`（含新的来源描述），保留 ID 与名称；失败不修改 routing。替换成功后不自动刷新 Profile 当前配置，仍由之后的 Profile 预览或订阅重新生成。
 - 手动触发与缓存：刷新只由管理员在路由编辑器或列表入口手动触发，不轮询、不随 Profile 生成自动执行；import 请求携带 `Cache-Control: no-cache` 与 `Pragma: no-cache`，但 GitHub 镜像或上游 CDN 仍可能忽略 revalidate 头并返回旧缓存。配置了 GitHub 镜像时，同步 Modal 提示镜像缓存可能延迟（不阻断同步）；若未看到预期变更，可稍后重试或检查镜像设置。源与规则集的条件缓存语义不受影响。
-- 安全：保存的 URL 仅用于重新拉取（可能包含访问 token），不出现在日志、错误响应或 `import_source` 展示中；同步仍走导入时的 SSRF 与 GitHub 镜像规则，镜像只改变实际请求目标，来源标识、ImportTree 与诊断仍按原始 URL 的安全展示形式输出。
+- 安全：保存的 URL 仅用于重新拉取（可能包含账号、query token 与 fragment），不出现在日志、错误响应或 `import_source` 展示中；`import_source` 与 ImportTree 只展示 `scheme://host/path` 的安全形式，`import_source` 以 `?<redacted>` 标记被隐藏的查询参数。同步仍走导入时的 SSRF 与 GitHub 镜像规则，镜像只改变实际请求目标。
 
 ### `POST /api/routings/:id/test-group`
 

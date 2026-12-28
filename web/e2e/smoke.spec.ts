@@ -268,8 +268,10 @@ test('路由列表同步 INI：自动打开居中 Modal、展示 diff 并确认�
     refreshable: true,
     import_source: {
       refreshable: true,
-      entry: 'raw.githubusercontent.com',
-      urls: ['gist.githubusercontent.com'],
+      // 原始响应即使带账号/查询参数，页面也只展示安全路径与 ?<redacted>。
+      entry:
+        'https://ini-user:ini-pass@raw.githubusercontent.com/o/r/main/main.ini?token=entry-secret#entry-frag',
+      urls: ['https://raw.githubusercontent.com/o/r/main/overrides/extra.ini?token=layer-secret'],
       layers: [],
     },
     groups: [
@@ -401,10 +403,29 @@ test('路由列表同步 INI：自动打开居中 Modal、展示 diff 并确认�
   await expect(dialog.getByText(/所有手工修改都会被导入结果替换/)).toBeVisible()
   await expect(dialog.getByText('替换后不会自动刷新 Profile 当前配置')).toBeVisible()
   await expect(dialog.getByText('来源入口')).toBeVisible()
-  await expect(dialog.getByText('raw.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(
+    dialog.getByText('https://raw.githubusercontent.com/o/r/main/main.ini?<redacted>', {
+      exact: true,
+    }),
+  ).toBeVisible()
   await expect(dialog.getByText('URL 层数量')).toBeVisible()
   await expect(dialog.getByText('1 层')).toBeVisible()
-  await expect(dialog.getByText('gist.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('URL 层', { exact: true })).toBeVisible()
+  await expect(
+    dialog.getByText('https://raw.githubusercontent.com/o/r/main/overrides/extra.ini?<redacted>', {
+      exact: true,
+    }),
+  ).toBeVisible()
+  await expect(
+    dialog.getByText('同步来源取自 INI 导入时提交的 URL/层；要更换来源请重新用 INI URL 导入。'),
+  ).toBeVisible()
+  await expect(dialog.getByText('URL 的账号/查询参数已隐藏。')).toBeVisible()
+  await expect(
+    dialog.getByText(
+      '点击同步 INI 会从该来源重新遍历导入树并展示 diff；Profile 刷新/订阅不会自动回拉 INI。',
+    ),
+  ).toBeVisible()
+  await expect(dialog.getByText(/ini-pass|entry-secret|layer-secret|token=/)).toHaveCount(0)
   await expect(dialog.getByText('本次重新遍历的导入树')).toBeVisible()
   await expect(dialog.getByText('节点总数 5')).toBeVisible()
   await expect(dialog.getByText('入口 1')).toBeVisible()
@@ -439,8 +460,8 @@ function syncTraversalFixture() {
     refreshable: true,
     import_source: {
       refreshable: true,
-      entry: 'raw.githubusercontent.com',
-      urls: ['gist.githubusercontent.com'],
+      entry: 'https://raw.githubusercontent.com/o/r/main/main.ini?<redacted>',
+      urls: ['https://raw.githubusercontent.com/o/r/main/overrides/extra.ini'],
       layers: [],
     },
     groups: [
@@ -545,9 +566,17 @@ test('路由同步无变化：显示遍历节点数、镜像缓存提示与可�
   await expect(dialog.getByText('已启用 GitHub 镜像，镜像缓存可能延迟上游更新')).toBeVisible()
   await expect(dialog.getByText(/Cache-Control: no-cache/)).toBeVisible()
   await expect(dialog.getByText('来源入口')).toBeVisible()
-  await expect(dialog.getByText('raw.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(
+    dialog.getByText('https://raw.githubusercontent.com/o/r/main/main.ini?<redacted>', {
+      exact: true,
+    }),
+  ).toBeVisible()
   await expect(dialog.getByText('1 层')).toBeVisible()
-  await expect(dialog.getByText('gist.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(
+    dialog.getByText('https://raw.githubusercontent.com/o/r/main/overrides/extra.ini', {
+      exact: true,
+    }),
+  ).toBeVisible()
   await expect(dialog.getByText('本次重新遍历的导入树')).toBeVisible()
   await expect(dialog.getByText('节点总数 5')).toBeVisible()
   await expect(dialog.getByText('入口 1')).toBeVisible()
@@ -606,7 +635,11 @@ test('窄屏路由同步：保留差异摘要与遍历节点数，隐藏导入�
   ).toBeVisible()
   await expect(dialog.getByText('来源入口')).toBeVisible()
   await expect(dialog.getByText('1 层')).toBeVisible()
-  await expect(dialog.getByText('gist.githubusercontent.com', { exact: true })).toBeVisible()
+  await expect(
+    dialog.getByText('https://raw.githubusercontent.com/o/r/main/overrides/extra.ini', {
+      exact: true,
+    }),
+  ).toBeVisible()
   await expect(dialog.getByText('本次重新遍历的导入树')).toHaveCount(0)
   await expect(dialog.getByText('节点总数 5')).toHaveCount(0)
   await expect(dialog.getByText(/查看导入层级/)).toHaveCount(0)

@@ -1768,13 +1768,13 @@ export interface components {
             compile_options: components["schemas"]["RoutingCompileOptions"];
             import_source?: components["schemas"]["RoutingImportSource"];
         };
-        /** @description 保存的 INI 导入来源摘要（安全展示）。仅当 routing 来自 INI 导入时返回；entry/urls 中的 URL 只展示 host，不含凭据、query、fragment 或路径，其他引用只展示文件名。 */
+        /** @description 保存的 INI 导入来源摘要（安全展示）。仅当 routing 来自 INI 导入时返回；entry/urls 中的 URL 展示 scheme://host/path 以便识别 INI 文件，不含凭据、query 与 fragment，原 URL 带查询参数时以 ?<redacted> 标记存在；其他引用只展示文件名；单条展示最长 200 字节。 */
         RoutingImportSource: {
             /** @description 是否可使用当前设置从保存的 URL 来源重新拉取解析 */
             refreshable: boolean;
-            /** @description 入口的安全展示（URL 仅 host；上传/本地引用为文件名） */
+            /** @description 入口的安全展示（URL 为 scheme://host/path，带查询参数时追加 ?<redacted>；上传/本地引用为文件名） */
             entry?: string;
-            /** @description URL 层的安全展示（仅 host，顺序与导入时一致） */
+            /** @description URL 层的安全展示（scheme://host/path，带查询参数时追加 ?<redacted>，顺序与导入时一致） */
             urls: string[];
             /** @description 非 URL 层（上传、粘贴、本地引用）的安全展示文件名 */
             layers: string[];

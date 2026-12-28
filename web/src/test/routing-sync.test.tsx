@@ -30,10 +30,33 @@ const profiles = [
 
 const sourceSummary = {
   refreshable: true,
-  entry: 'raw.githubusercontent.com',
-  urls: ['gist.githubusercontent.com'],
+  // 原始响应即使带账号/查询参数，页面也只展示安全路径与 ?<redacted>。
+  entry:
+    'https://ini-user:ini-pass@raw.githubusercontent.com/o/r/main/main.ini?token=entry-secret#entry-frag',
+  urls: [
+    'https://layer-user:layer-pass@raw.githubusercontent.com/o/r/main/overrides/extra.ini?token=layer-secret#layer-frag',
+  ],
   layers: [],
 }
+
+const sourceEntryDisplay = 'https://raw.githubusercontent.com/o/r/main/main.ini?<redacted>'
+const sourceLayerDisplay =
+  'https://raw.githubusercontent.com/o/r/main/overrides/extra.ini?<redacted>'
+const sourceOriginNotice = '同步来源取自 INI 导入时提交的 URL/层；要更换来源请重新用 INI URL 导入。'
+const sourceRedactionNotice = 'URL 的账号/查询参数已隐藏。'
+const sourceSyncNotice =
+  '点击同步 INI 会从该来源重新遍历导入树并展示 diff；Profile 刷新/订阅不会自动回拉 INI。'
+const sourceSecrets = [
+  'ini-user',
+  'ini-pass',
+  'entry-secret',
+  'entry-frag',
+  'layer-user',
+  'layer-pass',
+  'layer-secret',
+  'layer-frag',
+  'token=',
+]
 
 const defaultSettings = {
   public_base_url: 'https://sub.example.com',
@@ -199,7 +222,19 @@ describe('Routing 同步 INI 来源', () => {
 
     await screen.findByRole('heading', { name: '同步路由' })
     expect(screen.getByText('此路由可从保存的 INI URL 来源同步')).toBeInTheDocument()
-    expect(screen.getByText(/入口 raw\.githubusercontent\.com；URL 层 gist\.githubusercontent\.com/)).toBeInTheDocument()
+    // 来源 Alert 展示完整路径（入口 + URL 层），账号与查询参数不显示。
+    expect(screen.getByText('来源入口')).toBeInTheDocument()
+    expect(screen.getByText(sourceEntryDisplay)).toBeInTheDocument()
+    expect(screen.getByText('URL 层')).toBeInTheDocument()
+    expect(screen.getByText(sourceLayerDisplay)).toBeInTheDocument()
+    expect(screen.getByText(sourceOriginNotice)).toBeInTheDocument()
+    expect(screen.getByText(sourceRedactionNotice)).toBeInTheDocument()
+    expect(screen.getByText(sourceSyncNotice)).toBeInTheDocument()
+    expect(screen.getByText(sourceEntryDisplay).closest('a')).toBeNull()
+    expect(screen.getByText(sourceLayerDisplay).closest('a')).toBeNull()
+    for (const secret of sourceSecrets) {
+      expect(screen.queryByText(secret, { exact: false })).not.toBeInTheDocument()
+    }
     const syncButton = screen.getByRole('button', { name: /同步 INI/ })
     expect(syncButton).toBeEnabled()
 
@@ -212,13 +247,22 @@ describe('Routing 同步 INI 来源', () => {
     expect(await within(dialog).findByText('重新导入会整体替换现有 routing')).toBeInTheDocument()
     expect(within(dialog).getByText(/所有手工修改都会被导入结果替换/)).toBeInTheDocument()
     expect(within(dialog).getByText('替换后不会自动刷新 Profile 当前配置')).toBeInTheDocument()
-    // 同步来源：安全 host 与 URL 层数量。
+    // 同步来源：完整展示 URL（入口 + URL 层）、层数量与脱敏说明。
     expect(within(dialog).getByText('来源入口')).toBeInTheDocument()
-    expect(within(dialog).getByText('raw.githubusercontent.com')).toBeInTheDocument()
+    expect(within(dialog).getByText(sourceEntryDisplay)).toBeInTheDocument()
     expect(within(dialog).getByText('URL 层数量')).toBeInTheDocument()
     expect(within(dialog).getByText('1 层')).toBeInTheDocument()
-    expect(within(dialog).getByText('URL 层（host）')).toBeInTheDocument()
-    expect(within(dialog).getByText('gist.githubusercontent.com')).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 层')).toBeInTheDocument()
+    expect(within(dialog).getByText(sourceLayerDisplay)).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: '同步来源' })).toBeInTheDocument()
+    for (const notice of [sourceOriginNotice, sourceRedactionNotice, sourceSyncNotice]) {
+      expect(within(dialog).getByText(notice)).toBeInTheDocument()
+    }
+    expect(within(dialog).getByText(sourceEntryDisplay).closest('a')).toBeNull()
+    expect(within(dialog).getByText(sourceLayerDisplay).closest('a')).toBeNull()
+    for (const secret of sourceSecrets) {
+      expect(within(dialog).queryByText(secret, { exact: false })).not.toBeInTheDocument()
+    }
     // 本次重新遍历的导入树统计与可展开的 AntD Tree。
     expect(within(dialog).getByText('本次重新遍历的导入树')).toBeInTheDocument()
     expect(within(dialog).getByText('节点总数 5')).toBeInTheDocument()
@@ -482,6 +526,54 @@ describe('Routing 同步 INI 来源', () => {
     expect(screen.getByRole('button', { name: /同步 INI/ })).toBeDisabled()
     expect(screen.getByText('此路由不可同步 INI')).toBeInTheDocument()
     expect(screen.getByText((content) => content.includes(snapshotReason))).toBeInTheDocument()
+  })
+
+  it('不可刷新的 URL 来源仍显示完整路径并隐藏账号/查询参数，同时保留真实原因', async () => {
+    const snapshotReason =
+      'import includes uploaded files (1); only a URL entry with URL layers can be refreshed'
+    const snapshotEntry =
+      'https://snapshot-user:snapshot-pass@raw.githubusercontent.com/o/r/main/main.ini?token=snapshot-secret#snap-frag'
+    const snapshotLayer =
+      'https://raw.githubusercontent.com/o/r/main/overrides/extra.ini?token=layer-secret'
+    installApiMock([
+      {
+        match: '/api/routings/rt-sync',
+        body: {
+          ...baseRouting,
+          refreshable: false,
+          import_source: {
+            refreshable: false,
+            entry: snapshotEntry,
+            urls: [snapshotLayer],
+            layers: ['override.ini'],
+            reason: snapshotReason,
+          },
+        },
+      },
+      { match: '/api/profiles', body: profiles },
+      { match: '/api/rulesets/pending', body: { items: [] } },
+    ])
+    renderEditor()
+
+    await screen.findByRole('heading', { name: '同步路由' })
+    expect(screen.getByRole('button', { name: /同步 INI/ })).toBeDisabled()
+    expect(screen.getByText('此路由不可同步 INI')).toBeInTheDocument()
+    expect(screen.getByText(sourceEntryDisplay)).toBeInTheDocument()
+    expect(screen.getByText(sourceLayerDisplay)).toBeInTheDocument()
+    expect(screen.getByText('override.ini')).toBeInTheDocument()
+    expect(screen.getByText('其他层（上传/粘贴/本地）')).toBeInTheDocument()
+    expect(screen.getByText(sourceOriginNotice)).toBeInTheDocument()
+    expect(screen.getByText((content) => content.includes(snapshotReason))).toBeInTheDocument()
+    for (const secret of [
+      'snapshot-user',
+      'snapshot-pass',
+      'snapshot-secret',
+      'snap-frag',
+      'layer-secret',
+      '?token=',
+    ]) {
+      expect(screen.queryByText(secret, { exact: false })).not.toBeInTheDocument()
+    }
   })
 
   it('列表的同步入口仅对可同步路由可用，并自动打开编辑器中的同步预览', async () => {

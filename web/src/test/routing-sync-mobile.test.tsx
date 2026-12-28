@@ -23,8 +23,10 @@ const routing: Routing = {
   refreshable: true,
   import_source: {
     refreshable: true,
-    entry: 'raw.githubusercontent.com',
-    urls: ['gist.githubusercontent.com'],
+    // 原始响应即使带账号/查询参数，窄屏也只展示安全路径与 ?<redacted>。
+    entry:
+      'https://ini-user:ini-pass@raw.githubusercontent.com/o/r/main/main.ini?token=entry-secret#entry-frag',
+    urls: ['https://raw.githubusercontent.com/o/r/main/overrides/extra.ini'],
     layers: [],
   },
   groups: [{ name: 'OldGroup', type: 'select', members: [{ kind: 'ref', value: 'DIRECT' }] }],
@@ -152,12 +154,29 @@ describe('窄屏 Routing 同步 INI', () => {
 
     const dialog = await screen.findByRole('dialog')
     expect(dialog.closest('.ant-modal-centered')).not.toBeNull()
-    // 窄屏仍显示来源 host 与层数量，但隐藏导入树明细与统计。
+    // 窄屏仍显示来源完整路径、层数量与脱敏说明，但隐藏导入树明细与统计。
     expect(within(dialog).getByText('来源入口')).toBeInTheDocument()
-    expect(within(dialog).getByText('raw.githubusercontent.com')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('https://raw.githubusercontent.com/o/r/main/main.ini?<redacted>'),
+    ).toBeInTheDocument()
     expect(within(dialog).getByText('URL 层数量')).toBeInTheDocument()
     expect(within(dialog).getByText('1 层')).toBeInTheDocument()
-    expect(within(dialog).getByText('gist.githubusercontent.com')).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 层')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('https://raw.githubusercontent.com/o/r/main/overrides/extra.ini'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('同步来源取自 INI 导入时提交的 URL/层；要更换来源请重新用 INI URL 导入。'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('URL 的账号/查询参数已隐藏。')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        '点击同步 INI 会从该来源重新遍历导入树并展示 diff；Profile 刷新/订阅不会自动回拉 INI。',
+      ),
+    ).toBeInTheDocument()
+    for (const secret of ['ini-user', 'ini-pass', 'entry-secret', 'entry-frag', '?token=']) {
+      expect(within(dialog).queryByText(secret, { exact: false })).not.toBeInTheDocument()
+    }
     expect(await within(dialog).findByText('窄屏不展示完整差异表', { exact: false })).toBeInTheDocument()
     expect(within(dialog).getByText(/差异摘要：新增 2，删除 2/)).toBeInTheDocument()
     expect(within(dialog).getByText(/本次重新遍历 4 个导入节点（入口 1、层 1、片段 1、文档 1）/)).toBeInTheDocument()

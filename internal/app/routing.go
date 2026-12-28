@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -511,13 +512,24 @@ func (s *Service) previewImport(ctx context.Context, req ImportRequest) (ImportP
 	}, nil
 }
 
-// importDefaultName derives a display name from the import entry point.
+// importDefaultName derives a display name from the import entry point. For an
+// HTTP(S) URL the base name comes from the path (falling back to the host when
+// the path has none), so a saved access token or credential never becomes the
+// default routing name.
 func importDefaultName(entry string) string {
 	base := strings.TrimSpace(entry)
+	host := ""
+	if parsed, err := url.Parse(base); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+		base = parsed.Path
+		host = parsed.Hostname()
+	}
 	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
 		base = base[i+1:]
 	}
 	base = strings.TrimSuffix(base, ".ini")
+	if base == "" {
+		base = host
+	}
 	if base == "" {
 		return "imported"
 	}
