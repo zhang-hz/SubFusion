@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -36,11 +37,14 @@ func DefaultProviderOptions() ProviderOptions {
 // a routing reference, a base override, output mode and provider options.
 // Profiles reference global entities; they never copy source or routing data.
 type Profile struct {
-	ID              string          `json:"id" yaml:"id"`
-	Name            string          `json:"name" yaml:"name"`
-	SourceIDs       []string        `json:"source_ids" yaml:"source_ids"`
-	RoutingID       string          `json:"routing_id" yaml:"routing_id"`
-	BaseYAML        string          `json:"base,omitempty" yaml:"base,omitempty"`
+	ID        string   `json:"id" yaml:"id"`
+	Name      string   `json:"name" yaml:"name"`
+	SourceIDs []string `json:"source_ids" yaml:"source_ids"`
+	RoutingID string   `json:"routing_id" yaml:"routing_id"`
+	BaseYAML  string   `json:"base,omitempty" yaml:"base,omitempty"`
+	// DNSConfig is the stored JSON DNS model of the profile. It is empty for a
+	// legacy profile whose regular DNS fields still live in BaseYAML.
+	DNSConfig       string          `json:"dns_config,omitempty" yaml:"-"`
 	OutputMode      OutputMode      `json:"-" yaml:"-"`
 	ProviderOptions ProviderOptions `json:"-" yaml:"-"`
 	Enabled         bool            `json:"enabled" yaml:"enabled"`
@@ -81,6 +85,15 @@ func (p Profile) Validate() error {
 	}
 	if p.ProviderOptions.Interval < 0 {
 		return fmt.Errorf("%w: profile %q has negative provider interval", ErrInvalid, p.ID)
+	}
+	if strings.TrimSpace(p.DNSConfig) != "" {
+		model, err := DecodeDNSProfile(p.DNSConfig)
+		if err != nil {
+			return fmt.Errorf("%w: profile %q DNS model cannot be decoded: %v", ErrInvalid, p.ID, err)
+		}
+		if diags := model.Validate(); diags.HasErrors() {
+			return fmt.Errorf("%w: profile %q DNS model is invalid: %s", ErrInvalid, p.ID, diags[0].Message)
+		}
 	}
 	return nil
 }

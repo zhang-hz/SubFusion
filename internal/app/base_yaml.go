@@ -181,6 +181,13 @@ func fallbackFilterPatchEdits(patch BaseFallbackFilterPatch) []baseFieldEdit {
 			edits = append(edits, baseFieldEdit{Key: "geoip-code", Value: strings.TrimSpace(patch.GeoIPCode.Value)})
 		}
 	}
+	if patch.GeoSite.Set {
+		if patch.GeoSite.Null {
+			edits = append(edits, baseFieldEdit{Key: "geosite", Delete: true})
+		} else {
+			edits = append(edits, baseFieldEdit{Key: "geosite", Value: normalizedStrings(patch.GeoSite.Value)})
+		}
+	}
 	if patch.IPCIDR.Set {
 		if patch.IPCIDR.Null {
 			edits = append(edits, baseFieldEdit{Key: "ipcidr", Delete: true})

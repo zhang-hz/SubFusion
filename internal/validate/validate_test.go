@@ -295,6 +295,46 @@ func TestInternalValidationNegatives(t *testing.T) {
 }
 
 // TestInternalValidationAcceptsValidCandidate checks the positive path.
+// TestInternalValidationAcceptsDNSPolicyForms covers mihomo policy forms the
+// DNS model compiler emits: .suffix and +.suffix keys, geosite list in
+// fallback-filter, http/rcode nameservers and scheme+IP default-nameserver.
+func TestInternalValidationAcceptsDNSPolicyForms(t *testing.T) {
+	config := strings.Replace(validConfig, `  nameserver:
+    - https://doh.example.test/dns-query
+  proxy-server-nameserver:`, `  nameserver:
+    - http://1.1.1.1/dns-query
+    - rcode://success
+    - https://doh.example.test/dns-query
+  fallback-filter:
+    geoip: false
+    geosite:
+      - gfw
+      - cn
+  nameserver-policy:
+    "example.test":
+      - https://doh.example.test/dns-query
+    "+.plus.example.test":
+      - https://doh.example.test/dns-query
+    ".dot.example.test":
+      - https://doh.example.test/dns-query
+    "geosite:cn":
+      - https://doh.example.test/dns-query
+    "rule-set:my-set":
+      - https://doh.example.test/dns-query
+  direct-nameserver:
+    - https://doh.example.test/dns-query
+  proxy-server-nameserver:`, 1)
+	config = strings.Replace(config, "  default-nameserver:\n    - 192.0.2.53",
+		"  default-nameserver:\n    - 192.0.2.53\n    - tls://223.5.5.5:853", 1)
+	result, err := validateConfig(t, config)
+	if err != nil {
+		t.Fatalf("validateConfig: %v", err)
+	}
+	if !result.InternalOK {
+		t.Fatalf("valid DNS policy forms rejected: %+v", result.Diags)
+	}
+}
+
 func TestInternalValidationAcceptsValidCandidate(t *testing.T) {
 	result, err := validateConfig(t, validConfig)
 	if err != nil {

@@ -123,9 +123,9 @@ DefaultRawConfig()
 | `use-hosts` | bool | true |
 | `use-system-hosts` | bool | true |
 | `respect-rules` | bool | false；DNS 服务器连接遵守规则 |
-| `nameserver` | []string | 默认国内 DoH/DoT |
-| `fallback` | []string | 空 |
-| `fallback-filter` | map | `geoip: true`、`geoip-code: CN` |
+| `nameserver` | []string | 默认国内 DoH/DoT；模型-owned（见下） |
+| `fallback` | []string | 空；模型-owned（见下） |
+| `fallback-filter` | map | `geoip: true`、`geoip-code: CN`；`geosite` 为 geosite code 列表，`ipcidr`/`domain` 为条件列表 |
 | `fallback-lazy-query` | bool | false |
 | `listen` | string | 空；DNS 服务监听地址 |
 | `listen-routing-mark` | int | 0 |
@@ -135,14 +135,20 @@ DefaultRawConfig()
 | `fake-ip-filter` | []string | 默认三条 |
 | `fake-ip-filter-mode` | enum | `blacklist` / `whitelist` / `rule` |
 | `fake-ip-ttl` | int | 1 |
-| `default-nameserver` | []string | 默认 4 个纯 IP |
+| `default-nameserver` | []string | 默认 4 个纯 IP；模型-owned（见下） |
 | `cache-algorithm` | string | 空（LRU）/ `arc` |
 | `cache-max-size` | int | 4096 |
-| `nameserver-policy` | ordered map | 空 |
+| `nameserver-policy` | ordered map | 空；模型-owned（见下） |
 | `proxy-server-nameserver` | []string | 空；节点域名专用；由 `dnsfusion` 按源自动生成，Base 不可配置 |
 | `proxy-server-nameserver-policy` | ordered map | 空；由 `dnsfusion` 按源自动生成，Base 不可配置 |
-| `direct-nameserver` | []string | 空 |
+| `direct-nameserver` | []string | 空；模型-owned（见下） |
 | `direct-nameserver-follow-policy` | bool | false |
+
+字段归属：
+
+- 模型-owned：`nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`。Profile 保存 DNS 模型后由模型编译生成；Base 中这五个字段被移除，Raw/Base 再写入返回 422 `BASE_DNS_MODEL_MANAGED`。没有模型的旧 Profile 仍从 Base 读取这五个字段。
+- 生成段：`proxy-server-nameserver`、`proxy-server-nameserver-policy` 由 `dnsfusion` 按源生成；Base、模型或高级字段出现时 API 返回 422 `BASE_MANAGED_DNS`，生成阶段剥离并告警。
+- 高级字段：其余 DNS 字段由 Base 存储并通过 `advanced` 编辑；模型保存不会移除它们。
 
 ### 服务器语法
 
@@ -153,13 +159,18 @@ DefaultRawConfig()
 udp://1.1.1.1:53
 tcp://1.1.1.1:53
 tls://dns.example.com:853
+http://dns.example.com/dns-query
 https://dns.example.com/dns-query
 quic://dns.example.com:784
 system
 dhcp://en0
+rcode://success
 ts://tailscale-node
 et://easytier-node
 ```
+
+- `default-nameserver` 条目只接受纯 IP（可带 scheme/端口，如 `tls://223.5.5.5:853`）或 `system`；主机名、`dhcp://` 会被 mihomo 拒绝。
+- DNS 模型 source 额外校验 URL 形态：scheme、host、端口范围、path/query 与 fragment；已知 mihomo 协议按各自形态校验，未知协议保持语法合法并留给最终 mihomo 校验。模型保存后由生成期内部校验与 `mihomo -t` 复核。
 
 fragment/参数：
 
@@ -172,6 +183,7 @@ fragment/参数：
 ### policy
 
 - key 支持精确域名、`.suffix`、`+.suffix`、`geosite:code`、`rule-set:name`；逗号分隔多个 key。
+- GeoIP 不是 mihomo `nameserver-policy` 的合法 key；按 GeoIP/GeoSite 区分 DNS 使用 `fallback-filter`（`geoip`/`geosite`）与 `fallback` 组。
 - 域名策略按 trie 最长匹配；geosite/rule-set 策略按出现顺序。
 - `proxy-server-nameserver-policy` 只在 `proxy-server-nameserver` 非空时生效。
 - `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，属于生成段而不是 Base 字段：Profile Base 保存时若包含它们会返回 422 `BASE_MANAGED_DNS`；生成阶段遇到历史 Base 中残留的这两个字段会剥离并产生 `CFG_MANAGED_DNS_IGNORED` warning，生成的 policy 始终优先。
@@ -185,7 +197,10 @@ fragment/参数：
 - 推导只读显式字段：`proxy-server-nameserver` → 自身监听解引用 → `nameserver-policy` → `nameserver`；不替源补默认值。
 - 自身监听解引用：`proxy-server-nameserver` 条目指向源 `dns.listen` 的回环/通配地址时，改用源的 `nameserver-policy`/`nameserver`。
 - `nameserver-policy` 的 `geosite:`/`rule-set:` 键无法在导入期求值；节点域名未命中可求值键时回落 `nameserver`，每个域名仍生成精确 `proxy-server-nameserver-policy` 条目；未命中按源与推导步骤聚合为一条 `DNS_POLICY_MISS` warning（源未配置 `nameserver-policy` 时静默回落）。
-- Base 的常规 DNS（`nameserver`、`nameserver-policy`、`fallback`、`fallback-filter`、`fake-ip-*`、`cache-*` 等）原样保留；`proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 只由生成阶段按源写入。Base 中出现这两个字段会被忽略并告警，不能覆盖自动生成的 policy。
+- Base 的高级 DNS（`enable`、`prefer-h3`、`ipv6`、`ipv6-timeout`、`use-hosts`、`use-system-hosts`、`respect-rules`、`fallback-filter`、`fallback-lazy-query`、`listen`、`listen-routing-mark`、`enhanced-mode`、`fake-ip-range`、`fake-ip-range6`、`fake-ip-filter`、`fake-ip-filter-mode`、`fake-ip-ttl`、`cache-algorithm`、`cache-max-size`、`direct-nameserver-follow-policy` 及未知字段）原样保留。
+- Profile 的 DNS 模型接管 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`：Base 合并后由模型编译结果覆盖（空角色省略），Base 或模板中这五个旧值被移除；Base 中残留的模型-owned 字段产生 `CFG_MODEL_DNS_IGNORED` warning。模型校验/编译失败返回 `DNS_MODEL_INVALID` 并阻断生成。
+- 模型 `nameserver-policy` 规则按声明顺序编译为同名 policy，`domain` 原值、`+.suffix`、`.suffix`、`geosite:code`、`rule-set:name`；`rule-set` 需 Base `rule-providers` 存在同名项。
+- `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 只由生成阶段按源写入；模型不生成也不覆盖它们。Base/模型高级字段中出现这两个字段会被 API 拒绝（422 `BASE_MANAGED_DNS`），生成阶段遇到残留值会忽略并告警。
 - `respect-rules=true` 且没有源派生解析器时，生成的 `proxy-server-nameserver` 为空，前置条件失败；需要启用至少一个源的 DNS 或关闭 `respect-rules`。
 - DNS 服务器 fragment 指向源内组时按引用重写；`#RULES`/`#h3=true`/网卡名保留。
 
@@ -437,6 +452,7 @@ hosts:
 - Base 可为完整 mihomo 配置或部分片段；必须是明文 YAML。
 - 与内置模板合并：mapping 递归合并；标量/数组由 Base 覆盖模板；未知字段透传。
 - 生成阶段覆盖/注入：`proxies`、`proxy-groups`、`rules`、`proxy-providers`（provider 模式）、`dns.proxy-server-nameserver`、`dns.proxy-server-nameserver-policy`、`hosts` 合并结果。`dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 只由生成阶段拥有；Base 中不允许配置，残留值在生成时剥离并告警。
+- Profile 有 DNS 模型时，Base 合并后先用模型编译的 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy` 覆盖这五个字段，再进入 DNS 作用域规划；Base 中残留的模型-owned 字段被忽略并产生 `CFG_MODEL_DNS_IGNORED` warning。
 - Base 的 `proxy-groups` 作为额外组保留；routing 同名组优先，冲突失败。
 - Base 的 `rules` 在 routing 非 MATCH 规则之后、MATCH 之前插入；`overwrite_original_rules=true` 时忽略。
 - Base 的 `listeners`/`tunnels`/`sub-rules` 保留；生成后校验引用。
@@ -476,6 +492,8 @@ hosts:
 | listener 类型未知 | mihomo -t 失败 `MIMO_EXIT` |
 | 旧式 `Proxy:` 键 | SubFusion 拒绝 `CFG_LEGACY_KEY` |
 | Base 含 `dns.proxy-server-nameserver` / policy | 保存返回 422 `BASE_MANAGED_DNS`；生成阶段忽略并告警 `CFG_MANAGED_DNS_IGNORED` |
+| 模型存在时 Base/Raw 写 `nameserver` 等模型-owned 字段 | 返回 422 `BASE_DNS_MODEL_MANAGED`；生成阶段忽略并告警 `CFG_MODEL_DNS_IGNORED` |
+| DNS 模型 rule-set 缺少 Base rule-provider、角色引用缺失或重复 policy key | `DNS_MODEL_INVALID` 诊断（`location.field` 指向 `model.*`）；保存/生成失败 |
 
 ## 类型锚点
 

@@ -382,7 +382,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Profile'}
-        '422': {description: profile 非法, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: profile 非法；base 含受管 DNS（BASE_MANAGED_DNS）或 Profile 已有 DNS 模型时含模型-owned 字段（BASE_DNS_MODEL_MANAGED）, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
     delete:
       summary: 删除 profile
       parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
@@ -432,6 +432,8 @@ paths:
       description: |
         只修改请求中出现的字段，null 删除 Base 覆盖并回退到模板/内核默认；其他 Base 段与未知字段保留。
         请求不得包含 dns.proxy-server-nameserver 或 dns.proxy-server-nameserver-policy，否则返回 422 BASE_MANAGED_DNS。
+        Profile 已有 DNS 模型时，模型-owned DNS 字段（nameserver / fallback / default-nameserver / direct-nameserver /
+        nameserver-policy）由模型接管，PATCH 返回 422 BASE_DNS_MODEL_MANAGED；高级 DNS 字段仍可编辑。
       parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
       requestBody:
         required: true
@@ -446,7 +448,59 @@ paths:
               schema: {$ref: '#/components/schemas/ProfileBaseView'}
         '400': {description: JSON 非法或包含未知字段, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
         '404': {description: profile 不存在, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
-        '422': {description: DNS/GeoIP 字段非法（BASE_INVALID）或包含系统生成的 DNS 字段（BASE_MANAGED_DNS）, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: DNS/GeoIP 字段非法（BASE_INVALID）、包含系统生成的 DNS 字段（BASE_MANAGED_DNS）或 profile 已有 DNS 模型时包含模型-owned 字段（BASE_DNS_MODEL_MANAGED）, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /profiles/{id}/dns:
+    parameters: [{$ref: '#/components/parameters/ProfileId'}]
+    get:
+      summary: 读取 Profile 的 DNS 模型与高级 DNS 字段
+      description: |
+        返回 profile_id、source（model/legacy）、model、derived、advanced、managed 与 warnings。
+        - source=model：读取存储的 DNS 模型；advanced 为有效 Base DNS 中除模型-owned 与 proxy-server 外的字段。
+        - source=legacy、derived=true：无存储模型时从有效 Base DNS 派生只读模型（模板默认叠加 Base）；
+          nameserver/fallback/default-nameserver/direct-nameserver 各成组，nameserver-policy 每个 key 成规则与组，
+          源按 server 去重且 ID 稳定。派生只读，保存（PUT）才落库并切换到模型模式。
+        - warnings 解释旧 Base 字段派生、模型-owned 残留、受管 proxy-server 字段忽略与模型编译风险。
+      responses:
+        '200':
+          description: DNS 模型视图与高级 DNS 有效值
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DNSView'}
+        '404': {description: profile 不存在, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 已存 Base 的 DNS 模型/字段非法（DNS_MODEL_INVALID 或 BASE_INVALID）, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    put:
+      summary: 保存 Profile 的 DNS 模型与高级 DNS 字段
+      description: |
+        请求包含完整 model 与（可选）advanced。保存前校验模型与 advanced，并把 advanced 合并进 Base DNS：
+        只修改请求中出现的字段；null 删除对应字段；未知 DNS 字段与其他 Base 段保留。
+        nameserver / fallback / default-nameserver / direct-nameserver / nameserver-policy 由模型编译生成，
+        保存时从 Base 移除；proxy-server-nameserver / proxy-server-nameserver-policy 仍由 dnsfusion 按源自动生成，
+        不允许出现在 advanced 或 Base。模型与 Base 在同一次 profile 更新中落库；失败不修改任何状态。
+
+        规则 kind 支持 domain（精确）、suffix_plus（+.value）、suffix_dot（.value）、geosite、rule_set（需 Base
+        rule-providers 存在同名项）。GeoIP 不是 nameserver-policy 的合法 key；需要按 GeoIP/GeoSite 区分 DNS 时，
+        使用 advanced.fallback-filter（geoip/geosite）+ fallback 组。
+      parameters: [{$ref: '#/components/parameters/CsrfHeader'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProfileDNSUpdate'}
+      responses:
+        '200':
+          description: 保存后的 DNS 视图（同 GET）
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DNSView'}
+        '400': {description: JSON 非法或包含未知顶层字段, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: profile 不存在, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422':
+          description: |
+            模型非法（DNS_MODEL_INVALID，含 details）、advanced/Base 字段非法（BASE_INVALID）、
+            advanced/Base 含 proxy-server 字段（BASE_MANAGED_DNS）或模型-owned 字段出现在 advanced（BASE_INVALID）。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /rulesets/pending:
     get:
       summary: 待确认规则集
@@ -978,6 +1032,10 @@ components:
       properties:
         geoip: {type: boolean}
         geoip-code: {type: string}
+        geosite:
+          type: array
+          items: {type: string}
+          description: geosite code 列表；非空时按 geosite 过滤 fallback（可选字段，兼容旧客户端）
         ipcidr: {type: array, items: {type: string}}
         domain: {type: array, items: {type: string}}
     BaseFallbackFilterOverrides:
@@ -985,6 +1043,7 @@ components:
       properties:
         geoip: {type: boolean}
         geoip-code: {type: string}
+        geosite: {type: array, items: {type: string}}
         ipcidr: {type: array, items: {type: string}}
         domain: {type: array, items: {type: string}}
     BaseDNSConfig:
@@ -1114,6 +1173,7 @@ components:
       properties:
         geoip: {type: [boolean, 'null']}
         geoip-code: {type: [string, 'null']}
+        geosite: {type: [array, 'null'], items: {type: string}}
         ipcidr: {type: [array, 'null'], items: {type: string}}
         domain: {type: [array, 'null'], items: {type: string}}
     BaseDNSPatch:
@@ -1121,6 +1181,8 @@ components:
       description: |
         只修改请求中出现的字段；null 删除 Base 覆盖。未出现的字段与其他 Base 段/未知字段保持不变。
         不得包含 dns.proxy-server-nameserver 与 dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS）。
+        Profile 已有 DNS 模型时，不得包含 nameserver / fallback / default-nameserver / direct-nameserver /
+        nameserver-policy（即使值为 null，422 BASE_DNS_MODEL_MANAGED）；请在 DNS 配置页通过模型修改。
       properties:
         enable: {type: [boolean, 'null']}
         listen: {type: [string, 'null']}
@@ -1133,6 +1195,10 @@ components:
         default-nameserver: {type: [array, 'null'], items: {type: string}}
         nameserver: {type: [array, 'null'], items: {type: string}}
         fallback: {type: [array, 'null'], items: {type: string}}
+        direct-nameserver:
+          type: [array, 'null']
+          items: {type: string}
+          description: 模型-owned 字段；仅用于在模型存在时返回 422 BASE_DNS_MODEL_MANAGED，旧 profile 请通过 Raw Base 或在 DNS 模型中配置
         fallback-filter:
           oneOf:
             - type: 'null'
@@ -1167,9 +1233,173 @@ components:
       description: |
         结构化 Base 更新。dns/geoip 省略表示不修改该段；对象内的 null 删除对应字段。
         不能修改系统生成的 proxy-server DNS；包含这些字段会返回 422 BASE_MANAGED_DNS。
+        Profile 已有 DNS 模型时，dns 中的模型-owned 字段（nameserver / fallback / default-nameserver /
+        direct-nameserver / nameserver-policy，含 null）返回 422 BASE_DNS_MODEL_MANAGED。
       properties:
         dns: {$ref: '#/components/schemas/BaseDNSPatch'}
         geoip: {$ref: '#/components/schemas/BaseGeoIPPatch'}
+    DNSRule:
+      type: object
+      description: |
+        nameserver-policy 规则。kind 决定编译后的 key：domain 原样、suffix_plus 为 "+.value"、
+        suffix_dot 为 ".value"、geosite 为 "geosite:value"、rule_set 为 "rule-set:value"。
+        GeoIP 不是 mihomo nameserver-policy 的合法 key；按 GeoIP/GeoSite 区分 DNS 请使用
+        fallback-filter（geoip/geosite）+ fallback 组。
+      required: [kind, value, group]
+      properties:
+        kind: {type: string, enum: [domain, suffix_plus, suffix_dot, geosite, rule_set]}
+        value:
+          type: string
+          description: domain/suffix 为裸域名（不带 +. 或 . 前缀）；geosite 为 geosite code；rule_set 为 Base rule-providers 的 key
+        group: {type: string, description: 规则命中时使用的 DNS 组 id}
+    DNSSource:
+      type: object
+      required: [id, name, server]
+      properties:
+        id: {type: string, description: 非空唯一源 id}
+        name: {type: string, description: 非空唯一显示名}
+        server: {type: string, description: mihomo 原始 DNS 服务器串，如 "https://dns.alidns.com/dns-query#h3=true"}
+    DNSGroup:
+      type: object
+      required: [id, name, sources]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        sources:
+          type: array
+          items: {type: string}
+          description: 有序 source id；非空、去重、必须存在
+    DNSPolicy:
+      type: object
+      required: [nameserver_group, rules]
+      properties:
+        nameserver_group: {type: string, description: 必填；映射为 dns.nameserver}
+        fallback_group: {type: string, description: 可空；非空时映射为 dns.fallback，空则编译时省略}
+        default_nameserver_group: {type: string, description: 可空；映射为 dns.default-nameserver，源必须为纯 IP 或 system}
+        direct_nameserver_group: {type: string, description: 可空；映射为 dns.direct-nameserver}
+        rules: {type: array, items: {$ref: '#/components/schemas/DNSRule'}}
+    DNSProfile:
+      type: object
+      description: 每个 Profile 独立的 DNS 模型；模型接管 nameserver/fallback/default-nameserver/direct-nameserver/nameserver-policy
+      required: [version, sources, groups, policy]
+      properties:
+        version: {type: integer, enum: [1]}
+        sources: {type: array, items: {$ref: '#/components/schemas/DNSSource'}}
+        groups: {type: array, items: {$ref: '#/components/schemas/DNSGroup'}}
+        policy: {$ref: '#/components/schemas/DNSPolicy'}
+    DNSFallbackFilter:
+      type: object
+      description: fallback-filter 有效值
+      required: [geoip, geoip-code, geosite, ipcidr, domain]
+      properties:
+        geoip: {type: boolean}
+        geoip-code: {type: string}
+        geosite: {type: array, items: {type: string}}
+        ipcidr: {type: array, items: {type: string}}
+        domain: {type: array, items: {type: string}}
+    DNSFallbackFilterPatch:
+      type: object
+      description: fallback-filter 子字段合并；null 删除子字段
+      properties:
+        geoip: {type: [boolean, 'null']}
+        geoip-code: {type: [string, 'null']}
+        geosite: {type: [array, 'null'], items: {type: string}}
+        ipcidr: {type: [array, 'null'], items: {type: string}}
+        domain: {type: [array, 'null'], items: {type: string}}
+    DNSAdvanced:
+      type: object
+      description: |
+        当前有效的高级 DNS 字段（模板/内核默认值叠加 Base 覆盖），外加 Base 中保留的未知 DNS 字段；
+        不包含模型-owned 字段与 proxy-server 字段。
+      additionalProperties: true
+      properties:
+        enable: {type: boolean}
+        prefer-h3: {type: boolean}
+        ipv6: {type: boolean}
+        ipv6-timeout: {type: integer}
+        use-hosts: {type: boolean}
+        use-system-hosts: {type: boolean}
+        respect-rules: {type: boolean}
+        fallback-filter: {$ref: '#/components/schemas/DNSFallbackFilter'}
+        fallback-lazy-query: {type: boolean}
+        listen: {type: string}
+        listen-routing-mark: {type: integer}
+        enhanced-mode: {type: string, enum: [redir-host, fake-ip]}
+        fake-ip-range: {type: string}
+        fake-ip-range6: {type: string}
+        fake-ip-filter: {type: array, items: {type: string}}
+        fake-ip-filter-mode: {type: string, enum: [blacklist, whitelist, rule]}
+        fake-ip-ttl: {type: integer}
+        cache-algorithm: {type: string, enum: ['', lru, arc]}
+        cache-max-size: {type: integer}
+        direct-nameserver-follow-policy: {type: boolean}
+    DNSAdvancedPatch:
+      type: object
+      description: |
+        只修改出现的字段；null 删除 Base 覆盖并回退模板/内核默认；未知 DNS 字段原样保留并可写。
+        不得包含模型-owned 字段（nameserver/fallback/default-nameserver/direct-nameserver/nameserver-policy）
+        或 proxy-server 字段。
+      additionalProperties: true
+      properties:
+        enable: {type: [boolean, 'null']}
+        prefer-h3: {type: [boolean, 'null']}
+        ipv6: {type: [boolean, 'null']}
+        ipv6-timeout: {type: [integer, 'null']}
+        use-hosts: {type: [boolean, 'null']}
+        use-system-hosts: {type: [boolean, 'null']}
+        respect-rules: {type: [boolean, 'null']}
+        fallback-filter:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/DNSFallbackFilterPatch'
+        fallback-lazy-query: {type: [boolean, 'null']}
+        listen: {type: [string, 'null']}
+        listen-routing-mark: {type: [integer, 'null']}
+        enhanced-mode: {type: [string, 'null']}
+        fake-ip-range: {type: [string, 'null']}
+        fake-ip-range6: {type: [string, 'null']}
+        fake-ip-filter: {type: [array, 'null'], items: {type: string}}
+        fake-ip-filter-mode: {type: [string, 'null']}
+        fake-ip-ttl: {type: [integer, 'null']}
+        cache-algorithm: {type: [string, 'null']}
+        cache-max-size: {type: [integer, 'null']}
+        direct-nameserver-follow-policy: {type: [boolean, 'null']}
+    DNSManaged:
+      type: object
+      required: [keys, ignored]
+      properties:
+        keys:
+          type: array
+          items: {type: string}
+          description: 由 dnsfusion 按源自动生成、不允许在模型/高级字段/Base 中配置的 DNS 字段
+        ignored:
+          type: array
+          items: {type: string}
+          description: 旧 Base 中残留并被忽略的受管字段（只读提示）
+    DNSView:
+      type: object
+      required: [profile_id, source, model, derived, advanced, managed, warnings]
+      properties:
+        profile_id: {type: string}
+        source: {type: string, enum: [model, legacy]}
+        model: {$ref: '#/components/schemas/DNSProfile'}
+        derived: {type: boolean, description: 是否由 Base 有效 DNS 派生（无存储模型时为 true）}
+        advanced: {$ref: '#/components/schemas/DNSAdvanced'}
+        managed: {$ref: '#/components/schemas/DNSManaged'}
+        warnings:
+          type: array
+          items: {$ref: '#/components/schemas/Diagnostic'}
+          description: 非阻断提示（旧 Base 派生、模型-owned 残留、受管字段忽略、编译风险等）
+    ProfileDNSUpdate:
+      type: object
+      required: [model]
+      properties:
+        model: {$ref: '#/components/schemas/DNSProfile'}
+        advanced:
+          description: 省略或 null 表示不修改高级 DNS 字段
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/DNSAdvancedPatch'
     ProfileInput:
       type: object
       required: [name, source_ids, routing_id, output]
@@ -1178,7 +1408,7 @@ components:
         name: {type: string}
         source_ids: {type: array, items: {type: string}}
         routing_id: {type: string}
-        base: {type: string, description: Base YAML 片段；不得包含 dns.proxy-server-nameserver / dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS）}
+        base: {type: string, description: Base YAML 片段；不得包含 dns.proxy-server-nameserver / dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS）；Profile 已有 DNS 模型时不得包含 nameserver / fallback / default-nameserver / direct-nameserver / nameserver-policy（422 BASE_DNS_MODEL_MANAGED）}
         output:
           type: object
           required: [mode]

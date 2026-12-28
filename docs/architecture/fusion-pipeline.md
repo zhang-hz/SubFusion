@@ -7,9 +7,9 @@ Profile (有序源子集 + routing + base)
   │
   ├─ 1. 拉取/解析 Source 内容
   ├─ 2. 节点管线（过滤 → rename/emoji → 前缀 → 去重 → 引用重写）
-  ├─ 3. DNS 作用域（节点域名 → 源解析器 → policy）
-  ├─ 4. 路由编译（组展开 → 规则集内联 → 规则合并）
-  ├─ 5. 与 Base 合并（profile > base > 机场源）
+  ├─ 3. Base 合并（profile > base > 机场源）；有 DNS 模型时编译模型覆盖五个模型-owned DNS 字段
+  ├─ 4. DNS 作用域（节点域名 → 源解析器 → proxy-server policy）
+  ├─ 5. 路由编译（组展开 → 规则集内联 → 规则合并）
   ├─ 6. 内部校验 + mihomo -t
   └─ 7. 原子替换当前配置 / 生成 provider 内容
 ```
@@ -18,6 +18,7 @@ Profile (有序源子集 + routing + base)
 
 - 只有通过内部校验与 `mihomo -t` 的配置才替换当前配置。
 - 每个源节点域名的解析器可追溯到该源的有效 DNS 上下文；冲突导致生成失败。
+- Profile 的 DNS 模型在 Base 合并后编译，模型-owned 字段优先级高于 Base/模板；`proxy-server-*` 仍由源规划生成。
 - 顶层策略组与规则只来自 routing；机场组/规则不混入。
 - 节点原始字段保留；仅执行命名、过滤、去重与引用重写。
 - 输出顺序稳定：源顺序、节点顺序、域名顺序、组顺序、规则顺序由输入与路由决定，不依赖 map 遍历顺序。
@@ -101,6 +102,18 @@ Source 只贡献：
 - 引用目标不存在时生成失败并列出引用清单，不做静默丢弃。
 - 组匹配看到的是最终名称；`!!GROUPID` 按 profile 源选择顺序编号，base 静态节点为 `-1`。
 
+## DNS 模型编译
+
+Profile 存储了 DNS 模型（`DNSProfile`）时，该阶段在 Base 合并之后、DNS 作用域推导之前执行。模型与 Base 的所有权边界、校验与旧 Profile 迁移见 [领域模型](../architecture/domain-model.md#dnsprofile)。
+
+- 模型拥有 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`：编译先移除合并结果中这五个键（模板默认值与 Base 值均移除），再写入模型展开结果；空的可选角色与空规则不写入对应键。
+- 组按 `sources` 声明顺序展开；角色组分别映射到四个角色字段；规则按声明顺序编译为 `nameserver-policy`，key 为 `domain` 原值、`+.value`、`.value`、`geosite:value`、`rule-set:value`。
+- `default-nameserver` 角色展开后逐项校验纯 IP/`system`；`rule-set` 规则逐项校验 Base `rule-providers` 存在同名项；模型结构、引用、source 语法与重复 key 在编译前校验。
+- 模型编译错误以 `DNS_MODEL_INVALID` 诊断返回（`location.field` 为 `model.*`），阻断生成；Base 中残留的模型-owned 字段在模型生效时被忽略并产生 `CFG_MODEL_DNS_IGNORED` warning。
+- `direct-nameserver` 与 `nameserver-policy` 在 DNS 作用域规划读取 Base DNS 前已写入合并结果，因此 `enable`、`default-nameserver`、`respect-rules` 等前置条件基于模型编译后的有效值判断。
+- 模型不写 `proxy-server-nameserver` / `proxy-server-nameserver-policy`；这两个字段继续由 `dnsfusion` 生成，即使同一域名同时出现在模型 `nameserver-policy` 中，两者也互不覆盖。
+- 没有模型的旧 Profile 不进入该阶段，行为与旧 Base DNS 完全一致；模型规则 key 中的 GeoIP 由校验拒绝，GeoIP/GeoSite 过滤通过 Base 高级 `fallback-filter` + `fallback` 组表达。
+
 ## DNS 作用域
 
 mihomo DNS 字段、服务器语法与 policy 的完整语义见 [mihomo 配置文件解析](../design/mihomo-config.md)。
@@ -157,7 +170,8 @@ DNS 服务器条目的 fragment 可能包含 `#组名`、`#RULES`、`#h3=true`�
 
 - `proxy-server-nameserver`：所有 policy 引用解析器的有序并集；去重；存在源派生解析器时非空。
 - `proxy-server-nameserver-policy`：源推导生成的精确域名 policy；保持域名与源顺序稳定。
-- 常规 `nameserver`、`fallback`、`fake-ip-*`、`cache-*`、`respect-rules` 等全部来自 base；机场常规 DNS 不输出。
+- 常规 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy` 来自 Base；Profile 有 DNS 模型时由模型编译结果覆盖，无模型时保持 Base 值。机场常规 DNS 不输出。
+- `fake-ip-*`、`cache-*`、`respect-rules`、`fallback-filter`、`prefer-h3` 等高级 DNS 字段始终来自 Base。
 - 若 base 未启用 DNS 但存在源解析器，生成强制启用 DNS 并补齐必需项；若仍无法满足前置条件则失败。
 - DNS 矩阵作为诊断输出：源、域名、解析器、origin、冲突与告警。
 
@@ -195,8 +209,9 @@ provider 模式要求配置 `public_base_url`；provider URL 携带当前 genera
 
 | 段 | 来源 | 规则 |
 |---|---|---|
-| general / ports / mode / 常规 DNS / GeoIP 字段（`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url`）/ TUN / sniffer / ntp / tls / experimental / profile / listeners / tunnels / sub-rules | 内置 base ← profile base | profile 覆盖；机场忽略 |
-| `dns.proxy-server-nameserver` / `dns.proxy-server-nameserver-policy` | 源推导（`dnsfusion`） | 只由生成阶段写入；Base 配置被 API 拒绝（422），残留值在生成时剥离并告警，生成结果优先 |
+| general / ports / mode / 高级 DNS / GeoIP 字段（`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url`）/ TUN / sniffer / ntp / tls / experimental / profile / listeners / tunnels / sub-rules | 内置 base ← profile base | profile 覆盖；机场忽略 |
+| `dns.nameserver` / `dns.fallback` / `dns.default-nameserver` / `dns.direct-nameserver` / `dns.nameserver-policy` | 有模型：Profile DNS 模型；无模型：内置 base ← profile base | 模型在 Base 合并后覆盖这五个键；API 在模型存在时拒绝 Base/Raw 写入模型-owned 字段（422 `BASE_DNS_MODEL_MANAGED`），Base 残留值被忽略并告警；旧 Profile 保持 Base 行为 |
+| `dns.proxy-server-nameserver` / `dns.proxy-server-nameserver-policy` | 源推导（`dnsfusion`） | 只由生成阶段写入；Base/模型均不可配置（422 `BASE_MANAGED_DNS`），残留值在生成时剥离并告警，生成结果优先 |
 | hosts | base ← 源 hosts | base 优先；冲突失败；可按源忽略 |
 | proxies | base 静态节点 + 源节点 | 源节点前缀/过滤/去重；重名失败 |
 | proxy-providers | base + 当前 generation 生成 | provider 模式 |
@@ -231,7 +246,7 @@ mihomo 二进制版本不低于 v1.19.20；Alpha 字段通过透传兼容，可�
 2. 读取 profile 的有序源子集、routing、base、输出模式。
 3. 对源做条件拉取；失败源使用缓存，无缓存则无法生成新配置。
 4. 对规则集做条件拉取；hash 变化写入 pending；已确认内容用于本次生成。
-5. 节点管线 → DNS 作用域 → 路由编译 → base 合并。
+5. 节点管线 → Base 合并（含 DNS 模型编译）→ DNS 作用域 → 路由编译。
 6. 内部校验 → `mihomo -t`。
 7. 通过：生成新 generation，写当前配置与 provider 内容，原子替换。
 8. 失败：保留当前配置；返回当前配置与 stale 标记，或 503。
@@ -244,6 +259,7 @@ mihomo 二进制版本不低于 v1.19.20；Alpha 字段通过透传兼容，可�
 | 源拉取 | 超时/网络错误 | 缓存可用则继续；否则保留当前配置；无当前配置则 503 |
 | 源解析 | YAML/链接非法 | 该源生成失败；保留当前配置 |
 | 节点管线 | 引用目标缺失/重名不可解 | 生成失败；保留当前配置 |
+| DNS 模型 | 结构/引用/rule-set/源非法 | 生成失败并输出 `DNS_MODEL_INVALID` |
 | DNS | 同域不同解析器 | 生成失败并列冲突 |
 | 路由编译 | 组/规则目标缺失、MATCH 异常 | 生成失败 |
 | 规则集 | 无已确认内容且拉取失败 | 生成失败；保留当前配置 |
@@ -254,6 +270,7 @@ mihomo 二进制版本不低于 v1.19.20；Alpha 字段通过透传兼容，可�
 ## 类型锚点
 
 - `Source`, `Node`, `ResolverScope`, `PolicyEntry`：源与 DNS 作用域。
+- `DNSProfile`, `DNSSource`, `DNSGroup`, `DNSPolicy`, `DNSRule`, `CompiledModel`：Profile DNS 模型与编译结果。
 - `Routing`, `Group`, `Member`, `Ruleset`, `Rule`：路由模型。
 - `CurrentConfig`, `Generation`, `RulesetSnapshot`：发布与规则集状态。
 - `Diagnostic`：跨阶段错误/警告。

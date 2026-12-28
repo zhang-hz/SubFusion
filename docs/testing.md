@@ -95,7 +95,8 @@ Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的
 - 自身监听识别：回环/通配 + `dns.listen` 端口。
 - hosts 别名 BFS；循环/冲突失败。
 - 同域不同 resolver 冲突；精确域名 policy 生成；Base 中残留的受管 DNS 字段被剥离并告警。
-- Base 结构化 API：GET 视图、PATCH 保留未知字段/其他段、null 删除、DNS/GeoIP 字段校验、422 `BASE_MANAGED_DNS`、Raw 保存拒绝、旧 Base 生成忽略。
+- Base 结构化 API：GET 视图、PATCH 保留未知字段/其他段、null 删除、DNS/GeoIP 字段校验（含 `fallback-filter.geosite`）、422 `BASE_MANAGED_DNS`、Raw 保存拒绝、旧 Base 生成忽略。
+- DNS 模型：domain 校验（version/唯一 id/name、group 引用与去重、角色、规则 kind/value/重复 key、source 语法）；SQLite 迁移/CURD；旧 Base 派生（模板默认与 legacy nameserver/default/fallback/direct/policy、稳定 source ID、警告）；PUT 保存模型+advanced（移除模型-owned、保留未知 DNS 字段/注释/其他段、null 删除、rule-set 校验、`DNS_MODEL_INVALID`/`BASE_INVALID`/`BASE_MANAGED_DNS` 与非变更保证）；模型存在时 Raw/Base 写模型-owned 返回 422 `BASE_DNS_MODEL_MANAGED`；模型编译（角色展开、空角色省略、domain/`+.`/`.`/geosite/rule-set key、规则与组内顺序、proxy-server 自动生成不被覆盖、mihomo -t）；CLI bundle `profile.dns`；真实本地 server 的 GET 派生 → PUT → Preview/订阅 → `mihomo -t` → Raw 422 → proxy-server 自动生成。
 - 前置条件：`dns.enable`、`default-nameserver` 纯 IP、`proxy-server-nameserver` 非空、`respect-rules`。
 - DNS 矩阵顺序稳定；源常规 DNS 不进入最终配置。
 
@@ -151,6 +152,7 @@ Playwright e2e 不在 `scripts/check.sh` 中：`pnpm --dir web e2e` 是独立的
 
 - 合成 VPN1/VPN2 + ACL4SSR INI：inline 与 provider 输出均通过 `mihomo -t`。
 - DNS 矩阵：每个机场节点域名映射到自身有效 resolver；无串用；policy 前置满足。
+- Profile DNS 模型：旧 Profile 派生只读；保存后 `source=model`；生成的 `nameserver`/`fallback`/`default-nameserver`/`direct-nameserver`/`nameserver-policy` 来自模型，`proxy-server-*` 仍来自源推导；模型保存不改变已发布配置，后续预览/刷新通过 `mihomo -t`。
 - INI 五种输入形态均可导入；重新导入有 diff；错误场景有稳定诊断。
 - URL 导入可同步：刷新重新遍历整棵导入树（入口、整文件 import、`!!import:` 片段、YAML imports），仅修改子文件也产生 diff；确认整体替换、再次刷新无变化；上游失败或 INI 非法不改变 routing。
 - 订阅请求超时/失败时返回当前配置 + stale；无当前配置 503。

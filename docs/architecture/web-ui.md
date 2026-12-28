@@ -181,6 +181,17 @@ Layout
 - 切换顶部 Profile 时按新 Profile 重新加载 Base 与 Raw 草稿；存在未保存修改时先弹确认，取消则保持当前 Profile，确认后丢弃草稿并加载新 Profile。离开页面继续由 `useUnsavedGuard` 拦截确认。页面提供返回 Profiles、返回 Profile 编辑与打开预览入口。
 - 窄屏隐藏编辑器并展示 `Alert`，不请求 Base；仅保留当前 Profile 归属与跳转入口。
 
+### DNS 模型 API 约定（前端后续迁移）
+
+Profile DNS 模型编辑器以后端 `GET/PUT /api/profiles/{id}/dns` 为唯一数据源；当前 Base DNS 表单是遗留学生路径，前端迁移前两者的字段归属约定如下：
+
+- 模型接管 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`；模型编辑器不再把 `nameserver`/`fallback`/`default-nameserver`/`nameserver-policy` 作为 Base 覆盖字段编辑。`direct-nameserver` 只通过模型编辑（旧 Base 可保留该字段，直到首次保存模型时移除）。
+- 高级 DNS 字段（`enable`、`prefer-h3`、`ipv6`、`ipv6-timeout`、`use-hosts`、`use-system-hosts`、`respect-rules`、`fallback-filter`、`fallback-lazy-query`、`listen`、`listen-routing-mark`、`enhanced-mode`、`fake-ip-range`、`fake-ip-range6`、`fake-ip-filter`、`fake-ip-filter-mode`、`fake-ip-ttl`、`cache-algorithm`、`cache-max-size`、`direct-nameserver-follow-policy`）与未知 DNS 字段通过 `advanced` 编辑；`null` 删除 Base 覆盖。
+- `GET /dns` 的 `source=legacy`/`derived=true` 表示模型由旧 Base 派生，只读；保存后切换为 `source=model`，Base 中模型-owned 字段被移除。`warnings` 必须展示（旧 Base 字段派生、模型-owned 残留、受管 proxy-server 忽略、`rule_set` 缺少 rule-provider 等）。
+- 模型编辑：sources（id/name/server）、groups（有序 source id）、policy 角色组与规则（`domain`、`suffix_plus`、`suffix_dot`、`geosite`、`rule_set`）。`rule_set` 需要 Base `rule-providers` 同名项；GeoIP 不能作为 nameserver-policy key，按 GeoIP/GeoSite 区分 DNS 的入口引导到 `fallback-filter`（`geoip`/`geosite`）+ fallback 组。
+- 保存错误：`DNS_MODEL_INVALID`（details 的 `location.field` 指向 `model.*`）、`BASE_INVALID`（`advanced.*`）、`BASE_MANAGED_DNS`（advanced 含 proxy-server 字段）；模型存在时 Raw 保存或 Base 表单若包含模型-owned 字段返回 `BASE_DNS_MODEL_MANAGED`，需展示真实错误并提示在 DNS 模型编辑器修改。
+- `managed_dns`/`managed.keys` 始终提示 `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，模型与 Raw 均不可覆盖。
+
 ## 预览页
 
 `Tabs`：
@@ -261,7 +272,8 @@ header 的“配置验证”入口跳转 `/profiles/:id/validate`；预览与验
 | 路由来源同步 | `POST /api/routings/:id/refresh`（预览 + diff；确认复用 `POST /api/routings`） |
 | 组试算 | `POST /api/routings/:id/test-group` |
 | Profile CRUD | `GET/POST /api/profiles`、`GET/PATCH/DELETE /api/profiles/:id` |
-| Profile Base 结构化配置 | `GET/PATCH /api/profiles/:id/base`（DNS/GeoIP 视图与更新；系统生成的 proxy-server DNS 不可编辑/覆盖） |
+| Profile Base 结构化配置 | `GET/PATCH /api/profiles/:id/base`（DNS/GeoIP 视图与更新；系统生成的 proxy-server DNS 不可编辑/覆盖；geosite 可编辑） |
+| Profile DNS 模型 | `GET/PUT /api/profiles/:id/dns`（模型源/组/策略 + 高级 DNS 字段；旧 Profile 派生只读；`DNS_MODEL_INVALID` / `BASE_INVALID` / `BASE_MANAGED_DNS` / `BASE_DNS_MODEL_MANAGED`；前端后续迁移） |
 | 预览/验证/刷新 | `POST /api/profiles/:id/preview`（含 `validation`）、`POST /api/profiles/:id/refresh` |
 | token 轮换 | `POST /api/subscription-token/rotate`（设置页） |
 | 规则集 pending | `GET /api/rulesets/pending`、`POST /api/rulesets/:rulesetId/approve`、`POST /api/rulesets/:rulesetId/reject` |

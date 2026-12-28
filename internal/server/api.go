@@ -65,6 +65,7 @@ func (h *apiHandler) routes() {
 	m.HandleFunc("/api/profiles", h.handleProfiles)
 	m.HandleFunc("/api/profiles/{id}", h.handleProfile)
 	m.HandleFunc("/api/profiles/{id}/base", h.handleProfileBase)
+	m.HandleFunc("/api/profiles/{id}/dns", h.handleProfileDNS)
 	m.HandleFunc("/api/profiles/{id}/preview", h.handleProfilePreview)
 	m.HandleFunc("/api/profiles/{id}/refresh", h.handleProfileRefresh)
 

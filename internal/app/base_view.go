@@ -26,13 +26,6 @@ const (
 	defaultASNURL            = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
 )
 
-// dnsServerSchemes lists the DNS server schemes mihomo accepts for nameserver
-// entries (mirrors the generated-configuration validator).
-var dnsServerSchemes = map[string]bool{
-	"udp": true, "tcp": true, "tls": true, "https": true, "quic": true,
-	"h3": true, "dhcp": true, "system": true, "ts": true, "et": true,
-}
-
 // baseDNSDefaults builds the editable DNS defaults: mihomo defaults overlaid by
 // the built-in SubFusion template. The template is the effective starting point
 // of every generated configuration.
@@ -52,6 +45,7 @@ func baseDNSDefaults() BaseDNSConfig {
 		FallbackFilter: BaseFallbackFilter{
 			GeoIP:     true,
 			GeoIPCode: "CN",
+			GeoSite:   []string{},
 			IPCIDR:    []string{},
 			Domain:    []string{},
 		},
@@ -261,7 +255,7 @@ func extractDNSValues(dns map[string]any, defaults BaseDNSConfig) (BaseDNSOverri
 }
 
 // extractFallbackFilter reads the editable fallback-filter subkeys. Unknown
-// subkeys (for example geosite) are preserved in the raw base and ignored here.
+// subkeys are preserved in the raw base and ignored here.
 func extractFallbackFilter(filter map[string]any, defaults BaseFallbackFilter) (BaseFallbackFilterOverrides, BaseFallbackFilter, domain.Diagnostics) {
 	overrides := BaseFallbackFilterOverrides{}
 	effective := defaults
@@ -285,6 +279,25 @@ func extractFallbackFilter(filter map[string]any, defaults BaseFallbackFilter) (
 		} else {
 			overrides.GeoIPCode = &value
 			effective.GeoIPCode = value
+		}
+	}
+	if raw, present := filter["geosite"]; present {
+		if value, ok := normalizedStringList(raw); !ok {
+			diags = append(diags, baseFieldError(diagBaseDNSInvalid, "dns.fallback-filter.geosite",
+				"dns.fallback-filter.geosite must be a sequence of geosite codes"))
+		} else {
+			valid := true
+			for _, entry := range value {
+				if !domain.ValidGeositeCode(entry) {
+					valid = false
+					diags = append(diags, baseFieldError(diagBaseDNSInvalid, "dns.fallback-filter.geosite",
+						fmt.Sprintf("dns.fallback-filter.geosite entry %q is not a valid geosite code", entry)))
+				}
+			}
+			if valid {
+				overrides.GeoSite = &value
+				effective.GeoSite = value
+			}
 		}
 	}
 	if raw, present := filter["ipcidr"]; present {
@@ -645,63 +658,21 @@ func validIPv4Prefix(raw string) bool {
 	return err == nil && prefix.Addr().Is4()
 }
 
+// validIPv6Prefix reports whether raw is an IPv6 CIDR prefix.
+func validIPv6Prefix(raw string) bool {
+	prefix, err := netip.ParsePrefix(raw)
+	return err == nil && prefix.Addr().Is6()
+}
+
 // validDNSServer reports whether one DNS server entry is accepted by mihomo.
 func validDNSServer(entry string) bool {
-	entry = strings.TrimSpace(entry)
-	if entry == "" {
-		return false
-	}
-	if index := strings.IndexByte(entry, '#'); index >= 0 {
-		entry = strings.TrimSpace(entry[:index])
-	}
-	if entry == "" {
-		return false
-	}
-	if strings.EqualFold(entry, "system") {
-		return true
-	}
-	if index := strings.Index(entry, "://"); index > 0 {
-		return dnsServerSchemes[strings.ToLower(entry[:index])]
-	}
-	_, err := netip.ParseAddr(entry)
-	return err == nil
+	return domain.ValidDNSServerEntry(entry)
 }
 
 // validDefaultNameserver reports whether one default-nameserver entry is a
 // pure IP (optionally with a scheme and port) or system.
 func validDefaultNameserver(entry string) bool {
-	entry = strings.TrimSpace(entry)
-	if entry == "" {
-		return false
-	}
-	if index := strings.IndexByte(entry, '#'); index >= 0 {
-		entry = strings.TrimSpace(entry[:index])
-	}
-	if strings.EqualFold(entry, "system") {
-		return true
-	}
-	rest := entry
-	if index := strings.Index(entry, "://"); index > 0 {
-		scheme := strings.ToLower(entry[:index])
-		if !dnsServerSchemes[scheme] {
-			return false
-		}
-		if scheme == "https" || scheme == "h3" {
-			parsed, err := url.Parse(entry)
-			if err != nil || parsed.Host == "" {
-				return false
-			}
-			_, parseErr := netip.ParseAddr(parsed.Hostname())
-			return parseErr == nil
-		}
-		rest = entry[index+3:]
-	}
-	if host, _, err := net.SplitHostPort(rest); err == nil {
-		rest = host
-	}
-	rest = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(rest), "["), "]")
-	_, err := netip.ParseAddr(rest)
-	return err == nil
+	return domain.ValidDefaultNameserverEntry(entry)
 }
 
 // validPolicyKey mirrors the generated-configuration validator's policy key
@@ -713,7 +684,7 @@ func validPolicyKey(normalized string) bool {
 	if strings.HasPrefix(normalized, "geosite:") || strings.HasPrefix(normalized, "rule-set:") {
 		return len(strings.SplitN(normalized, ":", 2)[1]) > 0
 	}
-	suffix := strings.TrimPrefix(normalized, "+.")
+	suffix := strings.TrimPrefix(strings.TrimPrefix(normalized, "+."), ".")
 	if suffix == "" {
 		return false
 	}

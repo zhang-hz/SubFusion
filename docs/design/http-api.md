@@ -472,10 +472,13 @@ Content-Type 二选一：
 | `POST /api/profiles/:id/preview` | 生成预览，不发布 |
 | `POST /api/profiles/:id/refresh` | 生成、校验、发布 |
 | `GET /api/profiles/:id/base` | 读取原始 Base 覆盖、有效 DNS/GeoIP 配置与默认值 |
-| `PATCH /api/profiles/:id/base` | 结构化更新 DNS/GeoIP；null 删除覆盖；422 `BASE_MANAGED_DNS` / `BASE_INVALID` |
+| `PATCH /api/profiles/:id/base` | 结构化更新 DNS/GeoIP；null 删除覆盖；422 `BASE_MANAGED_DNS` / `BASE_INVALID` / `BASE_DNS_MODEL_MANAGED` |
+| `GET /api/profiles/:id/dns` | 读取 Profile DNS 模型、有效高级 DNS 字段与派生/告警信息 |
+| `PUT /api/profiles/:id/dns` | 保存完整 DNS 模型与高级 DNS 编辑；422 `DNS_MODEL_INVALID` / `BASE_INVALID` / `BASE_MANAGED_DNS` |
 
 - profile 可停用；停用只影响生成类操作：`preview`、`refresh` 以及订阅/provider 请求返回 409 `PROFILE_DISABLED` 并带说明诊断，读取与编辑不受影响。
 - Profile 创建/更新（Raw `base`）、预览草稿与 Base PATCH 均不得包含 `dns.proxy-server-nameserver` 或 `dns.proxy-server-nameserver-policy`；出现时返回 422 `BASE_MANAGED_DNS`，提示这两个字段由系统按源自动生成。
+- Profile 已有 DNS 模型时，模型接管 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`：Raw `base` 保存与 Base PATCH 若仍写入这五个字段（即使值为 `null`），返回 422 `BASE_DNS_MODEL_MANAGED`；旧 Profile（无模型）保持原有 Base 行为。首次保存 DNS 模型会把 Base 中的这五个字段移除，之后不再并存。
 
 ### `POST /api/profiles/:id/preview`
 
@@ -608,9 +611,10 @@ Content-Type 二选一：
 }
 ```
 
-- `effective` 是默认值被 Base 覆盖后的有效值；`overrides` 只含 Base 中显式出现的可编辑字段；`defaults` 为内置模板（DNS）或 mihomo 内核（GeoIP）默认值。
+- `effective` 是默认值被 Base 覆盖后的有效值；`overrides` 只含 Base 中显式出现的可编辑字段；`defaults` 为内置模板（DNS）或 mihomo 内核（GeoIP）默认值。Profile 已有 DNS 模型时，模型-owned 字段以 `GET /api/profiles/:id/dns` 为准；本视图的 `effective` 不混入模型值。
 - DNS 默认值来自内置模板，模板未定义的字段取 mihomo DNS 默认；GeoIP 默认值取 mihomo v1.19.34：`geodata-mode=false`（标准构建）、`geodata-loader=memconservative`、`geo-auto-update=false`、`geo-update-interval=24` 及上表四个 `geox-url`。
 - `dns.effective` / `dns.overrides` / `dns.defaults` 不包含 `proxy-server-nameserver` 与 `proxy-server-nameserver-policy`，不存在可编辑入口。历史 Base 中残留这两个字段时，`managed_dns.ignored` 列出它们，生成阶段忽略并告警。
+- `fallback-filter` 可编辑 `geoip`、`geoip-code`、`geosite`（geosite code 列表）、`ipcidr`、`domain`；未知子字段保留在 Raw Base 中。
 - 未知 DNS 字段与未知顶层段保留在 `base` 原文中，不出现在可编辑视图；PATCH 不会丢失它们。
 - 已存 Base YAML 非法，或可编辑字段类型/值非法时返回 422 `BASE_INVALID`，`details` 使用 `CFG_YAML`、`BASE_DNS_INVALID`、`BASE_GEOIP_INVALID`。
 
@@ -639,10 +643,126 @@ Content-Type 二选一：
 - 响应 200 返回更新后的 `ProfileBaseView`（字段同 GET），其中 `base` 为更新后的 Raw YAML；Profile 详情同步反映新 `base`；随后自定义 `mihomo -t` 校验与发布仍由 preview/refresh 触发。
 - 其他 Base 段、未知顶层段、未知 DNS 字段与注释/字段顺序在结构化保存中保留；Base 使用别名或合并键时回退为解码后的稳定重编码（未知字段仍保留）。
 - 校验失败返回 422 `BASE_INVALID`，`details` 使用 `BASE_DNS_INVALID` / `BASE_GEOIP_INVALID`（字段路径在 `location.field`）：
-  - DNS：`enhanced-mode` 仅 `fake-ip`/`redir-host`；`fake-ip-range` 为 IPv4 CIDR；`listen` 为 `host:port` 或空；`default-nameserver` 为纯 IP 或 `system`；`nameserver`/`fallback` 为受支持的 DNS 服务器语法；`fallback-filter.geoip` 为布尔、`geoip-code` 非空、`ipcidr` 为 CIDR、`domain` 为非空域名模式；`nameserver-policy` 键合法且去重后唯一、每个值至少一个服务器；有效 `enable=true` 时 `nameserver` 非空且 `default-nameserver` 非空。
+  - DNS：`enhanced-mode` 仅 `fake-ip`/`redir-host`；`fake-ip-range` 为 IPv4 CIDR；`listen` 为 `host:port` 或空；`default-nameserver` 为纯 IP 或 `system`；`nameserver`/`fallback` 为受支持的 DNS 服务器语法；`fallback-filter.geoip` 为布尔、`geoip-code` 非空、`geosite` 为 geosite code 列表、`ipcidr` 为 CIDR、`domain` 为非空域名模式；`nameserver-policy` 键合法（精确域名、`+.suffix`、`.suffix`、`geosite:`、`rule-set:`）且去重后唯一、每个值至少一个服务器；有效 `enable=true` 时 `nameserver` 非空且 `default-nameserver` 非空。
   - GeoIP：`geodata-loader` 为 `memconservative`/`standard`；`geo-update-interval` 为正整数；`geox-url` 四项为绝对 http(s) URL。
 - `dns.proxy-server-nameserver` 或 `dns.proxy-server-nameserver-policy` 出现在请求中（即使值为 `null`），或历史 Base 中仍残留这两个字段时，返回 422 `BASE_MANAGED_DNS`；`details[].code` 同为 `BASE_MANAGED_DNS`，提示字段由系统按源自动生成。删除残留字段需通过 Raw（`PATCH /api/profiles/:id`）。
+- Profile 已有 DNS 模型时，`dns` 中出现模型-owned 字段（`nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`，即使值为 `null`）返回 422 `BASE_DNS_MODEL_MANAGED`（`details[].code` 同名，`location.field=dns.<field>`）；请改用 `PUT /api/profiles/:id/dns`。高级 DNS 字段（含 `fallback-filter.geosite`）仍可通过本端点编辑。
 - 请求 JSON 非法或包含未知字段返回 400；profile 不存在返回 404；缺少会话 401；缺少 CSRF 403。结构化更新成功后仍执行现有 profile 校验（引用、provider 配置等）。
+
+### `GET /api/profiles/:id/dns`
+
+读取 Profile 的 DNS 模型与高级 DNS 字段：
+
+```json
+{
+  "profile_id": "router",
+  "source": "legacy",
+  "model": {
+    "version": 1,
+    "sources": [
+      {"id": "s1", "name": "Source 1", "server": "https://dns.alidns.com/dns-query"}
+    ],
+    "groups": [
+      {"id": "nameserver", "name": "Nameserver", "sources": ["s1"]}
+    ],
+    "policy": {
+      "nameserver_group": "nameserver",
+      "fallback_group": "",
+      "default_nameserver_group": "",
+      "direct_nameserver_group": "",
+      "rules": []
+    }
+  },
+  "derived": true,
+  "advanced": {
+    "enable": true,
+    "prefer-h3": false,
+    "ipv6": false,
+    "ipv6-timeout": 100,
+    "use-hosts": true,
+    "use-system-hosts": true,
+    "respect-rules": false,
+    "fallback-filter": {"geoip": true, "geoip-code": "CN", "geosite": [], "ipcidr": [], "domain": []},
+    "fallback-lazy-query": false,
+    "listen": "",
+    "listen-routing-mark": 0,
+    "enhanced-mode": "fake-ip",
+    "fake-ip-range": "198.18.0.1/16",
+    "fake-ip-range6": "",
+    "fake-ip-filter": ["+.lan", "*.local"],
+    "fake-ip-filter-mode": "blacklist",
+    "fake-ip-ttl": 1,
+    "cache-algorithm": "",
+    "cache-max-size": 4096,
+    "direct-nameserver-follow-policy": false
+  },
+  "managed": {
+    "keys": ["dns.proxy-server-nameserver", "dns.proxy-server-nameserver-policy"],
+    "ignored": []
+  },
+  "warnings": [
+    {
+      "severity": "warning",
+      "code": "DNS_MODEL_DERIVED",
+      "scope": "dns",
+      "message": "profile has no DNS model; the model is derived from the built-in DNS defaults; saving the model persists these defaults and switches to model mode"
+    }
+  ]
+}
+```
+
+- `source`：`"model"`（读取已存储模型，`derived=false`）或 `"legacy"`（无模型，`derived=true`）。
+- 无模型时从有效 Base DNS 派生只读模型：`nameserver`/`fallback`/`default-nameserver`/`direct-nameserver` 各成角色组，`nameserver-policy` 每个 key 成规则与组；source 按 server 去重、ID 稳定（`s1`、`s2`…），角色组 ID 固定为 `nameserver`/`fallback`/`default-nameserver`/`direct-nameserver`，policy 组为 `policy-1`…。派生不写库，保存（PUT）才落库并切换到模型模式。
+- `advanced`：当前有效的高级 DNS 字段（模板/内核默认值叠加 Base 覆盖），外加 Base 中保留的未知 DNS 字段；不含模型-owned 与 proxy-server 字段。已知字段始终物化出现；未知字段按 Base 原值出现。
+- `managed`：`keys` 列出始终由 `dnsfusion` 生成的字段；`ignored` 列出旧 Base 中实际残留并被忽略的字段。
+- `warnings`：非阻断诊断；包括旧 Base 字段派生（`DNS_MODEL_DERIVED`）、模型-owned 残留（`DNS_MODEL_BASE_IGNORED`）、受管字段忽略（`DNS_MANAGED_DNS_IGNORED`）、不可表达的旧 policy key（`DNS_MODEL_POLICY_KEY_SKIPPED`）、缺失 rule-provider（`DNS_MODEL_RULE_SET_MISSING`）、旧 nameserver 为空（`DNS_MODEL_NAMESERVER_EMPTY`）、存储模型无法编译（`DNS_MODEL_COMPILE`）。
+- 已存 Base YAML 非法、Base 高级 DNS 非法或无模型时模型-owned Base 字段非法返回 422 `BASE_INVALID`；已存模型非法返回 422 `DNS_MODEL_INVALID`。
+- 模型存在时，模型-owned 字段以本端点的 `model` 为准；`/base` 的 `effective` 是遗留 Base 视图，不把模型值混入其中。
+
+### `PUT /api/profiles/:id/dns`
+
+请求携带完整模型与可选高级字段：
+
+```json
+{
+  "model": {
+    "version": 1,
+    "sources": [
+      {"id": "ali", "name": "AliDNS", "server": "https://dns.alidns.com/dns-query"},
+      {"id": "ip", "name": "IP", "server": "223.5.5.5"}
+    ],
+    "groups": [
+      {"id": "default", "name": "Default", "sources": ["ali"]},
+      {"id": "pure", "name": "Pure IP", "sources": ["ip"]}
+    ],
+    "policy": {
+      "nameserver_group": "default",
+      "fallback_group": "",
+      "default_nameserver_group": "pure",
+      "direct_nameserver_group": "",
+      "rules": [
+        {"kind": "suffix_plus", "value": "example.test", "group": "default"},
+        {"kind": "geosite", "value": "cn", "group": "default"}
+      ]
+    }
+  },
+  "advanced": {
+    "prefer-h3": true,
+    "fallback-filter": {"geoip": false, "geosite": ["gfw"]},
+    "fake-ip-filter": ["+.lan", "+.custom.test"],
+    "cache-max-size": null
+  }
+}
+```
+
+- `model` 必填；schema 严格（未知字段拒绝），校验失败返回 422 `DNS_MODEL_INVALID`，`details[].code=DNS_MODEL_INVALID` 且 `location.field` 指向 `model.*`（如 `model.policy.rules[0].value`、`model.policy.nameserver_group`、`model.sources[1].server`）。
+- 模型校验：`version=1`；source/group 的 id 与 name 非空唯一；group sources 非空、存在且去重；角色与规则 group 存在；`nameserver_group` 必填；`fallback`/`default`/`direct` 角色为空时编译省略；规则 kind 仅 `domain`/`suffix_plus`/`suffix_dot`/`geosite`/`rule_set`；编译 key 为 domain 原值、`+.value`、`.value`、`geosite:value`、`rule-set:value`；重复 key 拒绝；source server 校验 URL 语法（`http`/`https` 允许 path/query，`udp`/`tcp`/`tls`/`quic`/`ts`/`et` 为 `host[:port]`；`system`/`dhcp`/`rcode` 及未知协议按语法校验）。`rule_set` 需要 Base `rule-providers` 存在同名项；`default-nameserver` 展开项必须为纯 IP 或 `system`。
+- GeoIP 不是 nameserver-policy 的合法 key：`kind=geoip` 或 `geoip:` value 返回 `DNS_MODEL_INVALID`，hint 指向 `fallback-filter`（`geoip`/`geosite`）+ `fallback` 组。
+- `advanced` 可省略或为 `null`（不修改高级字段）；对象内只修改出现的字段，`null` 删除该 Base 覆盖并回退模板/内核默认；未知 DNS 字段可写且原样保留；不得包含模型-owned 字段（422 `BASE_INVALID`，detail `BASE_DNS_MODEL_MANAGED`）或 `proxy-server-*`（422 `BASE_MANAGED_DNS`，`location.field=advanced.proxy-server-nameserver`）。已知高级字段校验失败返回 422 `BASE_INVALID`（detail `BASE_DNS_INVALID`，`location.field=advanced.<field>`；`fallback-filter` 子字段为 `advanced.fallback-filter.<field>`）。`fallback-filter.geosite` 为 geosite code 列表，可编辑。
+- 有效字段集：`enable`、`prefer-h3`、`ipv6`、`ipv6-timeout`、`use-hosts`、`use-system-hosts`、`respect-rules`、`fallback-filter`（`geoip`/`geoip-code`/`geosite`/`ipcidr`/`domain`）、`fallback-lazy-query`、`listen`、`listen-routing-mark`、`enhanced-mode`、`fake-ip-range`、`fake-ip-range6`、`fake-ip-filter`、`fake-ip-filter-mode`、`fake-ip-ttl`、`cache-algorithm`、`cache-max-size`、`direct-nameserver-follow-policy` 及未知字段。
+- 保存：先把 `advanced` 合并进 Base DNS，并移除 Base 中 `nameserver`/`fallback`/`default-nameserver`/`direct-nameserver`/`nameserver-policy`，保留其他 Base 段、注释、字段顺序与未知 DNS 字段；模型与 Base 在同一次 profile 更新中落库。校验失败返回 422 且不修改存储、不改变当前已发布配置；成功后返回更新后的 `DNSView`（同 GET），后续预览/刷新/订阅才重新生成配置。
+- 已存 Base 含 `proxy-server-*` 时返回 422 `BASE_MANAGED_DNS`（`location.field=dns.*`）。
+- 请求 JSON 非法或包含未知顶层字段返回 400；profile 不存在返回 404；缺少会话 401；缺少 CSRF 403。
 
 ## 规则集
 

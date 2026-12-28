@@ -46,13 +46,6 @@ var serverOptionalNodeTypes = map[string]bool{
 	"tailscale": true, "zerotier": true,
 }
 
-// dnsServerSchemes are the DNS server schemes the generated nameserver entries
-// may use.
-var dnsServerSchemes = map[string]bool{
-	"udp": true, "tcp": true, "tls": true, "https": true, "quic": true,
-	"h3": true, "dhcp": true, "system": true, "ts": true, "et": true,
-}
-
 // checkConfig runs the internal semantic checks over one decoded document. All
 // violations are collected so an administrator sees the whole failure set.
 func checkConfig(doc map[string]any) domain.Diagnostics {
@@ -901,7 +894,7 @@ func checkDNS(doc map[string]any) domain.Diagnostics {
 				server, _ := item.(string)
 				if !validDefaultNameserver(server) {
 					diags = append(diags, strictDiag(codeDNSDefault, "dns",
-						fmt.Sprintf("dns.default-nameserver entry %q is not a pure IP (or system/dhcp://)", server), "default-nameserver entries must be pure IPs"))
+						fmt.Sprintf("dns.default-nameserver entry %q is not a pure IP (or system)", server), "default-nameserver entries must be pure IPs"))
 				}
 			}
 		}
@@ -963,12 +956,18 @@ func checkDNS(doc map[string]any) domain.Diagnostics {
 					diags = append(diags, strictDiag(codeStruct, "dns", "dns.fallback-filter.geoip must be a boolean", ""))
 				}
 			}
-			for _, key := range []string{"geoip-code", "geosite"} {
+			for _, key := range []string{"geoip-code"} {
 				if value, present := filter[key]; present {
 					if _, ok := value.(string); !ok {
 						diags = append(diags, strictDiag(codeStruct, "dns",
 							fmt.Sprintf("dns.fallback-filter.%s must be a string", key), ""))
 					}
+				}
+			}
+			if value, present := filter["geosite"]; present && value != nil {
+				if _, ok := sequenceOf(value); !ok {
+					diags = append(diags, strictDiag(codeStruct, "dns",
+						"dns.fallback-filter.geosite must be a sequence", ""))
 				}
 			}
 			for _, key := range []string{"ipcidr", "domain"} {
@@ -1043,7 +1042,7 @@ func validPolicyKey(key string) bool {
 	if strings.HasPrefix(key, "geosite:") || strings.HasPrefix(key, "rule-set:") {
 		return len(strings.SplitN(key, ":", 2)[1]) > 0
 	}
-	suffix := strings.TrimPrefix(key, "+.")
+	suffix := strings.TrimPrefix(strings.TrimPrefix(key, "+."), ".")
 	if suffix == "" {
 		return false
 	}
@@ -1063,42 +1062,14 @@ func validPolicyKey(key string) bool {
 }
 
 // validDefaultNameserver reports whether one default-nameserver entry is a pure
-// IP or one of the documented non-IP forms.
+// IP (optionally with a supported scheme and port) or system.
 func validDefaultNameserver(server string) bool {
-	server = strings.TrimSpace(server)
-	if server == "" {
-		return false
-	}
-	if strings.EqualFold(server, "system") {
-		return true
-	}
-	if strings.HasPrefix(strings.ToLower(server), "dhcp://") {
-		return true
-	}
-	_, err := netip.ParseAddr(server)
-	return err == nil
+	return domain.ValidDefaultNameserverEntry(server)
 }
 
 // validDNSServer reports whether one DNS server entry can be parsed by mihomo.
 func validDNSServer(server string) bool {
-	server = strings.TrimSpace(server)
-	if server == "" {
-		return false
-	}
-	if index := strings.IndexByte(server, '#'); index >= 0 {
-		server = strings.TrimSpace(server[:index])
-	}
-	if server == "" {
-		return false
-	}
-	if strings.EqualFold(server, "system") {
-		return true
-	}
-	if index := strings.Index(server, "://"); index > 0 {
-		return dnsServerSchemes[strings.ToLower(server[:index])]
-	}
-	_, err := netip.ParseAddr(server)
-	return err == nil
+	return domain.ValidDNSServerEntry(server)
 }
 
 // checkProviderContent validates provider-mode structure: one provider document

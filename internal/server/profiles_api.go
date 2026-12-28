@@ -67,6 +67,40 @@ func (h *apiHandler) handleProfileBase(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleProfileDNS serves GET/PUT /api/profiles/{id}/dns. GET returns the stored
+// DNS model (or a read-only model derived from the Base) with effective
+// advanced fields; PUT validates and persists the complete model plus optional
+// advanced DNS edits in one profile update.
+func (h *apiHandler) handleProfileDNS(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	switch r.Method {
+	case http.MethodGet:
+		h.withSession(func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+			view, err := h.service.ProfileDNS(r.Context(), id)
+			if err != nil {
+				h.writeFailure(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, view)
+		})(w, r)
+	case http.MethodPut:
+		h.withCSRF(func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+			var update app.ProfileDNSUpdate
+			if !h.decodeJSON(w, r, &update, true) {
+				return
+			}
+			view, err := h.service.UpdateProfileDNS(r.Context(), id, update)
+			if err != nil {
+				h.writeFailure(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, view)
+		})(w, r)
+	default:
+		methodNotAllowed(w, http.MethodGet, http.MethodPut)
+	}
+}
+
 // handleProfilePreview serves POST /api/profiles/{id}/preview. The body is
 // optional; a supplied draft profile subset overrides the stored definition.
 func (h *apiHandler) handleProfilePreview(w http.ResponseWriter, r *http.Request) {

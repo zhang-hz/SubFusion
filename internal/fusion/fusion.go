@@ -195,6 +195,11 @@ func (b Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error) 
 	if baseErr != nil {
 		return result, newError(baseErr, diags)
 	}
+	modelDiags, modelErr := applyDNSModel(merged, in.Profile.DNSConfig, sections.modelOwnedDNSKeys)
+	diags = append(diags, modelDiags...)
+	if modelErr != nil {
+		return result, newError(ErrOutput, withFallbackDiag(diags, modelErr))
+	}
 
 	groupNames := routingGroupNames(in.Routing, sections)
 	pool, nodeDiags, nodeErr := (nodes.Pipeline{}).Apply(ctx, nodes.NodeInput{

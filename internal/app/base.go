@@ -13,9 +13,13 @@ import (
 
 // Base configuration API codes. BASE_MANAGED_DNS is the stable rejection code
 // for dns.proxy-server-nameserver / -policy, which are generated from sources.
+// BASE_DNS_MODEL_MANAGED rejects model-owned DNS keys written through the Base
+// after a profile switched to the structured DNS model.
 const (
-	CodeBaseInvalid    = "BASE_INVALID"
-	CodeBaseManagedDNS = "BASE_MANAGED_DNS"
+	CodeBaseInvalid         = "BASE_INVALID"
+	CodeBaseManagedDNS      = "BASE_MANAGED_DNS"
+	CodeBaseDNSModelManaged = "BASE_DNS_MODEL_MANAGED"
+	CodeDNSModelInvalid     = "DNS_MODEL_INVALID"
 )
 
 // Structured base diagnostics use their own stable codes.
@@ -23,6 +27,7 @@ const (
 	diagBaseDNSInvalid   domain.DiagnosticCode = "BASE_DNS_INVALID"
 	diagBaseGeoIPInvalid domain.DiagnosticCode = "BASE_GEOIP_INVALID"
 	diagBaseManagedDNS   domain.DiagnosticCode = "BASE_MANAGED_DNS"
+	diagBaseDNSModel     domain.DiagnosticCode = "BASE_DNS_MODEL_MANAGED"
 )
 
 // BaseFallbackFilter is the editable dns.fallback-filter block with all
@@ -30,6 +35,7 @@ const (
 type BaseFallbackFilter struct {
 	GeoIP     bool     `json:"geoip"`
 	GeoIPCode string   `json:"geoip-code"`
+	GeoSite   []string `json:"geosite"`
 	IPCIDR    []string `json:"ipcidr"`
 	Domain    []string `json:"domain"`
 }
@@ -39,6 +45,7 @@ type BaseFallbackFilter struct {
 type BaseFallbackFilterOverrides struct {
 	GeoIP     *bool     `json:"geoip,omitempty"`
 	GeoIPCode *string   `json:"geoip-code,omitempty"`
+	GeoSite   *[]string `json:"geosite,omitempty"`
 	IPCIDR    *[]string `json:"ipcidr,omitempty"`
 	Domain    *[]string `json:"domain,omitempty"`
 }
@@ -149,6 +156,7 @@ type ProfileBaseView struct {
 type BaseFallbackFilterPatch struct {
 	GeoIP     Nullable[bool]     `json:"geoip"`
 	GeoIPCode Nullable[string]   `json:"geoip-code"`
+	GeoSite   Nullable[[]string] `json:"geosite"`
 	IPCIDR    Nullable[[]string] `json:"ipcidr"`
 	Domain    Nullable[[]string] `json:"domain"`
 }
@@ -175,6 +183,10 @@ type BaseDNSPatch struct {
 	// dedicated code instead of a generic unknown-field error.
 	ProxyServerNameserver       json.RawMessage `json:"proxy-server-nameserver"`
 	ProxyServerNameserverPolicy json.RawMessage `json:"proxy-server-nameserver-policy"`
+	// DirectNameserver is owned by the DNS model. It is decoded only so a
+	// structured Base update can reject it with the dedicated code instead of
+	// a generic unknown-field error.
+	DirectNameserver json.RawMessage `json:"direct-nameserver"`
 }
 
 // BaseGeoXURLPatch is the geox-url block of a base update.
@@ -281,6 +293,20 @@ func (s *Service) UpdateProfileBase(ctx context.Context, id string, patch Profil
 	if len(requestedManaged) > 0 {
 		return ProfileBaseView{}, managedDNSFailure(requestedManaged)
 	}
+	hasModel := strings.TrimSpace(profile.DNSConfig) != ""
+	if patch.DNS.Set && !patch.DNS.Null {
+		if requested := requestedModelOwnedDNSFields(&patch.DNS.Value); len(requested) > 0 {
+			if hasModel {
+				return ProfileBaseView{}, dnsModelManagedFailure(requested)
+			}
+			if len(patch.DNS.Value.DirectNameserver) > 0 {
+				return ProfileBaseView{}, invalid(CodeBaseInvalid,
+					"profile base update is invalid",
+					baseFieldError(diagBaseDNSInvalid, "dns."+domain.DNSDirectNameserver,
+						"dns.direct-nameserver is model-owned; configure it through the DNS model or the raw base"))
+			}
+		}
+	}
 
 	doc, parseErr := parseBaseDocument(profile.BaseYAML)
 	if parseErr != nil {
@@ -298,6 +324,14 @@ func (s *Service) UpdateProfileBase(ctx context.Context, id string, patch Profil
 	diags := append(dnsDiags, geoDiags...)
 	if diags.HasErrors() {
 		return ProfileBaseView{}, invalid(CodeBaseInvalid, "profile base update is invalid", diags...)
+	}
+	if hasModel {
+		// A model-owned key left in the Base by an earlier raw edit is removed
+		// when the Base is saved through the structured API; the model is the
+		// single source of truth from then on.
+		for _, field := range modelOwnedBaseDNSFields(doc.mapping) {
+			dnsEdits = append(dnsEdits, baseFieldEdit{Key: field, Delete: true})
+		}
 	}
 
 	newRaw, changed, applyErr := applyBaseEdits(doc, dnsEdits, geoEdits)
@@ -360,8 +394,63 @@ func managedBaseDNSFields(mapping map[string]any) []string {
 	return fields
 }
 
-// managedDNSFailure builds the stable 422 rejection for managed DNS fields.
-func managedDNSFailure(fields []string) *Failure {
+// modelOwnedBaseDNSFields returns the DNS model-owned keys present in a
+// decoded base mapping, in documented ownership order.
+func modelOwnedBaseDNSFields(mapping map[string]any) []string {
+	dns, ok := mapping["dns"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var fields []string
+	for _, key := range domain.DNSModelOwnedKeys {
+		if _, present := dns[key]; present {
+			fields = append(fields, key)
+		}
+	}
+	return fields
+}
+
+// BaseModelOwnedDNSFields returns the DNS model-owned keys present in a raw
+// base YAML document. It exposes the same single-source-of-truth check the API
+// applies so non-service callers (the CLI bundle builder) can reject a Base
+// that overlaps a profile DNS model.
+func BaseModelOwnedDNSFields(baseYAML string) ([]string, error) {
+	doc, err := parseBaseDocument(baseYAML)
+	if err != nil {
+		return nil, err
+	}
+	return modelOwnedBaseDNSFields(doc.mapping), nil
+}
+
+// requestedModelOwnedDNSFields lists the DNS model-owned keys the Base patch
+// tries to write. Presence counts even for a null value: the model owns those
+// keys, so the patch must fail instead of silently dropping the request.
+func requestedModelOwnedDNSFields(patch *BaseDNSPatch) []string {
+	if patch == nil {
+		return nil
+	}
+	var fields []string
+	if patch.Nameserver.Set {
+		fields = append(fields, domain.DNSNameserver)
+	}
+	if patch.Fallback.Set {
+		fields = append(fields, domain.DNSFallback)
+	}
+	if patch.DefaultNameserver.Set {
+		fields = append(fields, domain.DNSDefaultNameserver)
+	}
+	if patch.NameserverPolicy.Set {
+		fields = append(fields, domain.DNSNameserverPolicy)
+	}
+	if len(patch.DirectNameserver) > 0 {
+		fields = append(fields, domain.DNSDirectNameserver)
+	}
+	return fields
+}
+
+// dnsModelManagedFailure builds the stable 422 rejection for DNS model-owned
+// fields written through a Base/Raw path after the profile adopted a model.
+func dnsModelManagedFailure(fields []string) *Failure {
 	qualified := make([]string, 0, len(fields))
 	diags := make(domain.Diagnostics, 0, len(fields))
 	for _, field := range fields {
@@ -369,13 +458,46 @@ func managedDNSFailure(fields []string) *Failure {
 		qualified = append(qualified, path)
 		diags = append(diags, domain.Diagnostic{
 			Severity: domain.SeverityError,
+			Code:     diagBaseDNSModel,
+			Scope:    domain.ScopeProfile,
+			Location: domain.Location{"field": path},
+			Message:  path + " is managed by the profile DNS model and cannot be configured in the profile base",
+			Hint:     "edit it in the profile DNS configuration (GET/PUT /api/profiles/{id}/dns) instead of the base",
+		})
+	}
+	message := "base must not configure DNS model-owned fields: " + strings.Join(qualified, ", ")
+	return invalid(CodeBaseDNSModelManaged, message, diags...)
+}
+
+// managedDNSFailure builds the stable 422 rejection for managed DNS fields.
+func managedDNSFailure(fields []string) *Failure {
+	return managedDNSFailureFor("dns", "base", fields)
+}
+
+// managedAdvancedDNSFailure builds the stable 422 rejection for system-managed
+// proxy-server DNS fields placed in the DNS model advanced block.
+func managedAdvancedDNSFailure(fields []string) *Failure {
+	return managedDNSFailureFor("advanced", "advanced", fields)
+}
+
+// managedDNSFailureFor builds the stable 422 rejection for the system-generated
+// proxy-server DNS fields. prefix is the request path prefix ("dns" or
+// "advanced") and container names the rejected object in the message.
+func managedDNSFailureFor(prefix, container string, fields []string) *Failure {
+	qualified := make([]string, 0, len(fields))
+	diags := make(domain.Diagnostics, 0, len(fields))
+	for _, field := range fields {
+		path := prefix + "." + field
+		qualified = append(qualified, path)
+		diags = append(diags, domain.Diagnostic{
+			Severity: domain.SeverityError,
 			Code:     diagBaseManagedDNS,
 			Scope:    domain.ScopeProfile,
 			Location: domain.Location{"field": path},
-			Message:  path + " is generated from sources automatically and cannot be configured in the profile base",
-			Hint:     "remove " + path + " from the profile base; the generated value always wins",
+			Message:  path + " is generated from sources automatically and cannot be configured in the " + container,
+			Hint:     "remove " + path + " from the " + container + "; the generated value always wins",
 		})
 	}
-	message := "base must not configure system-generated DNS fields: " + strings.Join(qualified, ", ")
+	message := container + " must not configure system-generated DNS fields: " + strings.Join(qualified, ", ")
 	return invalid(CodeBaseManagedDNS, message, diags...)
 }

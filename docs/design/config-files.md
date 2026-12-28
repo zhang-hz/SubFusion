@@ -266,6 +266,21 @@ base: |
   mixed-port: 7890
   dns:
     enable: true
+    fallback-filter:
+      geosite: [gfw]
+dns:
+  version: 1
+  sources:
+    - {id: ali, name: AliDNS, server: "https://dns.alidns.com/dns-query"}
+    - {id: ip, name: IP, server: "223.5.5.5"}
+  groups:
+    - {id: default, name: Default, sources: [ali]}
+    - {id: pure, name: Pure IP, sources: [ip]}
+  policy:
+    nameserver_group: default
+    default_nameserver_group: pure
+    rules:
+      - {kind: suffix_plus, value: example.test, group: default}
 output:
   mode: inline
   provider:
@@ -281,7 +296,8 @@ enabled: true
 | `name` | string | 非空 |
 | `source_ids` | []string | 非空；唯一；按顺序决定节点/DNS/组号 |
 | `routing_id` | string | 必须存在 |
-| `base` | string | 可选；mihomo YAML 片段；不得包含 `dns.proxy-server-nameserver` / `dns.proxy-server-nameserver-policy`（422 `BASE_MANAGED_DNS`） |
+| `base` | string | 可选；mihomo YAML 片段；不得包含 `dns.proxy-server-nameserver` / `dns.proxy-server-nameserver-policy`（422 `BASE_MANAGED_DNS`）；提供 `dns` 时不得包含 `nameserver` / `fallback` / `default-nameserver` / `direct-nameserver` / `nameserver-policy` |
+| `dns` | object | 可选；结构化 DNS 模型（`DNSProfile`，见 [领域模型](../architecture/domain-model.md#dnsprofile)）；无 `dns` 时为旧 Profile，由 Base 派生；首次保存模型会从 Base 移除五个模型-owned 字段 |
 | `output.mode` | enum | `inline` / `providers` |
 | `output.provider.interval` | int | 秒；默认 3600；仅 provider |
 | `output.provider.health_check` | bool | 默认 false；仅 provider |
@@ -289,7 +305,9 @@ enabled: true
 
 `output.mode=providers` 需要设置 `public_base_url` 非空。
 
-Profile Base 另可通过 `GET/PATCH /api/profiles/:id/base` 以结构化 DNS/GeoIP 视图读写；PATCH 只修改提供的字段，保留其他 Base 段与未知字段，具体契约见 [HTTP API](http-api.md#profile)。
+DNS 所有权：Profile 的 DNS 模型接管 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`；其余 DNS 字段（`enable`、`fallback-filter`、`fake-ip-*`、`cache-*` 等高级字段）仍在 `base` 中。`proxy-server-nameserver` / `proxy-server-nameserver-policy` 始终由 dnsfusion 按源生成，Base 与模型均不可配置。旧 Profile（无模型）保持旧 Base 行为；模型存在时 Raw/Base 写入模型-owned 字段返回 422 `BASE_DNS_MODEL_MANAGED`。
+
+Profile Base 另可通过 `GET/PATCH /api/profiles/:id/base` 以结构化 DNS/GeoIP 视图读写；PATCH 只修改提供的字段，保留其他 Base 段与未知字段，具体契约见 [HTTP API](http-api.md#profile)。`GET/PUT /api/profiles/:id/dns` 读写 DNS 模型与高级 DNS 字段。
 
 ## Bundle
 
@@ -321,6 +339,7 @@ profile:
 
 - `sources`/`routings` 为完整定义；`profile` 引用其 ID。
 - `routings[].model` 是 Routing YAML 字符串；也可提供 `file` 路径（CLI 解析时读取）。
+- `profile.dns` 可携带完整 DNS 模型（字段同 `DNSProfile`）；`cli build` 将其交给与 HTTP 生成相同的 DNS 模型编译流程，不忽略模型。`profile.dns` 存在时 `profile.base` 不得含模型-owned DNS 字段；`rule_set` 规则要求 `base.rule-providers` 存在同名项，否则生成失败 `DNS_MODEL_INVALID`。
 - Bundle 严格解析；不包含管理员凭据。
 
 ## Base 配置
@@ -330,8 +349,9 @@ Base 是标准 mihomo YAML，可为完整配置或部分片段。字段语义、
 - 内置默认模板提供可加载的 general/DNS/TUN/sniffer/profile 基线。
 - Profile 的 `base` 与模板合并：mapping 递归合并，标量/数组由 profile 覆盖；`dns`、`tun`、`sniffer`、`hosts` 等 map 按 key 合并。
 - 生成阶段再注入 `proxies`、`proxy-groups`、`rules`、`proxy-providers` 以及按源推导的 `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy`。
+- Profile 有 DNS 模型时，Base 合并后先编译模型覆盖 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`（空角色省略），其余高级 DNS 字段与 Base 段保留；Base 中残留的模型-owned 字段被忽略并产生 `CFG_MODEL_DNS_IGNORED` warning。模型保存时这些字段会从 Base 移除。
 - `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 属于生成段，不是 Base 字段：Profile 创建/更新与 Raw 保存包含它们时返回 422 `BASE_MANAGED_DNS`；生成阶段遇到残留值会剥离并产生 `CFG_MANAGED_DNS_IGNORED` warning，自动生成结果优先。
-- 结构化 Base 更新（DNS/GeoIP）使用 YAML 节点编辑保留其他段、注释与字段顺序，未知 DNS 字段和未知顶层段不丢失；`dns` 或 GeoIP 段中未编辑的未知字段同样保留；别名/合并键 Base 回退为解码后按 key 排序重编码。
+- 结构化 Base 更新（DNS/GeoIP）使用 YAML 节点编辑保留其他段、注释与字段顺序，未知 DNS 字段和未知顶层段不丢失；`dns` 或 GeoIP 段中未编辑的未知字段同样保留；别名/合并键 Base 回退为解码后按 key 排序重编码。`PATCH /base` 支持编辑 `fallback-filter.geosite`（geosite code 列表）；Profile 已有 DNS 模型时模型-owned 字段的编辑被拒绝（422 `BASE_DNS_MODEL_MANAGED`）。
 - GeoIP 字段 `geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url`（`geoip`/`geosite`/`mmdb`/`asn`）由 Base 透传；删除 Base 覆盖后使用 mihomo 内核默认值。
 - 机场源的 general/DNS/TUN/sniffer 等不进入 Base；机场只贡献节点、DNS 解析上下文与 hosts。
 - Base 中的未知/Alpha 字段透传；YAML 重复 key 报错。

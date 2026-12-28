@@ -1158,7 +1158,7 @@ export interface paths {
                         "application/json": components["schemas"]["Profile"];
                     };
                 };
-                /** @description profile 非法 */
+                /** @description profile 非法；base 含受管 DNS（BASE_MANAGED_DNS）或 Profile 已有 DNS 模型时含模型-owned 字段（BASE_DNS_MODEL_MANAGED） */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -1318,6 +1318,8 @@ export interface paths {
          * 结构化更新 Profile Base 的 DNS/GeoIP
          * @description 只修改请求中出现的字段，null 删除 Base 覆盖并回退到模板/内核默认；其他 Base 段与未知字段保留。
          *     请求不得包含 dns.proxy-server-nameserver 或 dns.proxy-server-nameserver-policy，否则返回 422 BASE_MANAGED_DNS。
+         *     Profile 已有 DNS 模型时，模型-owned DNS 字段（nameserver / fallback / default-nameserver / direct-nameserver /
+         *     nameserver-policy）由模型接管，PATCH 返回 422 BASE_DNS_MODEL_MANAGED；高级 DNS 字段仍可编辑。
          */
         patch: {
             parameters: {
@@ -1363,7 +1365,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description DNS/GeoIP 字段非法（BASE_INVALID）或包含系统生成的 DNS 字段（BASE_MANAGED_DNS） */
+                /** @description DNS/GeoIP 字段非法（BASE_INVALID）、包含系统生成的 DNS 字段（BASE_MANAGED_DNS）或 profile 已有 DNS 模型时包含模型-owned 字段（BASE_DNS_MODEL_MANAGED） */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -1374,6 +1376,141 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/profiles/{id}/dns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProfileId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取 Profile 的 DNS 模型与高级 DNS 字段
+         * @description 返回 profile_id、source（model/legacy）、model、derived、advanced、managed 与 warnings。
+         *     - source=model：读取存储的 DNS 模型；advanced 为有效 Base DNS 中除模型-owned 与 proxy-server 外的字段。
+         *     - source=legacy、derived=true：无存储模型时从有效 Base DNS 派生只读模型（模板默认叠加 Base）；
+         *       nameserver/fallback/default-nameserver/direct-nameserver 各成组，nameserver-policy 每个 key 成规则与组，
+         *       源按 server 去重且 ID 稳定。派生只读，保存（PUT）才落库并切换到模型模式。
+         *     - warnings 解释旧 Base 字段派生、模型-owned 残留、受管 proxy-server 字段忽略与模型编译风险。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["ProfileId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description DNS 模型视图与高级 DNS 有效值 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DNSView"];
+                    };
+                };
+                /** @description profile 不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description 已存 Base 的 DNS 模型/字段非法（DNS_MODEL_INVALID 或 BASE_INVALID） */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * 保存 Profile 的 DNS 模型与高级 DNS 字段
+         * @description 请求包含完整 model 与（可选）advanced。保存前校验模型与 advanced，并把 advanced 合并进 Base DNS：
+         *     只修改请求中出现的字段；null 删除对应字段；未知 DNS 字段与其他 Base 段保留。
+         *     nameserver / fallback / default-nameserver / direct-nameserver / nameserver-policy 由模型编译生成，
+         *     保存时从 Base 移除；proxy-server-nameserver / proxy-server-nameserver-policy 仍由 dnsfusion 按源自动生成，
+         *     不允许出现在 advanced 或 Base。模型与 Base 在同一次 profile 更新中落库；失败不修改任何状态。
+         *
+         *     规则 kind 支持 domain（精确）、suffix_plus（+.value）、suffix_dot（.value）、geosite、rule_set（需 Base
+         *     rule-providers 存在同名项）。GeoIP 不是 nameserver-policy 的合法 key；需要按 GeoIP/GeoSite 区分 DNS 时，
+         *     使用 advanced.fallback-filter（geoip/geosite）+ fallback 组。
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    "X-CSRF-Token": components["parameters"]["CsrfHeader"];
+                };
+                path: {
+                    id: components["parameters"]["ProfileId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProfileDNSUpdate"];
+                };
+            };
+            responses: {
+                /** @description 保存后的 DNS 视图（同 GET） */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DNSView"];
+                    };
+                };
+                /** @description JSON 非法或包含未知顶层字段 */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description profile 不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /**
+                 * @description 模型非法（DNS_MODEL_INVALID，含 details）、advanced/Base 字段非法（BASE_INVALID）、
+                 *     advanced/Base 含 proxy-server 字段（BASE_MANAGED_DNS）或模型-owned 字段出现在 advanced（BASE_INVALID）。
+                 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/rulesets/pending": {
@@ -1980,12 +2117,15 @@ export interface components {
         BaseFallbackFilter: {
             geoip: boolean;
             "geoip-code": string;
+            /** @description geosite code 列表；非空时按 geosite 过滤 fallback（可选字段，兼容旧客户端） */
+            geosite?: string[];
             ipcidr: string[];
             domain: string[];
         };
         BaseFallbackFilterOverrides: {
             geoip?: boolean;
             "geoip-code"?: string;
+            geosite?: string[];
             ipcidr?: string[];
             domain?: string[];
         };
@@ -2085,12 +2225,15 @@ export interface components {
         BaseFallbackFilterPatch: {
             geoip?: boolean | null;
             "geoip-code"?: string | null;
+            geosite?: string[] | null;
             ipcidr?: string[] | null;
             domain?: string[] | null;
         };
         /**
          * @description 只修改请求中出现的字段；null 删除 Base 覆盖。未出现的字段与其他 Base 段/未知字段保持不变。
          *     不得包含 dns.proxy-server-nameserver 与 dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS）。
+         *     Profile 已有 DNS 模型时，不得包含 nameserver / fallback / default-nameserver / direct-nameserver /
+         *     nameserver-policy（即使值为 null，422 BASE_DNS_MODEL_MANAGED）；请在 DNS 配置页通过模型修改。
          */
         BaseDNSPatch: {
             enable?: boolean | null;
@@ -2104,6 +2247,8 @@ export interface components {
             "default-nameserver"?: string[] | null;
             nameserver?: string[] | null;
             fallback?: string[] | null;
+            /** @description 模型-owned 字段；仅用于在模型存在时返回 422 BASE_DNS_MODEL_MANAGED，旧 profile 请通过 Raw Base 或在 DNS 模型中配置 */
+            "direct-nameserver"?: string[] | null;
             "fallback-filter"?: null | components["schemas"]["BaseFallbackFilterPatch"];
             "nameserver-policy"?: null | {
                 [key: string]: string[];
@@ -2127,17 +2272,165 @@ export interface components {
         /**
          * @description 结构化 Base 更新。dns/geoip 省略表示不修改该段；对象内的 null 删除对应字段。
          *     不能修改系统生成的 proxy-server DNS；包含这些字段会返回 422 BASE_MANAGED_DNS。
+         *     Profile 已有 DNS 模型时，dns 中的模型-owned 字段（nameserver / fallback / default-nameserver /
+         *     direct-nameserver / nameserver-policy，含 null）返回 422 BASE_DNS_MODEL_MANAGED。
          */
         ProfileBasePatch: {
             dns?: components["schemas"]["BaseDNSPatch"];
             geoip?: components["schemas"]["BaseGeoIPPatch"];
+        };
+        /**
+         * @description nameserver-policy 规则。kind 决定编译后的 key：domain 原样、suffix_plus 为 "+.value"、
+         *     suffix_dot 为 ".value"、geosite 为 "geosite:value"、rule_set 为 "rule-set:value"。
+         *     GeoIP 不是 mihomo nameserver-policy 的合法 key；按 GeoIP/GeoSite 区分 DNS 请使用
+         *     fallback-filter（geoip/geosite）+ fallback 组。
+         */
+        DNSRule: {
+            /** @enum {string} */
+            kind: "domain" | "suffix_plus" | "suffix_dot" | "geosite" | "rule_set";
+            /** @description domain/suffix 为裸域名（不带 +. 或 . 前缀）；geosite 为 geosite code；rule_set 为 Base rule-providers 的 key */
+            value: string;
+            /** @description 规则命中时使用的 DNS 组 id */
+            group: string;
+        };
+        DNSSource: {
+            /** @description 非空唯一源 id */
+            id: string;
+            /** @description 非空唯一显示名 */
+            name: string;
+            /** @description mihomo 原始 DNS 服务器串，如 "https://dns.alidns.com/dns-query#h3=true" */
+            server: string;
+        };
+        DNSGroup: {
+            id: string;
+            name: string;
+            /** @description 有序 source id；非空、去重、必须存在 */
+            sources: string[];
+        };
+        DNSPolicy: {
+            /** @description 必填；映射为 dns.nameserver */
+            nameserver_group: string;
+            /** @description 可空；非空时映射为 dns.fallback，空则编译时省略 */
+            fallback_group?: string;
+            /** @description 可空；映射为 dns.default-nameserver，源必须为纯 IP 或 system */
+            default_nameserver_group?: string;
+            /** @description 可空；映射为 dns.direct-nameserver */
+            direct_nameserver_group?: string;
+            rules: components["schemas"]["DNSRule"][];
+        };
+        /** @description 每个 Profile 独立的 DNS 模型；模型接管 nameserver/fallback/default-nameserver/direct-nameserver/nameserver-policy */
+        DNSProfile: {
+            /** @enum {integer} */
+            version: 1;
+            sources: components["schemas"]["DNSSource"][];
+            groups: components["schemas"]["DNSGroup"][];
+            policy: components["schemas"]["DNSPolicy"];
+        };
+        /** @description fallback-filter 有效值 */
+        DNSFallbackFilter: {
+            geoip: boolean;
+            "geoip-code": string;
+            geosite: string[];
+            ipcidr: string[];
+            domain: string[];
+        };
+        /** @description fallback-filter 子字段合并；null 删除子字段 */
+        DNSFallbackFilterPatch: {
+            geoip?: boolean | null;
+            "geoip-code"?: string | null;
+            geosite?: string[] | null;
+            ipcidr?: string[] | null;
+            domain?: string[] | null;
+        };
+        /**
+         * @description 当前有效的高级 DNS 字段（模板/内核默认值叠加 Base 覆盖），外加 Base 中保留的未知 DNS 字段；
+         *     不包含模型-owned 字段与 proxy-server 字段。
+         */
+        DNSAdvanced: {
+            enable?: boolean;
+            "prefer-h3"?: boolean;
+            ipv6?: boolean;
+            "ipv6-timeout"?: number;
+            "use-hosts"?: boolean;
+            "use-system-hosts"?: boolean;
+            "respect-rules"?: boolean;
+            "fallback-filter"?: components["schemas"]["DNSFallbackFilter"];
+            "fallback-lazy-query"?: boolean;
+            listen?: string;
+            "listen-routing-mark"?: number;
+            /** @enum {string} */
+            "enhanced-mode"?: "redir-host" | "fake-ip";
+            "fake-ip-range"?: string;
+            "fake-ip-range6"?: string;
+            "fake-ip-filter"?: string[];
+            /** @enum {string} */
+            "fake-ip-filter-mode"?: "blacklist" | "whitelist" | "rule";
+            "fake-ip-ttl"?: number;
+            /** @enum {string} */
+            "cache-algorithm"?: "" | "lru" | "arc";
+            "cache-max-size"?: number;
+            "direct-nameserver-follow-policy"?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * @description 只修改出现的字段；null 删除 Base 覆盖并回退模板/内核默认；未知 DNS 字段原样保留并可写。
+         *     不得包含模型-owned 字段（nameserver/fallback/default-nameserver/direct-nameserver/nameserver-policy）
+         *     或 proxy-server 字段。
+         */
+        DNSAdvancedPatch: {
+            enable?: boolean | null;
+            "prefer-h3"?: boolean | null;
+            ipv6?: boolean | null;
+            "ipv6-timeout"?: number | null;
+            "use-hosts"?: boolean | null;
+            "use-system-hosts"?: boolean | null;
+            "respect-rules"?: boolean | null;
+            "fallback-filter"?: null | components["schemas"]["DNSFallbackFilterPatch"];
+            "fallback-lazy-query"?: boolean | null;
+            listen?: string | null;
+            "listen-routing-mark"?: number | null;
+            "enhanced-mode"?: string | null;
+            "fake-ip-range"?: string | null;
+            "fake-ip-range6"?: string | null;
+            "fake-ip-filter"?: string[] | null;
+            "fake-ip-filter-mode"?: string | null;
+            "fake-ip-ttl"?: number | null;
+            "cache-algorithm"?: string | null;
+            "cache-max-size"?: number | null;
+            "direct-nameserver-follow-policy"?: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        DNSManaged: {
+            /** @description 由 dnsfusion 按源自动生成、不允许在模型/高级字段/Base 中配置的 DNS 字段 */
+            keys: string[];
+            /** @description 旧 Base 中残留并被忽略的受管字段（只读提示） */
+            ignored: string[];
+        };
+        DNSView: {
+            profile_id: string;
+            /** @enum {string} */
+            source: "model" | "legacy";
+            model: components["schemas"]["DNSProfile"];
+            /** @description 是否由 Base 有效 DNS 派生（无存储模型时为 true） */
+            derived: boolean;
+            advanced: components["schemas"]["DNSAdvanced"];
+            managed: components["schemas"]["DNSManaged"];
+            /** @description 非阻断提示（旧 Base 派生、模型-owned 残留、受管字段忽略、编译风险等） */
+            warnings: components["schemas"]["Diagnostic"][];
+        };
+        ProfileDNSUpdate: {
+            model: components["schemas"]["DNSProfile"];
+            /** @description 省略或 null 表示不修改高级 DNS 字段 */
+            advanced?: null | components["schemas"]["DNSAdvancedPatch"];
         };
         ProfileInput: {
             id?: string;
             name: string;
             source_ids: string[];
             routing_id: string;
-            /** @description Base YAML 片段；不得包含 dns.proxy-server-nameserver / dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS） */
+            /** @description Base YAML 片段；不得包含 dns.proxy-server-nameserver / dns.proxy-server-nameserver-policy（422 BASE_MANAGED_DNS）；Profile 已有 DNS 模型时不得包含 nameserver / fallback / default-nameserver / direct-nameserver / nameserver-policy（422 BASE_DNS_MODEL_MANAGED） */
             base?: string;
             output: {
                 /** @enum {string} */

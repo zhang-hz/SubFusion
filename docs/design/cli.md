@@ -38,6 +38,7 @@ subfusion build -p bundle.yaml -o config.yaml [--validate] [--mihomo path] [--ge
 ```
 
 - 读取 Bundle（源/routing/profile），拉取源与规则集，生成 mihomo YAML。
+- Bundle 的 `profile.dns` 是可选的结构化 DNS 模型：构建时与 HTTP 生成共用同一编译流程（角色/分组展开、`nameserver-policy` 规则编译、`rule_set` 需 Base `rule-providers` 同名项），模型-owned 字段从 Base 移除；模型非法或与 Base 冲突时退出码 3 并输出 `DNS_MODEL_INVALID` 等诊断。
 - `--validate` 运行内部校验 + `mihomo -t`；`--mihomo` 缺省 `/app/mihomo`，`--geodata` 提供时作为 `-d` 参数；失败退出码 3。
 - provider 模式必须提供 `--public-base-url` 或 bundle/settings 中的公开前缀。
 - 不读写服务数据库。

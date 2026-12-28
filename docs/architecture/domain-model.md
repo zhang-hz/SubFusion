@@ -131,6 +131,7 @@ Profile 定义一次输出的完整上下文。
 | SourceIDs | 有序源子集；顺序决定节点、DNS policy 与 `!!GROUPID` |
 | RoutingID | 引用的全局 Routing |
 | BaseYAML | 该 profile 的主配置覆盖；与内置模板合并 |
+| DNSConfig | 该 profile 的结构化 DNS 模型（JSON，领域类型 `DNSProfile`）；空表示旧 profile，由 Base DNS 派生 |
 | OutputMode | `inline` 或 `providers` |
 | ProviderOptions | interval、health-check 等；仅 provider 模式 |
 | Enabled | 停用后订阅与生成不可用 |
@@ -143,11 +144,36 @@ BaseConfig 是最终配置中"非机场贡献段"的来源：
 
 - 内置默认模板提供可加载的 modern mihomo 基线。
 - Profile 的 `BaseYAML` 覆盖内置模板。
-- 常规 DNS、GeoIP 字段（`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url`）、TUN、sniffer、ntp、tls、experimental、profile、listeners、tunnels、sub-rules、hosts 由 BaseConfig 提供。
-- `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 由 `dnsfusion` 按源自动生成，不属于 BaseConfig；Base 中出现时 API 以 422 `BASE_MANAGED_DNS` 拒绝，生成阶段剥离并告警。
+- 高级 DNS 字段、GeoIP 字段（`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval`、`geox-url`）、TUN、sniffer、ntp、tls、experimental、profile、listeners、tunnels、sub-rules、hosts 由 BaseConfig 提供。
+- 常规 DNS 列表与策略（`nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`）在 Profile 拥有 DNS 模型后由模型接管：首次保存模型时从 Base 移除这些字段，之后 Raw/Base 写入这些字段会被 422 `BASE_DNS_MODEL_MANAGED` 拒绝。没有模型的旧 Profile 仍从 Base 的这五个字段派生模型。
+- `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 始终由 `dnsfusion` 按源自动生成，不属于 BaseConfig 或 DNS 模型；Base/模型高级字段中出现时 API 以 422 `BASE_MANAGED_DNS` 拒绝，生成阶段剥离并告警。
 - 机场配置只贡献节点、DNS 解析上下文与 hosts；机场的常规 DNS、TUN、sniffer 等不进入最终配置。
 
 合并优先级固定为 `Profile > Base 内置/覆盖 > 机场源`；逐段规则由 [配置融合流水线](fusion-pipeline.md) 定义。
+
+## DNSProfile
+
+DNSProfile 是每个 Profile 独立的 DNS 模型，用于把常规 DNS 服务器、分组与分流策略表达为结构化数据；不存在全局 DNS 库。
+
+```text
+DNSProfile
+├── version=1
+├── sources[]   {id, name, server}          server 为 mihomo 原始字符串
+├── groups[]    {id, name, sources[]}       有序 source id；可跨组复用；不嵌套、无权重
+└── policy      {nameserver_group, fallback_group, default_nameserver_group,
+                 direct_nameserver_group, rules[]}
+    rules[]     {kind, value, group}
+```
+
+- 所有权：模型拥有 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`；其余 DNS 字段（`enable`、`prefer-h3`、`ipv6`、`ipv6-timeout`、`use-hosts`、`use-system-hosts`、`respect-rules`、`fallback-filter`、`fallback-lazy-query`、`listen`、`listen-routing-mark`、`enhanced-mode`、`fake-ip-range`、`fake-ip-range6`、`fake-ip-filter`、`fake-ip-filter-mode`、`fake-ip-ttl`、`cache-algorithm`、`cache-max-size`、`direct-nameserver-follow-policy` 及未知字段）继续由 Base 存储。
+- 角色：`nameserver_group` 必填并映射为 `nameserver`；`fallback_group`、`default_nameserver_group`、`direct_nameserver_group` 可空，为空时编译省略对应字段。`default_nameserver_group` 展开的条目必须是纯 IP 或 `system`。
+- 规则：`kind` 仅支持 `domain`（精确域名）、`suffix_plus`（`+.value`）、`suffix_dot`（`.value`）、`geosite`（`geosite:value`）、`rule_set`（`rule-set:value`）；`rule_set` 要求 Base `rule-providers` 存在同名项。规则按声明顺序编译为有序 `nameserver-policy`，重复 key 拒绝。
+- GeoIP 不是 mihomo `nameserver-policy` 的合法 key。按 GeoIP/GeoSite 区分 DNS 必须使用高级 `fallback-filter`（`geoip`/`geosite`）与 `fallback` 组；模型仍可用 `geosite` 规则表达 GeoSite 的命名空间分流。
+- 校验：`version=1`；source/group 的 id 与 name 非空唯一；group 至少引用一个已存在 source 且组内去重；角色与规则引用已存在 group；rule value 按 kind 校验并去重；source server 校验 mihomo 语法（scheme/host/port/path/params；未知协议留给最终 mihomo 校验）。
+- 旧 Profile（`DNSConfig` 为空）：读取时从有效 Base DNS（模板默认叠加 Base 覆盖）派生只读模型——五个列表各成角色组，`nameserver-policy` 每个 key 成规则与组，source 按 server 去重且 ID 稳定。首次保存模型时落库并移除 Base 中五个模型-owned 字段，之后两者不再并存。
+- 生成：Base 合并后先编译模型覆盖五个模型-owned 字段，再进入 DNS 作用域规划；`proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 继续只由 `dnsfusion` 生成，模型规则不写入该 policy。
+
+模型校验错误统一为 `DNS_MODEL_INVALID`（`location.field` 指向 `model.*`），Base/高级字段冲突使用 `BASE_*` 系列错误；编译仅由 [`internal/domain`](../../internal/domain/dns_model.go) 的类型校验与 [`internal/dnsfusion`](../../internal/dnsfusion/model.go) 的编译/展开实现。
 
 ## CurrentConfig 与 Generation
 
@@ -274,5 +300,6 @@ Diagnostic
 | `Routing`, `Group`, `Member`, `Ruleset`, `Rule` | `internal/domain`, `internal/routing` |
 | `Profile`, `CurrentConfig`, `Generation` | `internal/domain`, `internal/store` |
 | `RulesetSnapshot` | `internal/domain`, `internal/store` |
+| `DNSProfile`, `DNSSource`, `DNSGroup`, `DNSPolicy`, `DNSRule` | `internal/domain` |
 | `ResolverScope`, `Diagnostic` | `internal/domain`, `internal/dnsfusion`, `internal/validate` |
 | `ImportTree`, `ImportReport` | `internal/domain`, `internal/legacyini` |

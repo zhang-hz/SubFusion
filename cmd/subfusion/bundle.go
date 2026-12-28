@@ -56,6 +56,7 @@ type bundleProfile struct {
 	SourceIDs []string             `yaml:"source_ids"`
 	RoutingID string               `yaml:"routing_id"`
 	Base      string               `yaml:"base"`
+	DNS       *domain.DNSProfile   `yaml:"dns"`
 	Output    *bundleProfileOutput `yaml:"output"`
 	Enabled   *bool                `yaml:"enabled"`
 }
@@ -216,6 +217,24 @@ func buildRequestFromBundle(bundle bundleFile, bundleDir, publicBaseURL string, 
 			}
 			profile.ProviderOptions.HealthCheck = bundle.Profile.Output.Provider.HealthCheck
 		}
+	}
+	if bundle.Profile.DNS != nil {
+		model := domain.NormalizeDNSProfile(*bundle.Profile.DNS)
+		if diags := model.Validate(); diags.HasErrors() {
+			return app.BuildRequest{}, fmt.Errorf("%w: profile.dns is invalid: %s", errBundleInvalid, diags[0].Message)
+		}
+		owned, err := app.BaseModelOwnedDNSFields(profile.BaseYAML)
+		if err != nil {
+			return app.BuildRequest{}, fmt.Errorf("%w: profile.base is not valid YAML: %v", errBundleInvalid, err)
+		}
+		if len(owned) > 0 {
+			return app.BuildRequest{}, fmt.Errorf("%w: profile.base must not configure DNS model-owned fields (%s) when profile.dns is set", errBundleInvalid, strings.Join(owned, ", "))
+		}
+		encoded, err := domain.EncodeDNSProfile(model)
+		if err != nil {
+			return app.BuildRequest{}, fmt.Errorf("%w: encode profile.dns: %v", errBundleInvalid, err)
+		}
+		profile.DNSConfig = encoded
 	}
 	if err := profile.Validate(); err != nil {
 		return app.BuildRequest{}, fmt.Errorf("%w: profile: %v", errBundleInvalid, err)

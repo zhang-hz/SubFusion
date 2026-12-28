@@ -11,6 +11,7 @@
 package app
 
 import (
+	"encoding/json"
 	"time"
 
 	"subfusion/internal/domain"
@@ -446,6 +447,40 @@ type ProfileInput struct {
 	Base      *string             `json:"base"`
 	Output    *ProfileOutputInput `json:"output"`
 	Enabled   *bool               `json:"enabled"`
+}
+
+// DNSManaged reports the system-generated proxy-server DNS keys that are never
+// editable through the profile DNS model. Ignored lists legacy entries present
+// in the raw Base (read-only; the planner always wins).
+type DNSManaged struct {
+	Keys    []string `json:"keys"`
+	Ignored []string `json:"ignored"`
+}
+
+// DNSView is the documented response of GET and PUT /api/profiles/{id}/dns.
+// Source is "model" when the stored model is authoritative and "legacy" when
+// the model was derived from the effective Base DNS (Derived=true). Advanced
+// carries the effective non-model-owned DNS fields (known fields materialized
+// with defaults plus preserved unknown Base fields). Warnings never block the
+// read; they explain legacy derivation, ignored Base fields and compile risks.
+type DNSView struct {
+	ProfileID string             `json:"profile_id"`
+	Source    string             `json:"source"`
+	Model     domain.DNSProfile  `json:"model"`
+	Derived   bool               `json:"derived"`
+	Advanced  map[string]any     `json:"advanced"`
+	Managed   DNSManaged         `json:"managed"`
+	Warnings  domain.Diagnostics `json:"warnings"`
+}
+
+// ProfileDNSUpdate is the JSON input of PUT /api/profiles/{id}/dns. Model is
+// the complete DNS model. Advanced is optional: known advanced DNS fields and
+// unknown DNS fields merge into the Base (JSON null deletes one field);
+// omitted fields stay untouched. The model-owned and proxy-server DNS keys are
+// rejected when they appear in Advanced.
+type ProfileDNSUpdate struct {
+	Model    json.RawMessage `json:"model"`
+	Advanced json.RawMessage `json:"advanced"`
 }
 
 // PreviewRequest is the JSON body of POST /api/profiles/{id}/preview.

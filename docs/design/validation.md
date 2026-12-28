@@ -63,12 +63,14 @@ type ProviderFile struct {
 ### DNS
 
 - `dns.enable=true` 时 `nameserver` 非空。
-- `default-nameserver` 非空且为纯 IP 或 `system`/`dhcp://` 允许形式。
+- `default-nameserver` 非空且为纯 IP 或 `system` 允许形式。
 - `proxy-server-nameserver` 非空，或不存在需要它的 policy/`respect-rules`。
 - `proxy-server-nameserver-policy` 非空时 `proxy-server-nameserver` 非空。
 - `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 属于生成段，不来自 Base；Base 中出现时保存阶段返回 422 `BASE_MANAGED_DNS`，生成阶段剥离并告警 `CFG_MANAGED_DNS_IGNORED`。
-- policy key 为合法域名、`+.suffix`、`geosite:`、`rule-set:`；域名可通过 trie 校验。
-- policy 值可解析为 DNS 服务器。
+- policy key 为合法域名、`+.suffix`、`.suffix`、`geosite:`、`rule-set:`；域名可通过 trie 校验。GeoIP 不是 nameserver-policy key。
+- policy 值可解析为 DNS 服务器；服务器 scheme 允许 `udp`/`tcp`/`tls`/`http`/`https`/`quic`/`h3`/`dhcp`/`system`/`rcode`/`ts`/`et`，模型 source 另做 host/port/path/params 语法校验。
+- `fallback-filter.geosite` 为 geosite code 列表；`fallback-filter` 的 `geoip`/`geoip-code`/`ipcidr`/`domain` 类型按 mihomo 语义校验。
+- Profile DNS 模型在保存与生成前校验 `DNSProfile`：版本、source/group/角色/规则引用、source server 语法、group 去重、`rule_set` 对应 Base `rule-providers`、`default-nameserver` 纯 IP；失败为 `DNS_MODEL_INVALID`（`location.field=model.*`）。
 - `fallback-filter` 结构合法；`fake-ip-range` 为 IPv4 前缀；`fake-ip-range6` 为 IPv6 前缀。
 - 同一域名/后缀映射到不同解析器的冲突由 DNS 规划阶段提前失败；校验阶段复核 policy 不存在重复冲突键。
 
@@ -90,7 +92,8 @@ type ProviderFile struct {
 
 - Base 中的 general/DNS/TUN/sniffer 等按 mihomo 语义校验；未知字段透传。
 - 生成段（proxies/groups/rules/providers）必须覆盖对应 base 段；不允许同时出现旧式 `Proxy`/`Proxy Group`/`Rule` 大写键。
-- `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 不允许出现在 Base（Profile 创建/更新、Raw 保存、Base PATCH）中；保存返回 422 `BASE_MANAGED_DNS`，生成阶段遇到残留值剥离并产生 warning，自动生成结果优先。
+- `dns.proxy-server-nameserver` 与 `dns.proxy-server-nameserver-policy` 不允许出现在 Base（Profile 创建/更新、Raw 保存、Base PATCH）或 DNS 模型 advanced 中；保存返回 422 `BASE_MANAGED_DNS`，生成阶段遇到残留值剥离并产生 warning，自动生成结果优先。
+- Profile 已有 DNS 模型时，Raw Base 保存、预览草稿与 Base PATCH 不得写入模型-owned DNS 字段（`nameserver`/`fallback`/`default-nameserver`/`direct-nameserver`/`nameserver-policy`）；违者返回 422 `BASE_DNS_MODEL_MANAGED`，旧 Profile（无模型）保持原行为。生成阶段 Base 残留模型-owned 字段被模型覆盖并产生 `CFG_MODEL_DNS_IGNORED` warning。
 - `mode` 必须为 `rule`/`global`/`direct` 之一；订阅配置固定使用 `rule` 或按 base 原值。
 - provider 模式需要 `public_base_url` 非空；缺少时生成阶段已失败，校验复核。
 - 结构化 Base API（`PATCH /api/profiles/:id/base`）在保存前校验 DNS/GeoIP 可编辑字段：`BASE_DNS_INVALID` / `BASE_GEOIP_INVALID` 诊断定位 `location.field`（如 `dns.enhanced-mode`、`geox-url.geoip`）；无效值返回 422 `BASE_INVALID`，不写入 Base。
@@ -178,9 +181,10 @@ if !result.OK:
 |---|---|---|
 | `CFG_*` | 最终 YAML 结构与类型 | `CFG_YAML`、`CFG_DUP_KEY`、`CFG_TYPE` |
 | `CFG_MANAGED_DNS_IGNORED` | 生成阶段忽略 Base 中残留的受管 DNS 字段（warning） | `CFG_MANAGED_DNS_IGNORED` |
-| `BASE_*` | Base 配置 API | `BASE_MANAGED_DNS`、`BASE_INVALID`、`BASE_DNS_INVALID`、`BASE_GEOIP_INVALID` |
+| `CFG_MODEL_DNS_IGNORED` | 模型生效时忽略 Base 中残留的模型-owned DNS 字段（warning） | `CFG_MODEL_DNS_IGNORED` |
+| `BASE_*` | Base 配置 API | `BASE_MANAGED_DNS`、`BASE_INVALID`、`BASE_DNS_INVALID`、`BASE_GEOIP_INVALID`、`BASE_DNS_MODEL_MANAGED` |
 | `REF_*` | 引用/图 | `REF_PROXY`、`REF_GROUP`、`REF_RULE_TARGET`、`REF_CYCLE` |
-| `DNS_*` | DNS 前置/策略 | `DNS_NAMESERVER_EMPTY`、`DNS_DEFAULT_NS`、`DNS_POLICY_PRECOND`、`DNS_POLICY_CONFLICT` |
+| `DNS_*` | DNS 前置/策略/模型 | `DNS_NAMESERVER_EMPTY`、`DNS_DEFAULT_NS`、`DNS_POLICY_PRECOND`、`DNS_POLICY_CONFLICT`、`DNS_MODEL_INVALID`、`DNS_MODEL_DERIVED`、`DNS_MODEL_BASE_IGNORED`、`DNS_MODEL_POLICY_KEY_SKIPPED`、`DNS_MODEL_RULE_SET_MISSING`、`DNS_MODEL_NAMESERVER_EMPTY`、`DNS_MODEL_COMPILE` |
 | `NODE_*` | 节点字段 | `NODE_NAME`、`NODE_SERVER`、`NODE_PORT` |
 | `PROV_*` | provider | `PROV_STRUCT`、`PROV_HASH`、`PROV_SYNTH` |
 | `MIMO_*` | 外部校验 | `MIMO_BINARY`、`MIMO_VERSION`、`MIMO_EXIT`、`MIMO_TIMEOUT`、`MIMO_GEODATA` |

@@ -29,6 +29,8 @@ PRAGMA synchronous = NORMAL;
 
 时间统一为 UTC RFC3339 字符串；布尔为 `0/1`；JSON 列使用 TEXT。
 
+迁移只前向追加：`0001_init.sql` 建初始表；`0002_profile_dns_config.sql` 为 `profiles` 增加 `dns_config`，旧行默认空串，读取时按旧 Profile（无模型）处理。Profile 的 Base 与 DNS 模型在同一次 `UPDATE profiles` 中写入，模型保存失败不产生半更新。
+
 ```sql
 CREATE TABLE schema_migrations (
   version INTEGER PRIMARY KEY,
@@ -104,6 +106,7 @@ CREATE TABLE profiles (
   source_ids TEXT NOT NULL,           -- JSON array, ordered
   routing_id TEXT NOT NULL REFERENCES routings(id) ON DELETE RESTRICT,
   base_yaml TEXT NOT NULL DEFAULT '',
+  dns_config TEXT NOT NULL DEFAULT '',  -- JSON DNS 模型；空串表示旧 profile（从 Base 派生）
   output_mode TEXT NOT NULL,
   provider_interval INTEGER NOT NULL,
   provider_health_check INTEGER NOT NULL,

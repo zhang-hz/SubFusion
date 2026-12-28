@@ -146,6 +146,12 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	}
 	profileBaseBody := append([]byte(nil), recorder.Body.Bytes()...)
 
+	recorder = env.authRequest(t, http.MethodGet, "/api/profiles/router/dns", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("profile dns = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	profileDNSBody := append([]byte(nil), recorder.Body.Bytes()...)
+
 	cases := []struct {
 		schema string
 		body   []byte
@@ -156,6 +162,7 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 		{"Routing", routingBody},
 		{"AuthSession", sessionBody},
 		{"ProfileBaseView", profileBaseBody},
+		{"DNSView", profileDNSBody},
 	}
 	for _, tc := range cases {
 		schema, ok := spec.Components.Schemas[tc.schema]

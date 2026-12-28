@@ -58,6 +58,11 @@ type baseSections struct {
 	groupNames []string
 	// proxyProviders is the base proxy-providers mapping, or nil.
 	proxyProviders map[string]any
+	// modelOwnedDNSKeys lists the DNS model-owned keys explicitly present in
+	// the profile base layers. The built-in template supplies nameserver and
+	// default-nameserver defaults, so the warning for overridden Base values
+	// must look at the layers instead of the merged mapping.
+	modelOwnedDNSKeys []string
 }
 
 // BuiltinTemplate returns a fresh copy of the built-in modern mihomo base
@@ -111,11 +116,34 @@ func loadBase(extra domain.BaseConfig, profileBaseYAML string) (map[string]any, 
 	diags = append(diags, stripManagedDNS(merged)...)
 
 	sections, sectionDiags := extractBaseSections(merged)
+	sections.modelOwnedDNSKeys = layerModelOwnedDNSKeys(layers)
 	diags = append(diags, sectionDiags...)
 	if diags.HasErrors() {
 		return merged, sections, diags, newError(ErrInvalidBase, diags)
 	}
 	return merged, sections, diags, nil
+}
+
+// layerModelOwnedDNSKeys returns the DNS model-owned keys explicitly present in
+// the supplied base layers, in documented ownership order.
+func layerModelOwnedDNSKeys(layers []map[string]any) []string {
+	present := map[string]bool{}
+	for _, layer := range layers {
+		dns, ok := layer["dns"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for key := range dns {
+			present[key] = true
+		}
+	}
+	var keys []string
+	for _, key := range domain.DNSModelOwnedKeys {
+		if present[key] {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // stripManagedDNS removes the system-generated proxy-server DNS fields from the

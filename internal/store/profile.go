@@ -10,7 +10,7 @@ import (
 	"subfusion/internal/domain"
 )
 
-const profileColumns = `id, name, source_ids, routing_id, base_yaml, output_mode,
+const profileColumns = `id, name, source_ids, routing_id, base_yaml, dns_config, output_mode,
 	provider_interval, provider_health_check, enabled, created_at, updated_at`
 
 func normalizeProfile(profile domain.Profile) (domain.Profile, error) {
@@ -18,6 +18,9 @@ func normalizeProfile(profile domain.Profile) (domain.Profile, error) {
 		return domain.Profile{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if err := maxBytes(fmt.Sprintf("profile %q base", profile.ID), []byte(profile.BaseYAML), MaxDefinitionBytes); err != nil {
+		return domain.Profile{}, err
+	}
+	if err := maxBytes(fmt.Sprintf("profile %q DNS model", profile.ID), []byte(profile.DNSConfig), MaxDefinitionBytes); err != nil {
 		return domain.Profile{}, err
 	}
 	if profile.OutputMode == domain.OutputModeProviders && profile.ProviderOptions.Interval == 0 {
@@ -50,10 +53,10 @@ func (db *DB) CreateProfile(ctx context.Context, profile domain.Profile) error {
 	unlock := db.lockWriter()
 	defer unlock()
 	if _, err := db.db.ExecContext(ctx,
-		`INSERT INTO profiles(id, name, source_ids, routing_id, base_yaml, output_mode,
+		`INSERT INTO profiles(id, name, source_ids, routing_id, base_yaml, dns_config, output_mode,
 			provider_interval, provider_health_check, enabled, created_at, updated_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		profile.ID, profile.Name, string(sourceIDsJSON), profile.RoutingID, profile.BaseYAML,
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		profile.ID, profile.Name, string(sourceIDsJSON), profile.RoutingID, profile.BaseYAML, profile.DNSConfig,
 		profile.OutputMode, profile.ProviderOptions.Interval, boolInt(profile.ProviderOptions.HealthCheck),
 		boolInt(profile.Enabled), formatTime(profile.CreatedAt), formatTime(profile.UpdatedAt),
 	); err != nil {
@@ -112,9 +115,9 @@ func (db *DB) UpdateProfile(ctx context.Context, profile domain.Profile) error {
 	unlock := db.lockWriter()
 	defer unlock()
 	result, err := db.db.ExecContext(ctx,
-		`UPDATE profiles SET name=?, source_ids=?, routing_id=?, base_yaml=?, output_mode=?,
+		`UPDATE profiles SET name=?, source_ids=?, routing_id=?, base_yaml=?, dns_config=?, output_mode=?,
 			provider_interval=?, provider_health_check=?, enabled=?, updated_at=? WHERE id=?`,
-		profile.Name, string(sourceIDsJSON), profile.RoutingID, profile.BaseYAML, profile.OutputMode,
+		profile.Name, string(sourceIDsJSON), profile.RoutingID, profile.BaseYAML, profile.DNSConfig, profile.OutputMode,
 		profile.ProviderOptions.Interval, boolInt(profile.ProviderOptions.HealthCheck),
 		boolInt(profile.Enabled), formatTime(db.nowUTC()), profile.ID,
 	)
@@ -156,7 +159,7 @@ func scanProfileRow(row rowScanner) (domain.Profile, error) {
 		createdAt, updatedAt string
 	)
 	if err := row.Scan(
-		&profile.ID, &profile.Name, &sourceIDsJSON, &profile.RoutingID, &profile.BaseYAML,
+		&profile.ID, &profile.Name, &sourceIDsJSON, &profile.RoutingID, &profile.BaseYAML, &profile.DNSConfig,
 		&profile.OutputMode, &profile.ProviderOptions.Interval, &healthCheck, &enabled,
 		&createdAt, &updatedAt,
 	); err != nil {

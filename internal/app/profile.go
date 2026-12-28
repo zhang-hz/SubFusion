@@ -131,6 +131,19 @@ func (s *Service) validateProfileDefinition(ctx context.Context, profile domain.
 	if managed := managedBaseDNSFields(doc.mapping); len(managed) > 0 {
 		return managedDNSFailure(managed)
 	}
+	if strings.TrimSpace(profile.DNSConfig) != "" {
+		model, err := domain.DecodeDNSProfile(profile.DNSConfig)
+		if err != nil {
+			return invalid(CodeDNSModelInvalid, "profile DNS model is invalid",
+				errDiagnostic(domain.CodeDNSModelInvalid, domain.ScopeDNS, "DNS model cannot be decoded: "+err.Error()))
+		}
+		if diags := model.Validate(); diags.HasErrors() {
+			return invalid(CodeDNSModelInvalid, "profile DNS model is invalid", diags...)
+		}
+		if owned := modelOwnedBaseDNSFields(doc.mapping); len(owned) > 0 {
+			return dnsModelManagedFailure(owned)
+		}
+	}
 	if profile.OutputMode == domain.OutputModeProviders {
 		settings, err := s.settingsSnapshot(ctx)
 		if err != nil {
