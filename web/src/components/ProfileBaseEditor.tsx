@@ -1,19 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import {
-  Alert,
-  Button,
-  Flex,
-  Popconfirm,
-  Tabs,
-  Typography,
-} from 'antd'
-import { ClearOutlined } from '@ant-design/icons'
+import { useNavigate } from 'react-router'
+import { Alert, Button, Flex, Popconfirm, Tabs, Typography } from 'antd'
+import { ClearOutlined, GlobalOutlined } from '@ant-design/icons'
 import { useProfileBase } from '../api/profiles'
 import type { ProfileBaseView } from '../api/types'
 import { CodeEditor } from './CodeEditor'
 import { ErrorAlert } from './ErrorAlert'
 import { LoadingBlock } from './DiagnosticsTable'
-import { ProfileDNSForm } from './ProfileDNSForm'
 import { ProfileGeoIPForm } from './ProfileGeoIPForm'
 
 interface ProfileBaseEditorProps {
@@ -22,20 +15,21 @@ interface ProfileBaseEditorProps {
   onRawBaseChange: (value: string) => void
   /** 结构化保存成功后同步父级草稿的 base，供 Raw 页立即显示新 YAML。 */
   onBaseSaved: (rawBase: string) => void
-  /** DNS/GeoIP 表单有未保存修改时通知父级，用于阻断顶部保存与离开保护。 */
+  /** GeoIP 表单有未保存修改时通知父级，用于阻断顶部保存与离开保护。 */
   onBaseFormDirtyChange: (dirty: boolean) => void
-  /** 打开时默认展示的子页；顶层 DNS / GeoIP 配置页用它直达对应子 Tab。 */
+  /** 打开时默认展示的子页；顶层 GeoIP 配置页用它直达 GeoIP 子 Tab。 */
   initialTab?: BaseSubTab
-  /** DNS/GeoIP 表单或 Raw 有未保存修改时通知父级，用于离开与切换 Profile 保护。 */
+  /** GeoIP 表单或 Raw 有未保存修改时通知父级，用于离开与切换 Profile 保护。 */
   onDirtyChange?: (dirty: boolean) => void
 }
 
-export type BaseSubTab = 'dns' | 'geoip' | 'raw'
+export type BaseSubTab = 'geoip' | 'raw'
 
 /**
- * Profile Base 编辑器：DNS / GeoIP / Raw 三个子页。
- * 结构化页面与服务端 Base 状态一致；Raw 有未保存修改时禁用结构化保存，结构化
- * 表单有未保存修改时 Raw 只读，避免互相覆盖丢失。
+ * Profile Base 编辑器：GeoIP / Raw 两个子页；DNS 模型（源/分组/策略/高级）由
+ * 顶层 DNS 配置页管理，这里只展示入口与模型-owned 字段约束。
+ * 结构化 GeoIP 与服务端 Base 状态一致；Raw 有未保存修改时禁用结构化保存，
+ * 结构化表单有未保存修改时 Raw 只读，避免互相覆盖丢失。
  */
 export function ProfileBaseEditor({
   profileId,
@@ -43,20 +37,19 @@ export function ProfileBaseEditor({
   onRawBaseChange,
   onBaseSaved,
   onBaseFormDirtyChange,
-  initialTab = 'dns',
+  initialTab = 'geoip',
   onDirtyChange,
 }: ProfileBaseEditorProps) {
+  const navigate = useNavigate()
   const baseQuery = useProfileBase(profileId)
   const [activeTab, setActiveTab] = useState<BaseSubTab>(initialTab)
-  const [dnsDirty, setDnsDirty] = useState(false)
   const [geoipDirty, setGeoipDirty] = useState(false)
-  const baseFormDirty = dnsDirty || geoipDirty
   const rawDirty = baseQuery.data !== undefined && rawBase !== baseQuery.data.base
-  const dirty = baseFormDirty || rawDirty
+  const dirty = geoipDirty || rawDirty
 
   useEffect(() => {
-    onBaseFormDirtyChange(baseFormDirty)
-  }, [baseFormDirty, onBaseFormDirtyChange])
+    onBaseFormDirtyChange(geoipDirty)
+  }, [geoipDirty, onBaseFormDirtyChange])
 
   useEffect(() => {
     onDirtyChange?.(dirty)
@@ -80,9 +73,7 @@ export function ProfileBaseEditor({
     }
   }
 
-  const renderStructured = (
-    render: (view: ProfileBaseView) => ReactNode,
-  ) => {
+  const renderStructured = (render: (view: ProfileBaseView) => ReactNode) => {
     if (baseQuery.isPending) {
       return <LoadingBlock tip="正在加载 Base 配置" />
     }
@@ -110,8 +101,25 @@ export function ProfileBaseEditor({
       <Alert
         type="info"
         showIcon
+        icon={<GlobalOutlined />}
+        title="DNS 由 DNS 配置页管理"
+        description="nameserver、fallback、default-nameserver、direct-nameserver、nameserver-policy 由当前 Profile 的 DNS 模型（源 / 分组 / 策略）编译生成；高级 DNS 字段在 DNS 配置页的「高级」子页编辑。Base 仅保留 GeoIP 与 Raw。"
+        action={
+          <Button
+            size="small"
+            onClick={() => {
+              navigate('/dns')
+            }}
+          >
+            前往 DNS 配置
+          </Button>
+        }
+      />
+      <Alert
+        type="info"
+        showIcon
         title="proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成"
-        description="DNS 页不提供这两个字段的编辑（只读提示）；Raw 也不能覆盖它们，保存包含它们的 Base 会返回 422 BASE_MANAGED_DNS。节点域名解析策略始终以系统生成结果为准。"
+        description="这两个字段由 dnsfusion 按源自动生成，DNS 配置页与 Raw 都不提供编辑；Raw 也不能覆盖它们，保存包含它们的 Base 会返回 422 BASE_MANAGED_DNS。节点域名解析策略始终以系统生成结果为准。"
       />
       {ignoredManaged.length > 0 ? (
         <Alert
@@ -127,21 +135,6 @@ export function ProfileBaseEditor({
           setActiveTab(key as BaseSubTab)
         }}
         items={[
-          {
-            key: 'dns',
-            label: 'DNS',
-            children: renderStructured((view) => (
-              <ProfileDNSForm
-                profileId={profileId}
-                view={view}
-                disabled={rawDirty}
-                dirty={dnsDirty}
-                onDirtyChange={setDnsDirty}
-                onSaved={handleSaved}
-                onDiscardRaw={discardRaw}
-              />
-            )),
-          },
           {
             key: 'geoip',
             label: 'GeoIP',
@@ -162,20 +155,20 @@ export function ProfileBaseEditor({
             label: 'Raw',
             children: (
               <Flex vertical gap="middle">
-                {baseFormDirty ? (
+                {geoipDirty ? (
                   <Alert
                     type="warning"
                     showIcon
-                    title="DNS / GeoIP 有未保存修改"
-                    description="Raw 暂时只读；请先在 DNS 或 GeoIP 子页保存（或恢复默认），避免结构化修改与 Raw 互相覆盖。"
+                    title="GeoIP 有未保存修改"
+                    description="Raw 暂时只读；请先在 GeoIP 子页保存，避免结构化修改与 Raw 互相覆盖。"
                   />
                 ) : null}
-                {rawDirty && !baseFormDirty ? (
+                {rawDirty && !geoipDirty ? (
                   <Alert
                     type="warning"
                     showIcon
                     title="Raw 有未保存修改"
-                    description="Raw 修改通过“保存 Raw”（或 Profile 编辑器顶部“保存”）写入 Profile；保存前 DNS/GeoIP 子页保持只读，避免覆盖未保存的 YAML。"
+                    description="Raw 修改通过“保存 Raw”（或 Profile 编辑器顶部“保存”）写入 Profile；保存前 GeoIP 子页保持只读，避免覆盖未保存的 YAML。"
                     action={
                       <Button size="small" onClick={discardRaw}>
                         放弃 Raw 修改
@@ -186,12 +179,14 @@ export function ProfileBaseEditor({
                 <Typography.Text type="secondary">
                   完整 Base YAML（其他段、注释与未知字段均保留）。保存含 dns.proxy-server-nameserver 或
                   dns.proxy-server-nameserver-policy 的 Raw 时，后端会返回 422 BASE_MANAGED_DNS
-                  并保留当前文本，不会静默丢弃。
+                  并保留当前文本，不会静默丢弃。Profile 已启用 DNS 模型时，Raw 中写入
+                  nameserver / fallback / default-nameserver / direct-nameserver /
+                  nameserver-policy 会返回 422 BASE_DNS_MODEL_MANAGED；请在 DNS 配置页通过模型修改。
                 </Typography.Text>
                 <CodeEditor
                   value={rawBase}
                   language="yaml"
-                  readOnly={baseFormDirty}
+                  readOnly={geoipDirty}
                   onChange={onRawBaseChange}
                   ariaLabel="Profile base YAML"
                   height="26rem"
@@ -202,15 +197,12 @@ export function ProfileBaseEditor({
                     description="将删除当前 Base YAML 覆盖并恢复内置模板默认；仍需点击“保存 Raw”（或 Profile 编辑器顶部“保存”）写入。"
                     okText="清空"
                     cancelText="取消"
-                    disabled={baseFormDirty || rawBase === ''}
+                    disabled={geoipDirty || rawBase === ''}
                     onConfirm={() => {
                       onRawBaseChange('')
                     }}
                   >
-                    <Button
-                      icon={<ClearOutlined />}
-                      disabled={baseFormDirty || rawBase === ''}
-                    >
+                    <Button icon={<ClearOutlined />} disabled={geoipDirty || rawBase === ''}>
                       清空 Base（恢复内置模板）
                     </Button>
                   </Popconfirm>

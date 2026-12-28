@@ -26,135 +26,68 @@ vi.mock('../components/CodeEditor', () => ({
   ),
 }))
 
+import { appRoutes } from '../router'
+import { useAppStore } from '../store/app'
 import { ProfileEditorPage } from '../pages/ProfileEditorPage'
+import { dnsView } from './dnsFixtures'
 import {
   GEOX_DEFAULTS,
   baseView,
   mockRoutes,
   profile,
+  profileSummary,
 } from './profileBaseFixtures'
-import { renderRoute } from './render'
+import { installApiMock } from './apiMock'
+import { renderApp, renderRoute } from './render'
 
 async function openBase(user: ReturnType<typeof userEvent.setup>) {
   renderRoute(<ProfileEditorPage />, { path: '/profiles/:id', route: '/profiles/router' })
   await screen.findByRole('heading', { name: 'Router' })
   await user.click(screen.getByRole('tab', { name: 'Base' }))
-  await screen.findByText(
-    'proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成',
-  )
+  await screen.findByText('DNS 由 DNS 配置页管理')
 }
 
-describe('Profile Base 结构化 DNS/GeoIP', () => {
-  beforeEach(() => {
-    vi.restoreAllMocks()
-  })
+beforeEach(() => {
+  useAppStore.setState({ currentProfileId: 'router' })
+})
 
-  it('DNS 页面展示有效值、managed Alert，保存后 Raw 同步', async () => {
+describe('Profile Base：DNS 入口、GeoIP 与 Raw', () => {
+  it('Base 不再提供旧 DNS 表单，展示 DNS 配置页入口并可跳转 /dns', async () => {
     const user = userEvent.setup()
-    const initial = baseView({
-      dnsOverrides: {
-        'nameserver-policy': { 'base.example.test': ['https://doh.base.example.test/dns-query'] },
+    installApiMock([
+      {
+        match: '/api/auth/me',
+        body: { authenticated: true, csrf_token: 'csrf-test', expires_at: '2099-01-01T00:00:00Z' },
       },
-    })
-    initial.dns.effective['nameserver-policy'] = {
-      'base.example.test': ['https://doh.base.example.test/dns-query'],
-    }
-    const updatedBase = `mixed-port: 7891
-alpha-section:
-  keep: true
-dns:
-  listen: 0.0.0.0:7874
-  respect-rules: true
-  nameserver:
-    - https://dns.alidns.com/dns-query
-    - https://doh.pub/dns-query
-    - https://doh.custom.example.test/dns-query
-  nameserver-policy:
-    base.example.test:
-      - https://doh.base.example.test/dns-query
-    added.example.test:
-      - https://doh.added.example.test/dns-query
-`
-    const updated = baseView({
-      base: updatedBase,
-      dnsOverrides: {
-        listen: '0.0.0.0:7874',
-        'respect-rules': true,
-        nameserver: [
-          'https://dns.alidns.com/dns-query',
-          'https://doh.pub/dns-query',
-          'https://doh.custom.example.test/dns-query',
-        ],
-        'nameserver-policy': {
-          'base.example.test': ['https://doh.base.example.test/dns-query'],
-          'added.example.test': ['https://doh.added.example.test/dns-query'],
-        },
-      },
-    })
-    const { requests } = mockRoutes(initial, [
-      { match: '/api/profiles/router/base', method: 'PATCH', body: updated },
+      { match: '/api/profiles', body: [profileSummary('router', 'Router')] },
+      { match: '/api/profiles/router', body: profile('mixed-port: 7891\n', { id: 'router', name: 'Router' }) },
+      { match: '/api/profiles/router/base', body: baseView({}, 'router') },
+      { match: '/api/profiles/router/dns', body: dnsView() },
+      { match: '/api/sources', body: [] },
+      { match: '/api/routings', body: [] },
     ])
+    const { router } = renderApp(appRoutes, { route: '/profiles/router' })
+    await screen.findByRole('heading', { name: 'Router' })
+    await user.click(screen.getByRole('tab', { name: 'Base' }))
 
-    await openBase(user)
-
-    // 顶部 Alert 明确系统生成字段不可编辑。
+    expect(await screen.findByText('DNS 由 DNS 配置页管理')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'GeoIP' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Raw' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'DNS' })).not.toBeInTheDocument()
     expect(
-      screen.getByText(/Raw 也不能覆盖它们，保存包含它们的 Base 会返回 422 BASE_MANAGED_DNS/),
+      screen.getByText(
+        'proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成',
+      ),
     ).toBeInTheDocument()
-    // 有效值来自 Base + 模板。
-    expect(await screen.findByText('https://dns.alidns.com/dns-query')).toBeInTheDocument()
-    expect(screen.getByText('https://doh.base.example.test/dns-query')).toBeInTheDocument()
+    // 旧 DNS 表单字段不再出现在 Base 中。
+    expect(screen.queryByLabelText('nameserver')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('nameserver-policy 域名')).not.toBeInTheDocument()
 
-    // fallback-filter 可展开编辑。
-    await user.click(screen.getByText('fallback-filter（展开编辑）'))
-    expect(await screen.findByLabelText('geoip-code')).toHaveValue('CN')
-
-    // 编辑 listen、respect-rules、nameserver tags 与 nameserver-policy 行。
-    const listen = screen.getByLabelText('listen')
-    await user.clear(listen)
-    await user.type(listen, '0.0.0.0:7874')
-    await user.click(screen.getByRole('switch', { name: 'respect-rules' }))
-
-    const nameserverSelect = screen.getByLabelText('nameserver')
-    await user.click(nameserverSelect)
-    await user.keyboard('https://doh.custom.example.test/dns-query{enter}')
-
-    await user.click(screen.getByRole('button', { name: /添加域名策略/ }))
-    const domainInputs = screen.getAllByLabelText('nameserver-policy 域名')
-    await user.type(domainInputs[domainInputs.length - 1], 'added.example.test')
-    const serverSelects = screen.getAllByLabelText('nameserver-policy 服务器')
-    await user.click(serverSelects[serverSelects.length - 1])
-    await user.keyboard('https://doh.added.example.test/dns-query{enter}')
-
-    await user.click(screen.getByRole('button', { name: /保存 DNS/ }))
+    await user.click(screen.getByRole('button', { name: '前往 DNS 配置' }))
     await waitFor(() => {
-      expect(requests.some((request) => request.method === 'PATCH')).toBe(true)
+      expect(router.state.location.pathname).toBe('/dns')
     })
-    const patch = requests.find((request) => request.method === 'PATCH')
-    const body = JSON.parse(patch?.body ?? '{}')
-    expect(body).toMatchObject({
-      dns: {
-        listen: '0.0.0.0:7874',
-        'respect-rules': true,
-        nameserver: [
-          'https://dns.alidns.com/dns-query',
-          'https://doh.pub/dns-query',
-          'https://doh.custom.example.test/dns-query',
-        ],
-        'nameserver-policy': {
-          'base.example.test': ['https://doh.base.example.test/dns-query'],
-          'added.example.test': ['https://doh.added.example.test/dns-query'],
-        },
-      },
-    })
-    expect(body.dns).not.toHaveProperty('proxy-server-nameserver')
-    expect(body.dns).not.toHaveProperty('proxy-server-nameserver-policy')
-
-    // 保存成功后切到 Raw：显示后端返回的新 YAML。
-    expect(await screen.findByText('DNS 已保存，Raw YAML 已同步')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: 'Raw' }))
-    const editor = await screen.findByLabelText('Profile base YAML')
-    expect(editor).toHaveValue(updatedBase)
+    expect(await screen.findByRole('heading', { name: 'DNS 配置' })).toBeInTheDocument()
   })
 
   it('GeoIP 页面 placeholder 展示内核默认，保存后 Raw 同步', async () => {
@@ -207,74 +140,7 @@ geox-url:
     expect(await screen.findByLabelText('Profile base YAML')).toHaveValue(updatedBase)
   })
 
-  it('未展开 fallback-filter 时只提交实际修改的 DNS 字段', async () => {
-    const user = userEvent.setup()
-    const initial = baseView()
-    const updatedBase = 'dns:\n  listen: 0.0.0.0:7874\n'
-    const updated = baseView({
-      base: updatedBase,
-      dnsOverrides: { listen: '0.0.0.0:7874' },
-    })
-    const { requests } = mockRoutes(initial, [
-      { match: '/api/profiles/router/base', method: 'PATCH', body: updated },
-    ])
-
-    await openBase(user)
-    const listen = screen.getByLabelText('listen')
-    await user.clear(listen)
-    await user.type(listen, '0.0.0.0:7874')
-    await user.click(screen.getByRole('button', { name: /保存 DNS/ }))
-    await waitFor(() => {
-      expect(requests.some((request) => request.method === 'PATCH')).toBe(true)
-    })
-    const patch = requests.find((request) => request.method === 'PATCH')
-    // 折叠的 fallback-filter 不应被当成空值提交。
-    expect(JSON.parse(patch?.body ?? '{}')).toEqual({ dns: { listen: '0.0.0.0:7874' } })
-  })
-
-  it('GeoIP 恢复内核默认发送 null 删除覆盖，并同步 Raw', async () => {
-    const user = userEvent.setup()
-    const base = 'geo-auto-update: true\ngeox-url:\n  geoip: https://geo.example.test/geoip.dat\n'
-    const initial = baseView({
-      base,
-      geoOverrides: {
-        'geo-auto-update': true,
-        'geox-url': { geoip: 'https://geo.example.test/geoip.dat' },
-      },
-    })
-    initial.geoip.effective['geo-auto-update'] = true
-    initial.geoip.effective['geox-url'] = {
-      ...GEOX_DEFAULTS,
-      geoip: 'https://geo.example.test/geoip.dat',
-    }
-    const updated = baseView({ base: '' })
-    const { requests } = mockRoutes(initial, [
-      { match: '/api/profiles/router/base', method: 'PATCH', body: updated },
-    ])
-
-    await openBase(user)
-    await user.click(screen.getByRole('tab', { name: 'GeoIP' }))
-    const autoUpdate = await screen.findByLabelText('geo-auto-update')
-    expect(autoUpdate).toBeInTheDocument()
-    expect(screen.getByLabelText('geox-url.geoip')).toHaveValue('https://geo.example.test/geoip.dat')
-
-    await user.click(screen.getByRole('button', { name: /恢复内核默认/ }))
-    await user.click(screen.getByRole('button', { name: /保存 GeoIP/ }))
-    await waitFor(() => {
-      expect(requests.some((request) => request.method === 'PATCH')).toBe(true)
-    })
-    const patch = requests.find((request) => request.method === 'PATCH')
-    expect(JSON.parse(patch?.body ?? '{}')).toEqual({
-      geoip: {
-        'geo-auto-update': null,
-        'geox-url': { geoip: null },
-      },
-    })
-    await user.click(screen.getByRole('tab', { name: 'Raw' }))
-    expect(await screen.findByLabelText('Profile base YAML')).toHaveValue('')
-  })
-
-  it('Raw 保存含受管 DNS 时展示 422 错误且保留文本', async () => {
+  it('Raw 保存含受管 DNS 时展示 422 BASE_MANAGED_DNS 且保留文本', async () => {
     const user = userEvent.setup()
     const initial = baseView()
     const managedRaw = 'dns:\n  proxy-server-nameserver: [1.1.1.1]\n'
@@ -318,20 +184,69 @@ geox-url:
     expect(editor).toHaveValue(managedRaw)
   })
 
-  it('DNS 有未保存修改时 Raw 只读并提示', async () => {
+  it('模型存在时 Raw 写 nameserver 展示 422 BASE_DNS_MODEL_MANAGED 且保留文本', async () => {
+    const user = userEvent.setup()
+    const initial = baseView()
+    const modelOwnedRaw = 'dns:\n  nameserver:\n    - 1.1.1.1\n'
+    const errorBody = {
+      error: {
+        code: 'BASE_DNS_MODEL_MANAGED',
+        message: 'profile has a DNS model; base must not configure model-owned DNS fields: dns.nameserver',
+        details: [
+          {
+            severity: 'error',
+            code: 'BASE_DNS_MODEL_MANAGED',
+            scope: 'profile',
+            location: { field: 'dns.nameserver' },
+            message:
+              'profile has a DNS model; base must not configure model-owned DNS field dns.nameserver',
+            hint: 'edit DNS through the DNS configuration page (PUT /api/profiles/:id/dns)',
+          },
+        ],
+      },
+    }
+    mockRoutes(initial, [
+      {
+        match: '/api/profiles/router',
+        method: 'PATCH',
+        status: 422,
+        body: errorBody,
+      },
+    ])
+
+    await openBase(user)
+    await user.click(screen.getByRole('tab', { name: 'Raw' }))
+    const editor = await screen.findByLabelText('Profile base YAML')
+    fireEvent.change(editor, { target: { value: modelOwnedRaw } })
+    await user.click(screen.getByRole('button', { name: /保\s*存/ }))
+
+    expect((await screen.findAllByText(/BASE_DNS_MODEL_MANAGED/)).length).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText(/base must not configure model-owned DNS field dns\.nameserver/).length,
+    ).toBeGreaterThan(0)
+    expect(screen.getAllByText(/PUT \/api\/profiles\/:id\/dns/).length).toBeGreaterThan(0)
+    expect(editor).toHaveValue(modelOwnedRaw)
+  })
+
+  it('GeoIP 有未保存修改时 Raw 只读并提示，顶部保存被阻断', async () => {
     const user = userEvent.setup()
     mockRoutes(baseView())
 
     await openBase(user)
-    // DNS 修改后切 Raw：Raw 只读并提示。
-    const listen = screen.getByLabelText('listen')
-    await user.type(listen, '0.0.0.0:7874')
+    await user.click(screen.getByRole('tab', { name: 'GeoIP' }))
+    const geoipInput = await screen.findByLabelText('geox-url.geoip')
+    await user.type(geoipInput, 'https://draft.example.test/geoip.dat')
     await user.click(screen.getByRole('tab', { name: 'Raw' }))
-    expect(await screen.findByText('DNS / GeoIP 有未保存修改')).toBeInTheDocument()
+    expect((await screen.findAllByText('GeoIP 有未保存修改')).length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Profile base YAML')).toHaveAttribute('readonly')
+
+    await user.click(screen.getByRole('button', { name: /保\s*存/ }))
+    expect(
+      await screen.findByText('Base 的 GeoIP 有未保存修改，请先在 GeoIP 子页保存'),
+    ).toBeInTheDocument()
   })
 
-  it('Raw 有未保存修改时 DNS 子页只读并可放弃', async () => {
+  it('Raw 有未保存修改时 GeoIP 子页只读并可放弃 Raw 修改', async () => {
     const user = userEvent.setup()
     mockRoutes(baseView())
 
@@ -339,39 +254,31 @@ geox-url:
     await user.click(screen.getByRole('tab', { name: 'Raw' }))
     const editor = await screen.findByLabelText('Profile base YAML')
     fireEvent.change(editor, { target: { value: '# raw note\n' } })
-    await user.click(screen.getByRole('tab', { name: 'DNS' }))
+    await user.click(screen.getByRole('tab', { name: 'GeoIP' }))
     expect((await screen.findAllByText('Raw 有未保存修改')).length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: /保存 DNS/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /保存 GeoIP/ })).toBeDisabled()
     // 放弃 Raw 修改后恢复可编辑。
     const discardButtons = screen.getAllByRole('button', { name: '放弃 Raw 修改' })
-    await user.click(discardButtons[discardButtons.length - 1])
+    await user.click(discardButtons[discardButtons.length - 1] as HTMLElement)
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /保存 DNS/ })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /保存 GeoIP/ })).toBeEnabled()
     })
   })
 
-  it('Raw 保存后重新拉取 Base 视图，DNS 页同步新值', async () => {
+  it('Raw 保存后重新拉取 Base 视图，GeoIP 页同步新值', async () => {
     const user = userEvent.setup()
-    const oldNameserver = 'https://old.example.test/dns-query'
-    const newNameserver = 'https://new.example.test/dns-query'
-    const oldPolicyServer = 'https://old-policy.example.test/dns-query'
-    const initialBase =
-      `dns:\n  nameserver:\n    - ${oldNameserver}\n  nameserver-policy:\n    old-policy.test:\n      - ${oldPolicyServer}\n`
-    const savedBase = `dns:\n  nameserver:\n    - ${newNameserver}\n`
+    const oldUrl = 'https://old-geo.example.test/geoip.dat'
+    const newUrl = 'https://new-geo.example.test/geoip.dat'
+    const initialBase = `geox-url:\n  geoip: ${oldUrl}\n`
+    const savedBase = `geox-url:\n  geoip: ${newUrl}\n`
     const initial = baseView({
       base: initialBase,
-      dnsOverrides: {
-        nameserver: [oldNameserver],
-        'nameserver-policy': { 'old-policy.test': [oldPolicyServer] },
-      },
+      geoOverrides: { 'geox-url': { geoip: oldUrl } },
     })
-    initial.dns.effective.nameserver = [oldNameserver]
-    initial.dns.effective['nameserver-policy'] = { 'old-policy.test': [oldPolicyServer] }
     const refreshed = baseView({
       base: savedBase,
-      dnsOverrides: { nameserver: [newNameserver] },
+      geoOverrides: { 'geox-url': { geoip: newUrl } },
     })
-    refreshed.dns.effective.nameserver = [newNameserver]
 
     let saved = false
     const calls: { method: string; url: string; body: string | null }[] = []
@@ -420,9 +327,9 @@ geox-url:
     fireEvent.change(editor, { target: { value: savedBase } })
     await user.click(screen.getByRole('button', { name: /保\s*存/ }))
     await waitFor(() => {
-      expect(calls.some((call) => call.method === 'PATCH' && call.url === '/api/profiles/router')).toBe(
-        true,
-      )
+      expect(
+        calls.some((call) => call.method === 'PATCH' && call.url === '/api/profiles/router'),
+      ).toBe(true)
     })
     // Raw 保存后 invalidate Base 查询并重新拉取。
     await waitFor(() => {
@@ -431,10 +338,10 @@ geox-url:
           .length,
       ).toBeGreaterThan(1)
     })
-    await user.click(screen.getByRole('tab', { name: 'DNS' }))
-    expect(await screen.findByText(newNameserver)).toBeInTheDocument()
-    expect(screen.queryByText(oldNameserver)).not.toBeInTheDocument()
-    expect(screen.queryByDisplayValue('old-policy.test')).not.toBeInTheDocument()
-    expect(screen.queryByText(oldPolicyServer)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'GeoIP' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText('geox-url.geoip')).toHaveValue(newUrl)
+    })
+    expect(screen.queryByDisplayValue(oldUrl)).not.toBeInTheDocument()
   })
 })

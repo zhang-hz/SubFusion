@@ -486,7 +486,7 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
 
   const handleSave = async () => {
     if (baseFormDirty) {
-      message.error('Base 的 DNS/GeoIP 有未保存修改，请先在对应子页保存或恢复默认')
+      message.error('Base 的 GeoIP 有未保存修改，请先在 GeoIP 子页保存')
       return
     }
     if (!draft.name.trim()) {
@@ -508,7 +508,7 @@ function ProfileEditorContent({ profileId, profile }: ProfileEditorContentProps)
 
   const handlePreview = async () => {
     if (baseFormDirty) {
-      message.error('Base 的 DNS/GeoIP 有未保存修改，请先在对应子页保存或恢复默认')
+      message.error('Base 的 GeoIP 有未保存修改，请先在 GeoIP 子页保存')
       return
     }
     if (!draft.routingId) {

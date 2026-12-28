@@ -100,20 +100,23 @@ describe('窄屏隐藏复杂编辑器', () => {
     renderApp(appRoutes, { route: '/dns' })
 
     expect(await screen.findByText('当前 Profile：Router')).toBeInTheDocument()
-    expect(screen.getByText('窄屏隐藏 DNS/GeoIP 编辑器')).toBeInTheDocument()
+    expect(screen.getByText('窄屏隐藏 DNS 编辑器')).toBeInTheDocument()
     expect(screen.getByText('这些配置归属于当前 Profile')).toBeInTheDocument()
     expect(screen.getByText(/归属 Profile：Router。/)).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /DNS 配置/ })).toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: 'DNS' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'DNS 源' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'DNS 分组' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /返回 Profile 编辑/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /打开预览/ })).toBeInTheDocument()
     expect(requests.some((request) => request.url.endsWith('/base'))).toBe(false)
+    expect(requests.some((request) => request.url.endsWith('/dns'))).toBe(false)
     expect(requests.some((request) => request.url === '/api/profiles/router')).toBe(false)
 
     await user.click(screen.getByRole('menuitem', { name: /GeoIP 配置/ }))
     expect(await screen.findByRole('heading', { name: 'GeoIP 配置' })).toBeInTheDocument()
-    expect(screen.getByText('窄屏隐藏 DNS/GeoIP 编辑器')).toBeInTheDocument()
+    expect(await screen.findByText('窄屏隐藏 GeoIP 编辑器')).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'GeoIP' })).not.toBeInTheDocument()
+    expect(requests.some((request) => request.url.endsWith('/base'))).toBe(false)
   })
 
   it('配置验证页在窄屏保留结果摘要与步骤、隐藏 mihomo 原始输出', async () => {

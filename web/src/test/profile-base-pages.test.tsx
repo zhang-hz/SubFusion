@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // jsdom 不支持 CodeMirror 的坐标测量；这里用受控 textarea 替身验证 Raw 保存与 422 展示。
 vi.mock('../components/CodeEditor', () => ({
@@ -26,10 +26,11 @@ vi.mock('../components/CodeEditor', () => ({
   ),
 }))
 
-import { DnsConfigPage, GeoIPConfigPage } from '../pages/ProfileBaseConfigPage'
+import { GeoIPConfigPage } from '../pages/ProfileBaseConfigPage'
 import { appRoutes } from '../router'
 import { useAppStore } from '../store/app'
 import { installApiMock, type ApiMockRoute } from './apiMock'
+import { dnsView } from './dnsFixtures'
 import {
   GEOX_DEFAULTS,
   baseView,
@@ -38,35 +39,23 @@ import {
 } from './profileBaseFixtures'
 import { renderApp, renderRoute } from './render'
 
-const session = {
+const SESSION = {
   authenticated: true,
   csrf_token: 'csrf-test',
   expires_at: '2099-01-01T00:00:00Z',
 }
 
-const ROUTER_BASE =
-  'mixed-port: 7891\ndns:\n  listen: 0.0.0.0:7874\n  nameserver:\n    - https://doh.router.example.test/dns-query\n'
-const BACKUP_BASE =
-  'mixed-port: 7892\ndns:\n  listen: 0.0.0.0:7875\n  nameserver:\n    - https://doh.backup.example.test/dns-query\n'
+const ROUTER_GEOIP = 'https://geo.router.example.test/geoip.dat'
+const BACKUP_GEOIP = 'https://geo.backup.example.test/geoip.dat'
+const ROUTER_BASE = `mixed-port: 7891\nalpha-section:\n  keep: true\ngeox-url:\n  geoip: ${ROUTER_GEOIP}\n`
+const BACKUP_BASE = `mixed-port: 7892\ngeox-url:\n  geoip: ${BACKUP_GEOIP}\n`
 
 const routerView = baseView(
-  {
-    base: ROUTER_BASE,
-    dnsOverrides: {
-      listen: '0.0.0.0:7874',
-      nameserver: ['https://doh.router.example.test/dns-query'],
-    },
-  },
+  { base: ROUTER_BASE, geoOverrides: { 'geox-url': { geoip: ROUTER_GEOIP } } },
   'router',
 )
 const backupView = baseView(
-  {
-    base: BACKUP_BASE,
-    dnsOverrides: {
-      listen: '0.0.0.0:7875',
-      nameserver: ['https://doh.backup.example.test/dns-query'],
-    },
-  },
+  { base: BACKUP_BASE, geoOverrides: { 'geox-url': { geoip: BACKUP_GEOIP } } },
   'backup',
 )
 
@@ -82,7 +71,7 @@ function appMocks({
   extra?: ApiMockRoute[]
 }) {
   return installApiMock([
-    { match: '/api/auth/me', body: session },
+    { match: '/api/auth/me', body: SESSION },
     { match: '/api/profiles', body: profiles },
     ...Object.entries(details).map(([id, body]) => ({
       match: `/api/profiles/${id}`,
@@ -119,56 +108,50 @@ async function activeDialog(expectedCount: number): Promise<HTMLElement> {
   return screen.queryAllByRole('dialog')[expectedCount - 1] as HTMLElement
 }
 
-describe('顶层 DNS / GeoIP 配置页', () => {
-  it('侧栏入口进入 DNS/GeoIP 页面，默认子 Tab 与当前 Profile 正确', async () => {
-    const user = userEvent.setup()
+beforeEach(() => {
+  useAppStore.setState({ currentProfileId: 'router' })
+})
+
+describe('顶层 GeoIP 配置页', () => {
+  it('侧栏入口进入 GeoIP 页面，默认 GeoIP 子 Tab 并保留 DNS 入口与 Raw', async () => {
     appMocks({
       profiles: [profileSummary('router', 'Router')],
       details: { router: profile(ROUTER_BASE, { id: 'router', name: 'Router' }) },
       bases: { router: routerView },
     })
-    const { router } = renderApp(appRoutes, { route: '/dns' })
+    renderApp(appRoutes, { route: '/geoip' })
 
-    expect(await screen.findByRole('heading', { name: 'DNS 配置' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'GeoIP 配置' })).toBeInTheDocument()
     expect(await screen.findByText('当前 Profile：Router')).toBeInTheDocument()
     expect(screen.getByText('这些配置归属于当前 Profile')).toBeInTheDocument()
     expect(screen.getByText(/归属 Profile：Router。/)).toBeInTheDocument()
-    expect(await screen.findByRole('tab', { name: 'DNS', selected: true })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: /DNS 配置/ })).toHaveClass(
-      'ant-menu-item-selected',
-    )
-    expect(document.querySelector('.ant-breadcrumb')).toHaveTextContent('DNS 配置')
-    expect(screen.getByRole('menuitem', { name: /GeoIP 配置/ })).toBeInTheDocument()
-    expect(await screen.findByDisplayValue('0.0.0.0:7874')).toBeInTheDocument()
-    expect(screen.getByText('https://doh.router.example.test/dns-query')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /返回 Profile 编辑/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /打开预览/ })).toBeInTheDocument()
-
-    await user.click(screen.getByRole('menuitem', { name: /GeoIP 配置/ }))
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/geoip')
-    })
-    expect(await screen.findByRole('heading', { name: 'GeoIP 配置' })).toBeInTheDocument()
     expect(await screen.findByRole('tab', { name: 'GeoIP', selected: true })).toBeInTheDocument()
-    expect(screen.getByText('当前 Profile：Router')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Raw' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'DNS' })).not.toBeInTheDocument()
+    expect(screen.getByText('DNS 由 DNS 配置页管理')).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /GeoIP 配置/ })).toHaveClass(
       'ant-menu-item-selected',
     )
+    expect(screen.getByRole('menuitem', { name: /DNS 配置/ })).toBeInTheDocument()
     expect(document.querySelector('.ant-breadcrumb')).toHaveTextContent('GeoIP 配置')
-    expect(await screen.findByLabelText('geox-url.geoip')).toHaveAttribute(
+    expect(await screen.findByLabelText('geox-url.geoip')).toHaveValue(ROUTER_GEOIP)
+    expect(screen.getByLabelText('geox-url.geoip')).toHaveAttribute(
       'placeholder',
       GEOX_DEFAULTS.geoip,
     )
+    expect(screen.getByRole('button', { name: /返回 Profile 编辑/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /打开预览/ })).toBeInTheDocument()
   })
 
   it('无 Profile 时显示空态与去 Profiles，且不请求 Base', async () => {
     const user = userEvent.setup()
+    useAppStore.setState({ currentProfileId: null })
     const { requests } = appMocks({ profiles: [], details: {}, bases: {} })
-    const { router } = renderApp(appRoutes, { route: '/dns' })
+    const { router } = renderApp(appRoutes, { route: '/geoip' })
 
     expect(
       await screen.findByText(
-        '尚未创建 Profile；DNS 与 GeoIP 配置归属于 Profile，请先创建 Profile。',
+        '尚未创建 Profile；GeoIP 配置归属于 Profile，请先创建 Profile。',
       ),
     ).toBeInTheDocument()
     expect(requests.some((request) => request.url.endsWith('/base'))).toBe(false)
@@ -184,7 +167,8 @@ describe('顶层 DNS / GeoIP 配置页', () => {
       details: { router: profile(ROUTER_BASE) },
       bases: { router: routerView },
     })
-    const first = renderRoute(<DnsConfigPage />, { path: '/dns', route: '/dns' })
+    useAppStore.setState({ currentProfileId: null })
+    const first = renderRoute(<GeoIPConfigPage />, { path: '/geoip', route: '/geoip' })
     expect(
       await screen.findByText(
         '尚未选择 Profile；请在顶部 Profile Select 选择，或到 Profiles 创建。',
@@ -201,68 +185,9 @@ describe('顶层 DNS / GeoIP 配置页', () => {
     expect(screen.getByRole('button', { name: /去 Profiles/ })).toBeInTheDocument()
   })
 
-  it('DNS 顶层页加载并保存当前 Profile 的 DNS，Raw 同步', async () => {
+  it('GeoIP 顶层页默认打开 GeoIP 子 Tab 并保存，Raw 同步', async () => {
     const user = userEvent.setup()
-    const updatedBase =
-      'mixed-port: 7891\ndns:\n  listen: 0.0.0.0:7874\n  nameserver:\n    - https://doh.router.example.test/dns-query\n    - https://doh.added.example.test/dns-query\n'
-    const updated = baseView(
-      {
-        base: updatedBase,
-        dnsOverrides: {
-          listen: '0.0.0.0:7874',
-          nameserver: [
-            'https://doh.router.example.test/dns-query',
-            'https://doh.added.example.test/dns-query',
-          ],
-        },
-      },
-      'router',
-    )
-    const { requests } = appMocks({
-      profiles: [profileSummary('router', 'Router')],
-      details: { router: profile(ROUTER_BASE) },
-      bases: { router: routerView },
-      extra: [{ match: '/api/profiles/router/base', method: 'PATCH', body: updated }],
-    })
-    useAppStore.setState({ currentProfileId: 'router' })
-    renderRoute(<DnsConfigPage />, { path: '/dns', route: '/dns' })
-
-    expect(await screen.findByRole('tab', { name: 'DNS', selected: true })).toBeInTheDocument()
-    expect(await screen.findByDisplayValue('0.0.0.0:7874')).toBeInTheDocument()
-
-    const nameserverSelect = screen.getByLabelText('nameserver')
-    await user.click(nameserverSelect)
-    await user.keyboard('https://doh.added.example.test/dns-query{enter}')
-    await user.click(screen.getByRole('button', { name: /保存 DNS/ }))
-
-    await waitFor(() => {
-      expect(
-        requests.some(
-          (request) =>
-            request.method === 'PATCH' && request.url === '/api/profiles/router/base',
-        ),
-      ).toBe(true)
-    })
-    const patch = requests.find(
-      (request) => request.method === 'PATCH' && request.url === '/api/profiles/router/base',
-    )
-    expect(JSON.parse(patch?.body ?? '{}')).toEqual({
-      dns: {
-        nameserver: [
-          'https://doh.router.example.test/dns-query',
-          'https://doh.added.example.test/dns-query',
-        ],
-      },
-    })
-    expect(await screen.findByText('DNS 已保存，Raw YAML 已同步')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: 'Raw' }))
-    expect(await screen.findByLabelText('Profile base YAML')).toHaveValue(updatedBase)
-  })
-
-  it('GeoIP 顶层页默认打开 GeoIP 子 Tab 并保存', async () => {
-    const user = userEvent.setup()
-    const updatedBase =
-      'mixed-port: 7891\nalpha-section:\n  keep: true\ngeo-auto-update: true\ngeox-url:\n  geoip: https://geo.example.test/geoip.dat\n'
+    const updatedBase = `mixed-port: 7891\nalpha-section:\n  keep: true\ngeo-auto-update: true\ngeox-url:\n  geoip: https://geo.example.test/geoip.dat\n`
     const updated = baseView(
       {
         base: updatedBase,
@@ -276,15 +201,15 @@ describe('顶层 DNS / GeoIP 配置页', () => {
     const { requests } = appMocks({
       profiles: [profileSummary('router', 'Router')],
       details: { router: profile(ROUTER_BASE) },
-      bases: { router: routerView },
+      bases: { router: baseView({ base: ROUTER_BASE }, 'router') },
       extra: [{ match: '/api/profiles/router/base', method: 'PATCH', body: updated }],
     })
-    useAppStore.setState({ currentProfileId: 'router' })
-    renderRoute(<GeoIPConfigPage />, { path: '/geoip', route: '/geoip' })
+    renderApp(appRoutes, { route: '/geoip' })
 
     expect(await screen.findByRole('tab', { name: 'GeoIP', selected: true })).toBeInTheDocument()
     const geoipInput = await screen.findByLabelText('geox-url.geoip')
     expect(geoipInput).toHaveAttribute('placeholder', GEOX_DEFAULTS.geoip)
+    await user.clear(geoipInput)
     await user.type(geoipInput, 'https://geo.example.test/geoip.dat')
     await user.click(screen.getByLabelText('geo-auto-update'))
     await user.click(await screen.findByTitle('开启（true）'))
@@ -298,9 +223,7 @@ describe('顶层 DNS / GeoIP 配置页', () => {
         ),
       ).toBe(true)
     })
-    const patch = requests.find(
-      (request) => request.method === 'PATCH' && request.url === '/api/profiles/router/base',
-    )
+    const patch = requests.find((request) => request.method === 'PATCH')
     expect(JSON.parse(patch?.body ?? '{}')).toEqual({
       geoip: {
         'geo-auto-update': true,
@@ -308,39 +231,44 @@ describe('顶层 DNS / GeoIP 配置页', () => {
       },
     })
     expect(await screen.findByText('GeoIP 已保存，Raw YAML 已同步')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Raw' }))
+    expect(await screen.findByLabelText('Profile base YAML')).toHaveValue(updatedBase)
   })
 
-  it('顶层页恢复模板默认：清空现有 DNS 覆盖并发送 null', async () => {
+  it('GeoIP 恢复内核默认：发送 null 删除覆盖并同步 Raw', async () => {
     const user = userEvent.setup()
+    const base = `geo-auto-update: true\ngeox-url:\n  geoip: ${ROUTER_GEOIP}\n`
+    const initial = baseView(
+      {
+        base,
+        geoOverrides: { 'geo-auto-update': true, 'geox-url': { geoip: ROUTER_GEOIP } },
+      },
+      'router',
+    )
     const updated = baseView({ base: '' }, 'router')
     const { requests } = appMocks({
       profiles: [profileSummary('router', 'Router')],
-      details: { router: profile(ROUTER_BASE) },
-      bases: { router: routerView },
+      details: { router: profile(base) },
+      bases: { router: initial },
       extra: [{ match: '/api/profiles/router/base', method: 'PATCH', body: updated }],
     })
-    useAppStore.setState({ currentProfileId: 'router' })
-    renderRoute(<DnsConfigPage />, { path: '/dns', route: '/dns' })
+    renderApp(appRoutes, { route: '/geoip' })
 
-    expect(await screen.findByDisplayValue('0.0.0.0:7874')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /恢复模板默认/ }))
-    await user.click(screen.getByRole('button', { name: /保存 DNS/ }))
-
+    expect(await screen.findByLabelText('geox-url.geoip')).toHaveValue(ROUTER_GEOIP)
+    await user.click(screen.getByRole('button', { name: /恢复内核默认/ }))
+    await user.click(screen.getByRole('button', { name: /保存 GeoIP/ }))
     await waitFor(() => {
-      expect(
-        requests.some(
-          (request) =>
-            request.method === 'PATCH' && request.url === '/api/profiles/router/base',
-        ),
-      ).toBe(true)
+      expect(requests.some((request) => request.method === 'PATCH')).toBe(true)
     })
-    const patch = requests.find(
-      (request) => request.method === 'PATCH' && request.url === '/api/profiles/router/base',
-    )
+    const patch = requests.find((request) => request.method === 'PATCH')
     expect(JSON.parse(patch?.body ?? '{}')).toEqual({
-      dns: { listen: null, nameserver: null },
+      geoip: {
+        'geo-auto-update': null,
+        'geox-url': { geoip: null },
+      },
     })
-    expect(await screen.findByText('DNS 已保存，Raw YAML 已同步')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Raw' }))
+    expect(await screen.findByLabelText('Profile base YAML')).toHaveValue('')
   })
 
   it('Raw 保存含受管 DNS 时展示 422 错误并保留文本', async () => {
@@ -377,10 +305,9 @@ describe('顶层 DNS / GeoIP 配置页', () => {
         },
       ],
     })
-    useAppStore.setState({ currentProfileId: 'router' })
-    renderRoute(<DnsConfigPage />, { path: '/dns', route: '/dns' })
+    renderApp(appRoutes, { route: '/geoip' })
 
-    await screen.findByRole('tab', { name: 'DNS', selected: true })
+    await screen.findByRole('tab', { name: 'GeoIP', selected: true })
     await user.click(screen.getByRole('tab', { name: 'Raw' }))
     const editor = await screen.findByLabelText('Profile base YAML')
     fireEvent.change(editor, { target: { value: managedRaw } })
@@ -417,20 +344,19 @@ describe('顶层 DNS / GeoIP 配置页', () => {
   it('切换 Profile 重新加载对应 Base，未保存修改先确认不静默丢失', async () => {
     const user = userEvent.setup()
     twoProfileMocks()
-    renderApp(appRoutes, { route: '/dns' })
+    renderApp(appRoutes, { route: '/geoip' })
 
     expect(await screen.findByText('当前 Profile：Router')).toBeInTheDocument()
-    expect(await screen.findByDisplayValue('0.0.0.0:7874')).toBeInTheDocument()
+    expect(await screen.findByLabelText('geox-url.geoip')).toHaveValue(ROUTER_GEOIP)
 
     await user.click(screen.getByRole('combobox', { name: '当前 Profile' }))
     await user.click(await screen.findByText('Backup'))
     expect(await screen.findByText('当前 Profile：Backup')).toBeInTheDocument()
-    expect(await screen.findByDisplayValue('0.0.0.0:7875')).toBeInTheDocument()
-    expect(screen.queryByDisplayValue('0.0.0.0:7874')).not.toBeInTheDocument()
+    expect(await screen.findByLabelText('geox-url.geoip')).toHaveValue(BACKUP_GEOIP)
 
-    const listen = screen.getByLabelText('listen')
-    await user.clear(listen)
-    await user.type(listen, '0.0.0.0:7879')
+    const geoipInput = screen.getByLabelText('geox-url.geoip')
+    await user.clear(geoipInput)
+    await user.type(geoipInput, 'https://geo.backup.example.test/edited.dat')
     expect(screen.getByText('有未保存修改')).toBeInTheDocument()
 
     await user.click(screen.getByRole('combobox', { name: '当前 Profile' }))
@@ -439,42 +365,49 @@ describe('顶层 DNS / GeoIP 配置页', () => {
     expect(within(firstDialog).getAllByText('切换 Profile？').length).toBeGreaterThan(0)
     await user.click(within(firstDialog).getByRole('button', { name: /留在当前 Profile/ }))
     expect(screen.getByText('当前 Profile：Backup')).toBeInTheDocument()
-    expect(screen.getByLabelText('listen')).toHaveValue('0.0.0.0:7879')
+    expect(screen.getByLabelText('geox-url.geoip')).toHaveValue(
+      'https://geo.backup.example.test/edited.dat',
+    )
 
     await user.click(screen.getByRole('combobox', { name: '当前 Profile' }))
     await user.click(await screen.findByText('Router'))
     const secondDialog = await activeDialog(2)
     await user.click(within(secondDialog).getByRole('button', { name: /放弃修改并切换/ }))
     expect(await screen.findByText('当前 Profile：Router')).toBeInTheDocument()
-    expect(await screen.findByDisplayValue('0.0.0.0:7874')).toBeInTheDocument()
-    expect(screen.queryByDisplayValue('0.0.0.0:7879')).not.toBeInTheDocument()
+    expect(await screen.findByLabelText('geox-url.geoip')).toHaveValue(ROUTER_GEOIP)
   })
 
   it('有未保存修改时从侧栏离开会确认，取消保留草稿，确认后进入目标页', async () => {
     const user = userEvent.setup()
-    twoProfileMocks()
-    const { router } = renderApp(appRoutes, { route: '/dns' })
+    appMocks({
+      profiles: [profileSummary('router', 'Router')],
+      details: { router: profile(ROUTER_BASE, { id: 'router', name: 'Router' }) },
+      bases: { router: routerView },
+      extra: [{ match: '/api/profiles/router/dns', body: dnsView() }],
+    })
+    const { router } = renderApp(appRoutes, { route: '/geoip' })
 
     expect(await screen.findByText('当前 Profile：Router')).toBeInTheDocument()
-    const listen = await screen.findByLabelText('listen')
-    await user.clear(listen)
-    await user.type(listen, '0.0.0.0:7879')
+    const geoipInput = await screen.findByLabelText('geox-url.geoip')
+    await user.clear(geoipInput)
+    await user.type(geoipInput, 'https://geo.draft.example.test/geoip.dat')
 
-    await user.click(screen.getByRole('menuitem', { name: /GeoIP 配置/ }))
+    await user.click(screen.getByRole('menuitem', { name: /DNS 配置/ }))
     const firstDialog = await activeDialog(1)
     expect(within(firstDialog).getAllByText('离开当前页面？').length).toBeGreaterThan(0)
     await user.click(within(firstDialog).getByRole('button', { name: /留在本页/ }))
-    expect(router.state.location.pathname).toBe('/dns')
-    expect(screen.getByLabelText('listen')).toHaveValue('0.0.0.0:7879')
+    expect(router.state.location.pathname).toBe('/geoip')
+    expect(screen.getByLabelText('geox-url.geoip')).toHaveValue(
+      'https://geo.draft.example.test/geoip.dat',
+    )
 
-    await user.click(screen.getByRole('menuitem', { name: /GeoIP 配置/ }))
+    await user.click(screen.getByRole('menuitem', { name: /DNS 配置/ }))
     const secondDialog = await activeDialog(2)
     await user.click(within(secondDialog).getByRole('button', { name: /放弃修改并离开/ }))
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/geoip')
+      expect(router.state.location.pathname).toBe('/dns')
     })
-    expect(await screen.findByRole('heading', { name: 'GeoIP 配置' })).toBeInTheDocument()
-    expect(await screen.findByRole('tab', { name: 'GeoIP', selected: true })).toBeInTheDocument()
-    expect(screen.getByText('当前 Profile：Router')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'DNS 配置' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: 'DNS 源', selected: true })).toBeInTheDocument()
   })
 })
