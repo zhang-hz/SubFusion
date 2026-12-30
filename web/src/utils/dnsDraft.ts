@@ -593,8 +593,9 @@ export function validateDnsDraft(draft: DnsDraft): DnsValidationIssue[] {
     add('advanced', 'listen 必须为空或 host:port（端口 1-65535），例如 0.0.0.0:7874')
   }
   const filter = advanced['fallback-filter']
-  if (!filter['geoip-code'].trim()) {
-    add('advanced', 'fallback-filter.geoip-code 不能为空（例如 CN）')
+  // fallback-filter 在「DNS 策略」页编辑，问题归入 policy 子页以便保存时定位。
+  if (filter.geoip && !filter['geoip-code'].trim()) {
+    add('policy', 'fallback-filter.geoip-code 不能为空（例如 CN）')
   }
   for (const raw of filter.geosite) {
     const value = raw.trim()
@@ -602,7 +603,7 @@ export function validateDnsDraft(draft: DnsDraft): DnsValidationIssue[] {
       continue
     }
     if (!isValidGeositeCode(value)) {
-      add('advanced', `fallback-filter.geosite 条目「${value}」不是合法的 GeoSite code`)
+      add('policy', `fallback-filter.geosite 条目「${value}」不是合法的 GeoSite code`)
     }
   }
   for (const raw of filter.ipcidr) {
@@ -611,7 +612,7 @@ export function validateDnsDraft(draft: DnsDraft): DnsValidationIssue[] {
       continue
     }
     if (parseCidr(value) === null) {
-      add('advanced', `fallback-filter.ipcidr 条目「${value}」不是合法的 CIDR 前缀`)
+      add('policy', `fallback-filter.ipcidr 条目「${value}」不是合法的 CIDR 前缀`)
     }
   }
   for (const raw of filter.domain) {
@@ -620,7 +621,7 @@ export function validateDnsDraft(draft: DnsDraft): DnsValidationIssue[] {
       continue
     }
     if (!isValidFallbackDomainPattern(value)) {
-      add('advanced', `fallback-filter.domain 条目「${value}」不能为空且不能包含空白或 /`)
+      add('policy', `fallback-filter.domain 条目「${value}」不能为空且不能包含空白或 /`)
     }
   }
   return issues

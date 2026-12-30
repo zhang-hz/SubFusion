@@ -175,7 +175,7 @@ func TestProfileDNSAPIGetLegacyAndPut(t *testing.T) {
 		"advanced": map[string]any{
 			"prefer-h3":       true,
 			"cache-max-size":  4096,
-			"fallback-filter": map[string]any{"geosite": []string{"gfw", "cn"}, "geoip": false},
+			"fallback-filter": map[string]any{"geosite": []string{"gfw", "cn"}, "geoip": false, "geoip-code": ""},
 			"fake-ip-filter":  nil,
 		},
 	})
@@ -200,6 +200,9 @@ func TestProfileDNSAPIGetLegacyAndPut(t *testing.T) {
 	filter, _ := saved.Advanced["fallback-filter"].(map[string]any)
 	if filter["geoip"] != false {
 		t.Fatalf("saved fallback-filter = %+v", filter)
+	}
+	if filter["geoip-code"] != "" {
+		t.Fatalf("saved fallback-filter geoip-code = %#v, want empty when geoip is disabled", filter["geoip-code"])
 	}
 	if got, ok := filter["geosite"].([]any); !ok || len(got) != 2 || got[0] != "gfw" || got[1] != "cn" {
 		t.Fatalf("saved fallback-filter geosite = %#v", filter["geosite"])
@@ -335,6 +338,7 @@ func TestProfileDNSAPIErrors(t *testing.T) {
 	// 422 BASE_INVALID for an invalid advanced field and for a model-owned key.
 	for name, advanced := range map[string]string{
 		"invalid advanced":     `{"enable":"yes"}`,
+		"empty geoip-code":     `{"fallback-filter":{"geoip":true,"geoip-code":" "}}`,
 		"model-owned advanced": `{"nameserver":["1.1.1.1"]}`,
 	} {
 		rawBody := []byte(`{"model":` + string(validModel) + `,"advanced":` + advanced + `}`)

@@ -55,6 +55,7 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
   )
   const policy = draft.policy
   const filter = draft.advanced['fallback-filter']
+  const geoipCodeInvalid = filter.geoip && filter['geoip-code'].trim() === ''
 
   const updatePolicy = (patch: Partial<DNSPolicy>): void => {
     onChange({ ...draft, policy: { ...draft.policy, ...patch } })
@@ -212,7 +213,7 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
       <Card title="角色组" size="small">
         <Flex vertical gap="middle">
           <Form layout="vertical">
-            <Row gutter={[16, 0]}>
+            <Row gutter={[16, 0]} align="top">
               {DNS_ROLES.map((role) => (
                 <Col key={role.key} xs={24} md={12}>
                   <Form.Item
@@ -279,62 +280,47 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
       <Card title="fallback-filter（GeoIP / GeoSite 分流）" size="small">
         <Flex vertical gap="middle">
           <Typography.Text type="secondary">
-            选择 fallback 组后，命中以下条件的解析请求改走 fallback 组，未命中走 nameserver 组；未选择 fallback 组时该配置不生效。geoip / geoip-code 基于 GeoIP 数据，geosite 为 GeoSite code 列表，ipcidr 为 CIDR 列表，domain 为域名模式列表。
+            仅在选中 fallback 组时生效：解析结果 IP 不属于 geoip-code 地区或命中 IP 段时改用 fallback 组；域名 / GeoSite 命中时只查 fallback 组。
           </Typography.Text>
           <Form layout="vertical">
             <Row gutter={[16, 0]} align="top">
-              <Col xs={24} md={4}>
+              <Col xs={24} md={12}>
                 <Form.Item
-                  label="geoip"
-                  tooltip="启用 GeoIP 判断：命中 geoip-code 的解析走 fallback 组"
+                  label="GeoIP 结果判断"
+                  tooltip="对应 fallback-filter.geoip 与 fallback-filter.geoip-code：开启后，主 DNS 返回的 IP 不属于 geoip-code 地区（LAN / 私有地址除外）时改用 fallback 组；关闭时忽略 geoip-code。"
+                  required={filter.geoip}
+                  validateStatus={geoipCodeInvalid ? 'error' : undefined}
+                  help={geoipCodeInvalid ? 'geoip-code 不能为空（例如 CN）' : undefined}
                 >
-                  <Switch
-                    aria-label="fallback-filter geoip"
-                    checked={filter.geoip}
-                    disabled={disabled}
-                    onChange={(checked) => {
-                      updateFilter({ geoip: checked })
-                    }}
-                  />
-                </Form.Item>
-              </Col>
-              <Col xs={24} md={8}>
-                <Form.Item
-                  label="geoip-code"
-                  required
-                  tooltip="GeoIP 国家/地区代码，例如 CN"
-                  validateStatus={filter['geoip-code'].trim() === '' ? 'error' : undefined}
-                  help={filter['geoip-code'].trim() === '' ? 'geoip-code 不能为空（例如 CN）' : undefined}
-                >
-                  <Input
-                    aria-label="fallback-filter geoip-code"
-                    value={filter['geoip-code']}
-                    placeholder="CN"
-                    disabled={disabled}
-                    onChange={(event) => {
-                      updateFilter({ 'geoip-code': event.target.value })
-                    }}
-                  />
+                  <Flex align="center" gap="small">
+                    <Switch
+                      aria-label="fallback-filter geoip"
+                      checked={filter.geoip}
+                      disabled={disabled}
+                      onChange={(checked) => {
+                        updateFilter({ geoip: checked })
+                      }}
+                    />
+                    <Input
+                      aria-label="fallback-filter geoip-code"
+                      addonBefore="不在"
+                      addonAfter="地区时改用 fallback"
+                      value={filter['geoip-code']}
+                      placeholder="CN"
+                      status={geoipCodeInvalid ? 'error' : undefined}
+                      disabled={disabled || !filter.geoip}
+                      onChange={(event) => {
+                        updateFilter({ 'geoip-code': event.target.value })
+                      }}
+                    />
+                  </Flex>
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
-                <Form.Item label="geosite" tooltip="GeoSite code 列表，例如 gfw、cn">
-                  <Select
-                    aria-label="fallback-filter geosite"
-                    mode="tags"
-                    value={filter.geosite}
-                    placeholder="输入 GeoSite code 后回车，例如 gfw"
-                    disabled={disabled}
-                    onChange={(values: string[]) => {
-                      updateFilter({ geosite: values })
-                    }}
-                  />
-                </Form.Item>
-              </Col>
-            </Row>
-            <Row gutter={[16, 0]} align="top">
-              <Col xs={24} md={12}>
-                <Form.Item label="ipcidr" tooltip="CIDR 前缀列表，例如 240.0.0.0/4">
+                <Form.Item
+                  label="IP 段命中（改用 fallback）"
+                  tooltip="对应 fallback-filter.ipcidr：主 DNS 返回的 IP 命中 CIDR 列表时改用 fallback 组；仅在选中 fallback 组时生效。"
+                >
                   <Select
                     aria-label="fallback-filter ipcidr"
                     mode="tags"
@@ -347,8 +333,30 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
                   />
                 </Form.Item>
               </Col>
+            </Row>
+            <Row gutter={[16, 0]} align="top">
               <Col xs={24} md={12}>
-                <Form.Item label="domain" tooltip="域名模式列表，例如 +.example.com">
+                <Form.Item
+                  label="GeoSite 命中（只查 fallback）"
+                  tooltip="对应 fallback-filter.geosite：查询前判断，命中 GeoSite code 时只查询 fallback 组，不查 nameserver。"
+                >
+                  <Select
+                    aria-label="fallback-filter geosite"
+                    mode="tags"
+                    value={filter.geosite}
+                    placeholder="输入 GeoSite code 后回车，例如 gfw"
+                    disabled={disabled}
+                    onChange={(values: string[]) => {
+                      updateFilter({ geosite: values })
+                    }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  label="域名命中（只查 fallback）"
+                  tooltip="对应 fallback-filter.domain：查询前判断，域名匹配列表时只查询 fallback 组，不查 nameserver。"
+                >
                   <Select
                     aria-label="fallback-filter domain"
                     mode="tags"

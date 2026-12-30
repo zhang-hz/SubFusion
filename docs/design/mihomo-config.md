@@ -184,6 +184,7 @@ fragment/参数：
 
 - key 支持精确域名、`.suffix`、`+.suffix`、`geosite:code`、`rule-set:name`；逗号分隔多个 key。
 - GeoIP 不是 mihomo `nameserver-policy` 的合法 key；按 GeoIP/GeoSite 区分 DNS 使用 `fallback-filter`（`geoip`/`geosite`）与 `fallback` 组。
+- `fallback-filter` 仅在选中 `fallback` 组时生效：`geoip=true` 时，主 DNS 返回的 IP 不属于 `geoip-code` 地区（LAN/私有地址除外）或命中 `ipcidr` 时改用 `fallback` 组；`geosite`/`domain` 在查询前命中时只查询 `fallback` 组。`geoip=false` 时忽略 `geoip-code`，允许其值为空。
 - 域名策略按 trie 最长匹配；geosite/rule-set 策略按出现顺序。
 - `proxy-server-nameserver-policy` 只在 `proxy-server-nameserver` 非空时生效。
 - `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，属于生成段而不是 Base 字段：Profile Base 保存时若包含它们会返回 422 `BASE_MANAGED_DNS`；生成阶段遇到历史 Base 中残留的这两个字段会剥离并产生 `CFG_MANAGED_DNS_IGNORED` warning，生成的 policy 始终优先。

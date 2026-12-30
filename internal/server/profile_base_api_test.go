@@ -223,6 +223,63 @@ geox-url:
 	}
 }
 
+func TestProfileBaseAPIAllowsEmptyGeoIPCodeWhenGeoIPDisabled(t *testing.T) {
+	env := newTestServer(t)
+	env.seedBasicProfile(t, domain.OutputModeInline)
+
+	recorder := env.authRequest(t, http.MethodPatch, "/api/profiles/router/base",
+		[]byte(`{"dns":{"fallback-filter":{"geoip":false,"geoip-code":""}}}`))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("PATCH base = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var view struct {
+		Base string `json:"base"`
+		DNS  struct {
+			Effective struct {
+				FallbackFilter map[string]any `json:"fallback-filter"`
+			} `json:"effective"`
+			Overrides struct {
+				FallbackFilter map[string]any `json:"fallback-filter"`
+			} `json:"overrides"`
+		} `json:"dns"`
+	}
+	decodeJSON(t, recorder, &view)
+	if view.DNS.Effective.FallbackFilter["geoip"] != false ||
+		view.DNS.Effective.FallbackFilter["geoip-code"] != "" {
+		t.Fatalf("effective fallback-filter = %+v", view.DNS.Effective.FallbackFilter)
+	}
+	if view.DNS.Overrides.FallbackFilter["geoip-code"] != "" {
+		t.Fatalf("override fallback-filter = %+v", view.DNS.Overrides.FallbackFilter)
+	}
+	if !strings.Contains(view.Base, `geoip-code: ""`) {
+		t.Fatalf("empty geoip-code not stored in base:\n%s", view.Base)
+	}
+
+	// Enabling geoip again requires a non-empty geoip-code.
+	recorder = env.authRequest(t, http.MethodPatch, "/api/profiles/router/base",
+		[]byte(`{"dns":{"fallback-filter":{"geoip":true}}}`))
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("PATCH base = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	failure := decodeFailure(t, recorder)
+	if failure.Code != "BASE_INVALID" {
+		t.Fatalf("failure code = %q", failure.Code)
+	}
+	found := false
+	for _, detail := range failure.Details {
+		if detail.Location["field"] == "dns.fallback-filter.geoip-code" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("failure details = %+v", failure.Details)
+	}
+	// The rejected patch left the stored base unchanged.
+	if got := storedBase(t, env, "router"); !strings.Contains(got, `geoip-code: ""`) {
+		t.Fatalf("rejected patch modified base:\n%s", got)
+	}
+}
+
 func TestProfileBaseAPIManagedDNSRejected(t *testing.T) {
 	env := newTestServer(t)
 	env.seedBasicProfile(t, domain.OutputModeInline)

@@ -24,9 +24,12 @@ interface DnsAdvancedPanelProps {
 
 type IntField = 'ipv6-timeout' | 'listen-routing-mark' | 'fake-ip-ttl' | 'cache-max-size'
 
+/** 高级子页各卡片统一使用相同栅格间距与顶部对齐。 */
+const GRID_GUTTER: [number, number] = [16, 0]
+
 /**
- * 高级子页：编辑模型之外、仍存 Base 的 DNS 字段（开关注释、监听、fake-ip、
- * 缓存等）。fallback-filter 与 fallback 组在「DNS 策略」页一起编辑。
+ * 高级子页：编辑模型之外、仍存 Base 的 DNS 字段（开关注释、监听与解析、
+ * fake-ip、缓存等）。fallback-filter 与 fallback 组在「DNS 策略」页一起编辑。
  * 保存时提交全部已知高级字段；未在表单展示的未知 Base DNS 字段保持原样。
  */
 export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvancedPanelProps) {
@@ -79,7 +82,7 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
 
       <Card title="基础开关" size="small">
         <Form layout="vertical">
-          <Row gutter={[16, 0]}>
+          <Row gutter={GRID_GUTTER} align="top">
             {switchItem('enable', 'enable（启用 DNS）', '关闭后不启用 DNS 模块；模型仍要求 nameserver 角色有效')}
             {switchItem('prefer-h3', 'prefer-h3', 'DoH 并发尝试 HTTP/3')}
             {switchItem('ipv6', 'ipv6', '启用 IPv6 解析与 AAAA 查询')}
@@ -96,11 +99,14 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
         </Form>
       </Card>
 
-      <Card title="监听、解析与 fake-ip" size="small">
+      <Card title="监听与解析" size="small">
         <Form layout="vertical">
-          <Row gutter={[16, 0]}>
-            <Col xs={24} md={12}>
-              <Form.Item label="listen" extra="留空不监听；格式 host:port，例如 0.0.0.0:7874">
+          <Row gutter={GRID_GUTTER} align="top">
+            <Col xs={24} md={8}>
+              <Form.Item
+                label="listen"
+                tooltip="留空不监听；格式 host:port，例如 0.0.0.0:7874"
+              >
                 <Input
                   aria-label="listen"
                   value={advanced.listen}
@@ -112,8 +118,11 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={6}>
-              <Form.Item label="listen-routing-mark" tooltip="监听套接字的路由标记（整数，0 表示不设置）">
+            <Col xs={24} md={8}>
+              <Form.Item
+                label="listen-routing-mark"
+                tooltip="监听套接字的路由标记（整数，0 表示不设置）"
+              >
                 <InputNumber
                   aria-label="listen-routing-mark"
                   min={0}
@@ -125,7 +134,7 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={6}>
+            <Col xs={24} md={8}>
               <Form.Item label="ipv6-timeout" tooltip="AAAA 查询等待时间（毫秒）">
                 <InputNumber
                   aria-label="ipv6-timeout"
@@ -139,8 +148,18 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={8}>
-              <Form.Item label="enhanced-mode" tooltip="fake-ip 返回伪造 IP 并在连接时还原；redir-host 返回真实 IP">
+          </Row>
+        </Form>
+      </Card>
+
+      <Card title="fake-ip" size="small">
+        <Form layout="vertical">
+          <Row gutter={GRID_GUTTER} align="top">
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="enhanced-mode"
+                tooltip="fake-ip 返回伪造 IP 并在连接时还原；redir-host 返回真实 IP"
+              >
                 <Select
                   aria-label="enhanced-mode"
                   value={advanced['enhanced-mode']}
@@ -155,7 +174,7 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={8}>
+            <Col xs={24} md={12}>
               <Form.Item label="fake-ip-range" tooltip="fake-ip 地址池（IPv4 CIDR）">
                 <Input
                   aria-label="fake-ip-range"
@@ -168,7 +187,9 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={8}>
+          </Row>
+          <Row gutter={GRID_GUTTER} align="top">
+            <Col xs={24} md={12}>
               <Form.Item label="fake-ip-range6" tooltip="IPv6 fake-ip 地址池；留空不启用">
                 <Input
                   aria-label="fake-ip-range6"
@@ -182,9 +203,25 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
               </Form.Item>
             </Col>
             <Col xs={24} md={12}>
+              <Form.Item label="fake-ip-ttl" tooltip="fake-ip 应答的 TTL（秒）">
+                <InputNumber
+                  aria-label="fake-ip-ttl"
+                  min={0}
+                  suffix="秒"
+                  value={intValue(advanced['fake-ip-ttl'])}
+                  disabled={disabled}
+                  onChange={(value) => {
+                    updateInt('fake-ip-ttl', value)
+                  }}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={GRID_GUTTER} align="top">
+            <Col xs={24} md={12}>
               <Form.Item
                 label="fake-ip-filter"
-                extra="每项回车添加；mode=rule 时可直接写规则表达式（可含逗号）。"
+                tooltip="每项回车添加；mode=rule 时可直接写规则表达式（可含逗号）。"
               >
                 <Select
                   aria-label="fake-ip-filter"
@@ -198,8 +235,11 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={6}>
-              <Form.Item label="fake-ip-filter-mode" tooltip="blacklist：列表内不返回 fake-ip；whitelist：仅列表内返回；rule：列表按规则表达式解释">
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="fake-ip-filter-mode"
+                tooltip="blacklist：列表内不返回 fake-ip；whitelist：仅列表内返回；rule：列表按规则表达式解释"
+              >
                 <Select
                   aria-label="fake-ip-filter-mode"
                   value={advanced['fake-ip-filter-mode']}
@@ -215,28 +255,14 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={6}>
-              <Form.Item label="fake-ip-ttl" tooltip="fake-ip 应答的 TTL（秒）">
-                <InputNumber
-                  aria-label="fake-ip-ttl"
-                  min={0}
-                  suffix="秒"
-                  value={intValue(advanced['fake-ip-ttl'])}
-                  disabled={disabled}
-                  onChange={(value) => {
-                    updateInt('fake-ip-ttl', value)
-                  }}
-                />
-              </Form.Item>
-            </Col>
           </Row>
         </Form>
       </Card>
 
       <Card title="缓存" size="small">
         <Form layout="vertical">
-          <Row gutter={[16, 0]}>
-            <Col xs={24} md={8}>
+          <Row gutter={GRID_GUTTER} align="top">
+            <Col xs={24} md={12}>
               <Form.Item label="cache-algorithm" tooltip="空表示使用默认算法；可选 lru 或 arc">
                 <Select
                   aria-label="cache-algorithm"
@@ -253,7 +279,7 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
                 />
               </Form.Item>
             </Col>
-            <Col xs={24} md={8}>
+            <Col xs={24} md={12}>
               <Form.Item label="cache-max-size" tooltip="DNS 缓存最大条目数">
                 <InputNumber
                   aria-label="cache-max-size"

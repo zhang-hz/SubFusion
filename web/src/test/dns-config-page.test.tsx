@@ -142,6 +142,31 @@ async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole('tab', { name }))
 }
 
+/** 按卡片标题定位 AntD Card，避免与页面其他同名文案冲突。 */
+function cardByTitle(container: HTMLElement, title: string): HTMLElement {
+  const heading = Array.from(container.querySelectorAll<HTMLElement>('.ant-card-head-title')).find(
+    (node) => (node.textContent ?? '').trim() === title,
+  )
+  const card = heading?.closest<HTMLElement>('.ant-card')
+  if (!card) {
+    throw new Error(`未找到卡片：${title}`)
+  }
+  return card
+}
+
+/** 只取卡片里由 Row/Col 构成的字段栅格，排除 Form.Item 内部布局行。 */
+function gridRows(card: HTMLElement): HTMLElement[] {
+  return Array.from(card.querySelectorAll<HTMLElement>('.ant-row')).filter((row) =>
+    Array.from(row.children).some((child) => child.classList.contains('ant-col-xs-24')),
+  )
+}
+
+function rowColumns(row: HTMLElement): HTMLElement[] {
+  return Array.from(row.children).filter(
+    (child): child is HTMLElement => child instanceof HTMLElement,
+  )
+}
+
 /** 打开 AntD Select 并点击可见下拉项；忽略已关闭下拉残留的隐藏 DOM。 */
 async function chooseOption(
   user: ReturnType<typeof userEvent.setup>,
@@ -211,7 +236,7 @@ describe('顶层 DNS 配置页：结构与四个子页', () => {
     expect(within(activePane()).getByText('规则目标 × 2')).toBeInTheDocument()
     expect(within(activePane()).getByText('未引用')).toBeInTheDocument()
 
-    // DNS 策略：角色必填/可空语义、规则编译结果与 fallback-filter 栅格。
+    // DNS 策略：角色必填/可空语义、规则编译结果与 fallback-filter 语义化 2×2 栅格。
     await openTab(user, 'DNS 策略')
     expect(
       within(activePane()).queryByText('GeoIP 不是 mihomo nameserver-policy 的合法 key'),
@@ -219,56 +244,103 @@ describe('顶层 DNS 配置页：结构与四个子页', () => {
     expect(within(activePane()).getAllByText('不设置（省略该字段）').length).toBeGreaterThan(0)
     expect(within(activePane()).getAllByText('example.test').length).toBeGreaterThan(0)
     expect(within(activePane()).getByText('geosite:cn')).toBeInTheDocument()
+    const fallbackCard = cardByTitle(activePane(), 'fallback-filter（GeoIP / GeoSite 分流）')
     expect(
-      within(activePane()).getByText('fallback-filter（GeoIP / GeoSite 分流）'),
+      within(fallbackCard).getByText(
+        '仅在选中 fallback 组时生效：解析结果 IP 不属于 geoip-code 地区或命中 IP 段时改用 fallback 组；域名 / GeoSite 命中时只查 fallback 组。',
+      ),
     ).toBeInTheDocument()
-    // fallback-filter 栅格：第一行 geoip(4)+geoip-code(8)+geosite(12)，第二行 ipcidr/domain 各 12。
-    const fallbackCard = within(activePane())
-      .getByText('fallback-filter（GeoIP / GeoSite 分流）')
-      .closest<HTMLElement>('.ant-card')
-    if (!fallbackCard) {
-      throw new Error('未找到 fallback-filter 卡片')
-    }
-    // Form.Item 内部也用 .ant-row/.ant-col 排 label 与控件；只取本卡片的两行栅格。
-    const fallbackRows = Array.from(
-      fallbackCard.querySelectorAll<HTMLElement>('.ant-row'),
-    ).filter((row) =>
-      Array.from(row.children).some((child) => child.classList.contains('ant-col-xs-24')),
-    )
+    expect(fallbackCard.querySelector('.ant-alert')).toBeNull()
+    // 2×2 栅格：GeoIP 结果判断 + IP 段命中；GeoSite 命中 + 域名命中，四项均 12/12。
+    const fallbackRows = gridRows(fallbackCard)
     expect(fallbackRows).toHaveLength(2)
-    const firstRowCols = Array.from(fallbackRows[0]?.children ?? []) as HTMLElement[]
-    const secondRowCols = Array.from(fallbackRows[1]?.children ?? []) as HTMLElement[]
-    expect(firstRowCols).toHaveLength(3)
-    expect(secondRowCols).toHaveLength(2)
-    expect(firstRowCols[0]).toHaveClass('ant-col-md-4')
-    expect(firstRowCols[1]).toHaveClass('ant-col-md-8')
-    expect(firstRowCols[2]).toHaveClass('ant-col-md-12')
-    expect(secondRowCols[0]).toHaveClass('ant-col-md-12')
-    expect(secondRowCols[1]).toHaveClass('ant-col-md-12')
-    // 窄屏每项独占整行，纵向堆叠。
-    for (const col of [...firstRowCols, ...secondRowCols]) {
-      expect(col).toHaveClass('ant-col-xs-24')
+    for (const row of fallbackRows) {
+      expect(row).toHaveClass('ant-row-top')
+      const cols = rowColumns(row)
+      expect(cols).toHaveLength(2)
+      for (const col of cols) {
+        expect(col).toHaveClass('ant-col-xs-24')
+        expect(col).toHaveClass('ant-col-md-12')
+      }
     }
     const geoipControl = within(fallbackCard).getByRole('switch', {
       name: 'fallback-filter geoip',
     })
     const geoipCodeControl = within(fallbackCard).getByLabelText('fallback-filter geoip-code')
+    const ipcidrControl = within(fallbackCard).getByLabelText('fallback-filter ipcidr')
     const geositeControl = within(fallbackCard).getByLabelText('fallback-filter geosite')
-    expect(
-      geoipControl.compareDocumentPosition(geoipCodeControl) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(
-      geoipCodeControl.compareDocumentPosition(geositeControl) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+    const domainControl = within(fallbackCard).getByLabelText('fallback-filter domain')
+    for (const [left, right] of [
+      [geoipControl, geoipCodeControl],
+      [geoipCodeControl, ipcidrControl],
+      [ipcidrControl, geositeControl],
+      [geositeControl, domainControl],
+    ] as const) {
+      expect(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    // GeoIP 组合控件：Switch + “不在 [geoip-code] 地区时改用 fallback”。
+    expect(within(fallbackCard).getByText('GeoIP 结果判断')).toBeInTheDocument()
+    expect(within(fallbackCard).getByText('IP 段命中（改用 fallback）')).toBeInTheDocument()
+    expect(within(fallbackCard).getByText('GeoSite 命中（只查 fallback）')).toBeInTheDocument()
+    expect(within(fallbackCard).getByText('域名命中（只查 fallback）')).toBeInTheDocument()
+    expect(within(fallbackCard).getByText('不在')).toBeInTheDocument()
+    expect(within(fallbackCard).getByText('地区时改用 fallback')).toBeInTheDocument()
 
-    // 高级：完整高级字段；固定说明提示已移除。
+    // 高级：三张卡片与统一栅格；长提示迁入 tooltip，固定说明提示已移除。
     await openTab(user, '高级')
+    expect(within(activePane()).queryByText('监听、解析与 fake-ip')).not.toBeInTheDocument()
+    const listenCard = cardByTitle(activePane(), '监听与解析')
+    const fakeIpCard = cardByTitle(activePane(), 'fake-ip')
+    const cacheCard = cardByTitle(activePane(), '缓存')
+    const listenRows = gridRows(listenCard)
+    expect(listenRows).toHaveLength(1)
+    expect(listenRows[0]).toHaveClass('ant-row-top')
+    const listenCols = rowColumns(listenRows[0]!)
+    expect(listenCols).toHaveLength(3)
+    for (const col of listenCols) {
+      expect(col).toHaveClass('ant-col-xs-24')
+      expect(col).toHaveClass('ant-col-md-8')
+    }
+    const fakeIpRows = gridRows(fakeIpCard)
+    expect(fakeIpRows).toHaveLength(3)
+    const fakeIpFieldOrder = [
+      ['enhanced-mode', 'fake-ip-range'],
+      ['fake-ip-range6', 'fake-ip-ttl'],
+      ['fake-ip-filter', 'fake-ip-filter-mode'],
+    ] as const
+    fakeIpRows.forEach((row, rowIndex) => {
+      expect(row).toHaveClass('ant-row-top')
+      const cols = rowColumns(row)
+      expect(cols).toHaveLength(2)
+      cols.forEach((col, colIndex) => {
+        expect(col).toHaveClass('ant-col-xs-24')
+        expect(col).toHaveClass('ant-col-md-12')
+        const field = fakeIpFieldOrder[rowIndex]?.[colIndex]
+        expect(field).toBeDefined()
+        expect(within(col).getByLabelText(field!)).toBeInTheDocument()
+      })
+    })
+    const cacheRows = gridRows(cacheCard)
+    expect(cacheRows).toHaveLength(1)
+    expect(cacheRows[0]).toHaveClass('ant-row-top')
+    const cacheCols = rowColumns(cacheRows[0]!)
+    expect(cacheCols).toHaveLength(2)
+    for (const col of cacheCols) {
+      expect(col).toHaveClass('ant-col-xs-24')
+      expect(col).toHaveClass('ant-col-md-12')
+    }
     expect(screen.getByLabelText('listen')).toHaveValue('')
+    expect(screen.getByLabelText('listen')).toHaveAttribute(
+      'placeholder',
+      '留空不监听，例如 0.0.0.0:7874',
+    )
     expect(screen.getByLabelText('fake-ip-range')).toHaveValue('198.18.0.1/16')
+    expect(screen.getByLabelText('fake-ip-range')).toHaveAttribute('placeholder', '198.18.0.1/16')
     expect(screen.getByLabelText('cache-max-size')).toHaveValue('4096')
     expect(screen.getByRole('switch', { name: 'enable' })).toBeChecked()
+    // 长 extra 文案已迁入 tooltip，不再占据字段下方高度。
+    expect(within(activePane()).queryByText(/留空不监听；格式 host:port/)).not.toBeInTheDocument()
+    expect(within(activePane()).queryByText(/每项回车添加/)).not.toBeInTheDocument()
     expect(screen.queryByText('fallback-filter 在「DNS 策略」页编辑')).not.toBeInTheDocument()
     expect(screen.queryByText('保存会提交全部高级字段')).not.toBeInTheDocument()
   }, LONG_TEST_TIMEOUT)
@@ -685,7 +757,7 @@ describe('DNS 策略子页', () => {
       within(activePane()).queryByText('GeoIP 不是 mihomo nameserver-policy 的合法 key'),
     ).not.toBeInTheDocument()
     expect(
-      within(activePane()).getByText(/未选择 fallback 组时该配置不生效/),
+      within(activePane()).getByText(/仅在选中 fallback 组时生效/),
     ).toBeInTheDocument()
     expect(within(activePane()).getByText(/不选则省略 dns\.fallback/)).toBeInTheDocument()
     expect(
@@ -839,6 +911,84 @@ describe('DNS 策略子页', () => {
       geosite: ['gfw'],
       ipcidr: ['240.0.0.0/4'],
       domain: ['+.example.com'],
+    })
+  }, LONG_TEST_TIMEOUT)
+
+  it('GeoIP 结果判断组合控件：关闭禁用 code、required 随开关、开启为空报错、关闭后允许空值保存', async () => {
+    const user = userEvent.setup()
+    const savedView = dnsView({
+      advanced: {
+        'fallback-filter': { geoip: false, 'geoip-code': '', geosite: [], ipcidr: [], domain: [] },
+      },
+    })
+    const { requests } = await openDnsPage(dnsView(), {
+      extra: [{ match: '/api/profiles/router/dns', method: 'PUT', body: savedView }],
+    })
+    await openTab(user, 'DNS 策略')
+    const card = cardByTitle(activePane(), 'fallback-filter（GeoIP / GeoSite 分流）')
+    const geoipSwitch = within(card).getByRole('switch', { name: 'fallback-filter geoip' })
+    const geoipCode = within(card).getByLabelText('fallback-filter geoip-code')
+    const geoipLabel = within(card).getByText('GeoIP 结果判断').closest('label')
+    if (!geoipLabel) {
+      throw new Error('未找到 GeoIP 结果判断标签')
+    }
+    expect(geoipSwitch).toBeChecked()
+    expect(geoipCode).toBeEnabled()
+    expect(geoipLabel).toHaveClass('ant-form-item-required')
+    expect(within(card).queryByText('geoip-code 不能为空（例如 CN）')).not.toBeInTheDocument()
+
+    // 开启且为空：就地显示字段错误（本地校验同步要求非空）。
+    await user.clear(geoipCode)
+    expect(await within(card).findByText('geoip-code 不能为空（例如 CN）')).toBeInTheDocument()
+    // 保存被本地校验阻断，且问题归属 DNS 策略子页（不跳到高级页）。
+    await user.click(screen.getByRole('button', { name: /保存 DNS/ }))
+    expect(await screen.findByText(/请先修复 1 个校验问题（DNS 策略）/)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'DNS 策略', selected: true })).toBeInTheDocument()
+    expect(requests.some((request) => request.method === 'PUT')).toBe(false)
+
+    // 关闭：code 禁用、required 与字段错误随开关消失，空值允许保存。
+    await user.click(geoipSwitch)
+    await waitFor(() => {
+      expect(geoipSwitch).not.toBeChecked()
+    })
+    expect(geoipCode).toBeDisabled()
+    expect(geoipLabel).not.toHaveClass('ant-form-item-required')
+    await waitFor(() => {
+      expect(within(card).queryByText('geoip-code 不能为空（例如 CN）')).not.toBeInTheDocument()
+    })
+    expect(within(card).queryByText('尚未选择 fallback 组')).not.toBeInTheDocument()
+
+    // 重新开启：空值再次呈现错误；关闭后错误消失（required 与错误只随开关）。
+    await user.click(geoipSwitch)
+    await waitFor(() => {
+      expect(geoipSwitch).toBeChecked()
+    })
+    expect(geoipCode).toBeEnabled()
+    expect(geoipLabel).toHaveClass('ant-form-item-required')
+    expect(await within(card).findByText('geoip-code 不能为空（例如 CN）')).toBeInTheDocument()
+    await user.click(geoipSwitch)
+    await waitFor(() => {
+      expect(geoipCode).toBeDisabled()
+    })
+    await waitFor(() => {
+      expect(within(card).queryByText('geoip-code 不能为空（例如 CN）')).not.toBeInTheDocument()
+    })
+
+    // 未选择 fallback 组也可编辑；保存提交完整 fallback-filter，geoip-code 保留空值。
+    await user.click(screen.getByRole('button', { name: /保存 DNS/ }))
+    await waitFor(() => {
+      expect(requests.some((request) => request.method === 'PUT')).toBe(true)
+    })
+    const put = requests.find((request) => request.method === 'PUT')
+    const payload = JSON.parse(put?.body ?? '{}') as {
+      advanced: { 'fallback-filter': Record<string, unknown> }
+    }
+    expect(payload.advanced['fallback-filter']).toEqual({
+      geoip: false,
+      'geoip-code': '',
+      geosite: [],
+      ipcidr: [],
+      domain: [],
     })
   }, LONG_TEST_TIMEOUT)
 })

@@ -489,6 +489,8 @@ describe('DNS 草稿转换、保存载荷与保存前校验', () => {
         expect.stringContaining('default-nameserver 组「Default」包含不能用作默认解析器的源'),
         expect.stringContaining('规则 #4'),
         expect.stringContaining('重复的 nameserver-policy key「+.example.test」'),
+        expect.stringContaining('ipcidr'),
+        expect.stringContaining('domain'),
       ]),
     )
     expect(bySection('advanced')).toEqual(
@@ -496,10 +498,30 @@ describe('DNS 草稿转换、保存载荷与保存前校验', () => {
         expect.stringContaining('ipv6-timeout'),
         expect.stringContaining('listen'),
         expect.stringContaining('fake-ip-range'),
-        expect.stringContaining('ipcidr'),
-        expect.stringContaining('domain'),
       ]),
     )
+  })
+
+  it('fallback-filter.geoip-code 仅在 geoip 开启时要求非空，关闭时允许空值并保持载荷字段', () => {
+    const draft = draftFromView(SAMPLE_VIEW)
+    draft.advanced['fallback-filter']['geoip-code'] = '  '
+    const invalidIssues = validateDnsDraft(draft)
+    expect(
+      invalidIssues.some(
+        (issue) => issue.section === 'policy' && issue.message.includes('geoip-code 不能为空'),
+      ),
+    ).toBe(true)
+
+    draft.advanced['fallback-filter'].geoip = false
+    expect(validateDnsDraft(draft).some((issue) => issue.message.includes('geoip-code'))).toBe(false)
+    const payload = buildDnsUpdate(draft)
+    expect(payload.advanced?.['fallback-filter']).toEqual({
+      geoip: false,
+      'geoip-code': '',
+      geosite: [],
+      ipcidr: [],
+      domain: [],
+    })
   })
 
   it('源/组复用与引用关系辅助函数', () => {

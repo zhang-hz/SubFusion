@@ -69,7 +69,7 @@ type ProviderFile struct {
 - `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 属于生成段，不来自 Base；Base 中出现时保存阶段返回 422 `BASE_MANAGED_DNS`，生成阶段剥离并告警 `CFG_MANAGED_DNS_IGNORED`。
 - policy key 为合法域名、`+.suffix`、`.suffix`、`geosite:`、`rule-set:`；域名可通过 trie 校验。GeoIP 不是 nameserver-policy key。
 - policy 值可解析为 DNS 服务器；服务器 scheme 允许 `udp`/`tcp`/`tls`/`http`/`https`/`quic`/`h3`/`dhcp`/`system`/`rcode`/`ts`/`et`，模型 source 另做 host/port/path/params 语法校验。
-- `fallback-filter.geosite` 为 geosite code 列表；`fallback-filter` 的 `geoip`/`geoip-code`/`ipcidr`/`domain` 类型按 mihomo 语义校验。
+- `fallback-filter.geosite` 为 geosite code 列表；`fallback-filter` 的 `geoip`/`geoip-code`/`ipcidr`/`domain` 类型按 mihomo 语义校验；`geoip-code` 仅在 `geoip=true` 时要求非空，`geoip=false` 时忽略其值并允许空字符串。
 - Profile DNS 模型在保存与生成前校验 `DNSProfile`：版本、source/group/角色/规则引用、source server 语法、group 去重、`rule_set` 对应 Base `rule-providers`、`default-nameserver` 纯 IP；失败为 `DNS_MODEL_INVALID`（`location.field=model.*`）。
 - `fallback-filter` 结构合法；`fake-ip-range` 为 IPv4 前缀；`fake-ip-range6` 为 IPv6 前缀。
 - 同一域名/后缀映射到不同解析器的冲突由 DNS 规划阶段提前失败；校验阶段复核 policy 不存在重复冲突键。

@@ -272,14 +272,19 @@ func extractFallbackFilter(filter map[string]any, defaults BaseFallbackFilter) (
 	}
 	if raw, present := filter["geoip-code"]; present {
 		value, ok := raw.(string)
-		value = strings.TrimSpace(value)
-		if !ok || value == "" {
+		if !ok {
 			diags = append(diags, baseFieldError(diagBaseDNSInvalid, "dns.fallback-filter.geoip-code",
-				"dns.fallback-filter.geoip-code must be a non-empty string"))
+				"dns.fallback-filter.geoip-code must be a string"))
 		} else {
+			value = strings.TrimSpace(value)
 			overrides.GeoIPCode = &value
 			effective.GeoIPCode = value
 		}
+	}
+	// geoip 关闭时忽略 geoip-code（含空值）；仅启用 GeoIP 判断时要求非空。
+	if effective.GeoIP && effective.GeoIPCode == "" {
+		diags = append(diags, baseFieldError(diagBaseDNSInvalid, "dns.fallback-filter.geoip-code",
+			"dns.fallback-filter.geoip-code must be a non-empty string when dns.fallback-filter.geoip is true"))
 	}
 	if raw, present := filter["geosite"]; present {
 		if value, ok := normalizedStringList(raw); !ok {

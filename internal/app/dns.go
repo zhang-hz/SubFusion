@@ -243,7 +243,8 @@ func (s *Service) UpdateProfileDNS(ctx context.Context, id string, update Profil
 	}
 	effectiveAdvanced, _, effectiveDiags := extractEffectiveAdvanced(rawDNS)
 	if effectiveDiags.HasErrors() {
-		return DNSView{}, invalid(CodeBaseInvalid, "profile base DNS configuration is invalid", effectiveDiags...)
+		return DNSView{}, invalid(CodeBaseInvalid, "profile base DNS configuration is invalid",
+			rewriteAdvancedFieldPaths(effectiveDiags)...)
 	}
 	if _, failure := assembleBaseView(profile.ID, newRaw, newDoc); failure != nil {
 		return DNSView{}, failure
@@ -280,6 +281,24 @@ func (s *Service) UpdateProfileDNS(ctx context.Context, id string, update Profil
 		}
 	}
 	return buildDNSView(updated)
+}
+
+// rewriteAdvancedFieldPaths maps effective Base field paths to the advanced
+// namespace used by PUT /api/profiles/{id}/dns diagnostics.
+func rewriteAdvancedFieldPaths(diags domain.Diagnostics) domain.Diagnostics {
+	for index := range diags {
+		field, ok := diags[index].Location["field"].(string)
+		if !ok {
+			continue
+		}
+		for _, key := range dnsAdvancedKeys {
+			if field == "dns."+key || strings.HasPrefix(field, "dns."+key+".") {
+				diags[index].Location["field"] = "advanced." + strings.TrimPrefix(field, "dns.")
+				break
+			}
+		}
+	}
+	return diags
 }
 
 // buildDNSView builds the documented DNS view from one stored profile.
@@ -657,6 +676,11 @@ func extractAdvancedFallbackFilter(raw any) (dnsFallbackFilterConfig, domain.Dia
 		}
 		applyAdvancedFallbackSubkey(&config, key, validated)
 	}
+	// geoip 关闭时忽略 geoip-code（含空值）；仅启用 GeoIP 判断时要求非空。
+	if config.GeoIP && strings.TrimSpace(config.GeoIPCode) == "" {
+		diags = append(diags, baseFieldError(diagBaseDNSInvalid, "dns.fallback-filter.geoip-code",
+			"dns.fallback-filter.geoip-code must be a non-empty string when dns.fallback-filter.geoip is true"))
+	}
 	return config, diags
 }
 
@@ -674,8 +698,8 @@ func validateAdvancedFallbackSubkey(key string, raw any) (any, string) {
 	case "geoip-code":
 		value, ok := raw.(string)
 		value = strings.TrimSpace(value)
-		if !ok || value == "" {
-			return nil, path + " must be a non-empty string"
+		if !ok {
+			return nil, path + " must be a string"
 		}
 		return value, ""
 	case "geosite":

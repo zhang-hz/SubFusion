@@ -730,6 +730,51 @@ func TestUpdateProfileBaseValidation(t *testing.T) {
 	}
 }
 
+// TestUpdateProfileBaseAllowsEmptyGeoIPCodeWhenGeoIPDisabled verifies the
+// conditional GeoIP rule on the structured Base endpoint: disabling geoip
+// allows an empty geoip-code, while the effective view preserves both values.
+func TestUpdateProfileBaseAllowsEmptyGeoIPCodeWhenGeoIPDisabled(t *testing.T) {
+	env := newTestEnv(t)
+	seedBaseProfile(t, env, "")
+	ctx := context.Background()
+	view, err := env.service.UpdateProfileBase(ctx, "router", ProfileBasePatch{
+		DNS: Nullable[BaseDNSPatch]{Set: true, Value: BaseDNSPatch{
+			FallbackFilter: Nullable[BaseFallbackFilterPatch]{Set: true, Value: BaseFallbackFilterPatch{
+				GeoIP:     Nullable[bool]{Set: true, Value: false},
+				GeoIPCode: Nullable[string]{Set: true, Value: "  "},
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("UpdateProfileBase: %v", err)
+	}
+	if view.DNS.Effective.FallbackFilter.GeoIP || view.DNS.Effective.FallbackFilter.GeoIPCode != "" {
+		t.Fatalf("effective fallback-filter = %+v", view.DNS.Effective.FallbackFilter)
+	}
+	override := view.DNS.Overrides.FallbackFilter
+	if override == nil || override.GeoIP == nil || *override.GeoIP ||
+		override.GeoIPCode == nil || *override.GeoIPCode != "" {
+		t.Fatalf("fallback-filter override = %+v", override)
+	}
+	doc, err := parseBaseDocument(view.Base)
+	if err != nil {
+		t.Fatalf("parse updated base: %v", err)
+	}
+	dns, _ := doc.mapping["dns"].(map[string]any)
+	filter, _ := dns["fallback-filter"].(map[string]any)
+	if filter["geoip"] != false || filter["geoip-code"] != "" {
+		t.Fatalf("stored fallback-filter = %#v", filter)
+	}
+	// Reading the base back through GET keeps accepting the empty code.
+	reloaded, err := env.service.ProfileBase(ctx, "router")
+	if err != nil {
+		t.Fatalf("ProfileBase: %v", err)
+	}
+	if reloaded.DNS.Effective.FallbackFilter.GeoIP || reloaded.DNS.Effective.FallbackFilter.GeoIPCode != "" {
+		t.Fatalf("reloaded fallback-filter = %+v", reloaded.DNS.Effective.FallbackFilter)
+	}
+}
+
 func TestUpdateProfileBaseAcceptsMemcLoaderAlias(t *testing.T) {
 	env := newTestEnv(t)
 	seedBaseProfile(t, env, "")

@@ -601,6 +601,22 @@ dns:
 			wantDetail: "not a valid geosite code",
 		},
 		{
+			name:       "empty advanced geoip-code with geoip enabled",
+			model:      validModel,
+			advanced:   `{"fallback-filter":{"geoip":true,"geoip-code":"  "}}`,
+			wantCode:   CodeBaseInvalid,
+			wantField:  "advanced.fallback-filter.geoip-code",
+			wantDetail: "non-empty",
+		},
+		{
+			name:       "empty advanced geoip-code with default geoip",
+			model:      validModel,
+			advanced:   `{"fallback-filter":{"geoip-code":""}}`,
+			wantCode:   CodeBaseInvalid,
+			wantField:  "advanced.fallback-filter.geoip-code",
+			wantDetail: "non-empty",
+		},
+		{
 			name:       "invalid advanced fake-ip-range6",
 			model:      validModel,
 			advanced:   `{"fake-ip-range6":"198.18.0.1/16"}`,
@@ -692,6 +708,42 @@ dns:
 				t.Fatalf("failed update changed storage: base=%q model=%q", rawBase, modelJSON)
 			}
 		})
+	}
+}
+
+// TestUpdateProfileDNSAllowsEmptyGeoIPCodeWhenGeoIPDisabled verifies the
+// conditional GeoIP rule: geoip-code is only required while geoip is enabled;
+// disabling geoip ignores an empty geoip-code and keeps it in the Base.
+func TestUpdateProfileDNSAllowsEmptyGeoIPCodeWhenGeoIPDisabled(t *testing.T) {
+	env := newTestEnv(t)
+	base := `rule-providers:
+  my-set:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://example.test/my-set.yaml
+    path: ./my-set.yaml
+`
+	seedBaseProfile(t, env, base)
+	advanced := `{"fallback-filter":{"geoip":false,"geoip-code":"  ","geosite":["gfw"],"ipcidr":[],"domain":[]}}`
+	view := mustUpdateProfileDNS(t, env, dnsTestModel(), advanced)
+
+	filter, ok := view.Advanced["fallback-filter"].(map[string]any)
+	if !ok || filter["geoip"] != false || filter["geoip-code"] != "" {
+		t.Fatalf("advanced fallback-filter = %#v", view.Advanced["fallback-filter"])
+	}
+	rawBase, modelJSON := storedProfileDNS(t, env, "router")
+	if modelJSON == "" {
+		t.Fatalf("DNS model was not stored")
+	}
+	doc, err := parseBaseDocument(rawBase)
+	if err != nil {
+		t.Fatalf("parse saved base: %v", err)
+	}
+	dns, _ := doc.mapping["dns"].(map[string]any)
+	storedFilter, _ := dns["fallback-filter"].(map[string]any)
+	if storedFilter["geoip"] != false || storedFilter["geoip-code"] != "" {
+		t.Fatalf("stored fallback-filter = %#v", storedFilter)
 	}
 }
 
