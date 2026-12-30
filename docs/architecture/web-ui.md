@@ -157,8 +157,8 @@ Layout
 
 - **Sources**：`Table rowSelection` 选择源；上移/下移调整顺序。顺序决定节点顺序、DNS policy 顺序与 `!!GROUPID`。源参数不在 profile 覆盖。
 - **Routing**：`Select` 选择 routing；展示组/规则集/规则计数；跳转编辑。
-- **Base**：子 `Tabs` GeoIP / Raw；同一编辑器在顶层 GeoIP 配置页复用，默认打开 GeoIP 子 Tab。DNS 不在此编辑：顶部 `Alert` 说明 DNS 由 DNS 配置页管理并提供“前往 DNS 配置”入口。顶部 `Alert` 明确 `proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，DNS 配置页与 Raw 都不提供编辑，Raw 写入会返回 422 `BASE_MANAGED_DNS`。
-  - **GeoIP**：`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval` 与 `geox-url` 四个 URL；表单展示 Base 覆盖值，placeholder 展示 mihomo 默认值/“留空使用内核默认”，`恢复内核默认` 清除全部覆盖并发送 `null`。
+- **Base**：子 `Tabs` GeoIP / Raw；同一编辑器在顶层 GeoIP 配置页复用，默认打开 GeoIP 子 Tab。DNS 不在此编辑：`nameserver` / `fallback` / `default-nameserver` / `direct-nameserver` / `nameserver-policy` 由当前 Profile 的 DNS 模型编译生成，高级 DNS 字段在 DNS 配置页的「高级」子页编辑；顶层 GeoIP 配置页顶部提供“DNS 配置”按钮直达 `/dns`。`proxy-server-nameserver` 与 `proxy-server-nameserver-policy` 由系统按源自动生成，DNS 配置页与 Raw 都不提供编辑，Raw 写入返回 422 `BASE_MANAGED_DNS`。Base 不展示固定的 DNS 归属、管理入口或受管 DNS `Alert`。
+  - **GeoIP**：`geodata-mode`、`geodata-loader`、`geo-auto-update`、`geo-update-interval` 与 `geox-url` 四个 URL；表单展示 Base 覆盖值，placeholder 展示 mihomo 默认值，留空保存会删除 Base 覆盖并回退到内核默认，`恢复内核默认` 清除全部覆盖并发送 `null`。
   - **Raw**：完整 YAML CodeMirror，保留其他段与未知字段；保存含受管 DNS 的 Raw 展示后端 422 `BASE_MANAGED_DNS`，Profile 已启用 DNS 模型时写入 `nameserver` / `fallback` / `default-nameserver` / `direct-nameserver` / `nameserver-policy` 展示 422 `BASE_DNS_MODEL_MANAGED`，均不静默丢弃文本。Raw 有未保存修改时 GeoIP 子页只读（可放弃 Raw 修改）；GeoIP 有未保存修改时 Raw 只读且顶部保存被阻断，避免互相覆盖。GeoIP 保存成功后同步草稿 `base` 与 Raw 页；Raw 保存成功后重新拉取 Base 视图。
   - 结构化 GeoIP 保存通过 `PATCH /api/profiles/:id/base` 独立提交；Raw 与其他 Profile 字段由顶部保存（`PATCH /api/profiles/:id`）提交。顶部保存同样受后端模型约束：Base 写入模型-owned 字段返回 422 `BASE_DNS_MODEL_MANAGED`。
 - **Output**：inline/providers、provider interval/health-check。
@@ -172,26 +172,26 @@ Layout
 
 ## 顶层 DNS / GeoIP 配置页
 
-顶层入口“DNS 配置”（`/dns`）与“GeoIP 配置”（`/geoip`）位于 Profiles 与订阅之间，导航、面包屑与页面标题使用同一文案。两者都以顶部 Profile Select 当前选中的 Profile 为对象；卡片头部展示“当前 Profile：<名称>”，归属 `Alert` 说明配置归属于当前 Profile。
+顶层入口“DNS 配置”（`/dns`）与“GeoIP 配置”（`/geoip`）位于 Profiles 与订阅之间，导航、面包屑与页面标题使用同一文案。两者都以顶部 Profile Select 当前选中的 Profile 为对象；卡片头部展示“当前 Profile：<名称>”，不展示固定的页面级归属、受管 DNS 或保存刷新 `Alert`。保留的 info/warning `Alert` 均带 AntD 关闭按钮，关闭后本页/本弹窗内不再显示；校验错误汇总 `DnsIssuesAlert`、字段错误与 API `ErrorAlert` 保持不可关闭。
 
-无 Profile、未选择 Profile 或选中的 Profile 已不存在时，`CurrentProfileGate` 展示 `Empty` 与“去 Profiles”按钮，不挂载编辑器、不请求该 Profile 的配置。桌面端提供返回 Profiles、返回 Profile 编辑与打开预览入口；切换 Profile 时按新 Profile 重新加载并重建草稿，存在未保存修改或保存进行中时先弹确认，取消则保持当前 Profile。离开页面由 `useUnsavedGuard` 拦截确认。窄屏隐藏编辑器并展示 `Alert`，不请求配置，仅保留归属与跳转入口。
+无 Profile、未选择 Profile 或选中的 Profile 已不存在时，`CurrentProfileGate` 展示 `Empty` 与“去 Profiles”按钮，不挂载编辑器、不请求该 Profile 的配置。桌面端提供返回 Profiles、返回 Profile 编辑与打开预览入口，GeoIP 页另提供“DNS 配置”按钮；切换 Profile 时按新 Profile 重新加载并重建草稿，存在未保存修改或保存进行中时先弹确认，取消则保持当前 Profile。离开页面由 `useUnsavedGuard` 拦截确认。窄屏隐藏编辑器并展示可关闭的 `Alert`，不请求配置，仅保留跳转入口。
 
 ### DNS 配置页
 
-`/dns` 是当前 Profile 的 DNS 模型编辑器，唯一数据源为 `GET/PUT /api/profiles/{id}/dns`；模型接管 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`，其余高级 DNS 字段仍存 Base。页面顶部固定展示：归属说明、`proxy-server-nameserver` / `proxy-server-nameserver-policy` 由系统按源自动生成且不可编辑（Raw 写入返回 422 `BASE_MANAGED_DNS`）、保存不会自动刷新当前已发布配置（需预览页“刷新发布”或订阅触发重新生成）；`source=legacy`/`derived=true` 时额外显示“当前由 Base DNS 派生；保存后切换到 DNS 模型”提示、`来源：Base DNS 派生` 标记与后端 `warnings`；模型模式显示 `来源：DNS 模型`。
+`/dns` 是当前 Profile 的 DNS 模型编辑器，唯一数据源为 `GET/PUT /api/profiles/{id}/dns`；模型接管 `nameserver`、`fallback`、`default-nameserver`、`direct-nameserver`、`nameserver-policy`，其余高级 DNS 字段仍存 Base。页面不展示固定的归属、`proxy-server-nameserver` 自动生成或保存刷新 `Alert`；保存成功消息注明“当前配置未自动刷新”，需预览页“刷新发布”或订阅触发重新生成。`source=legacy`/`derived=true` 时仅显示 `来源：Base DNS 派生` 标记与后端真实 `warnings`（`服务端提示` 可关闭；无独立的派生 `Alert`，后端不再发出 `DNS_MODEL_DERIVED`）；模型模式显示 `来源：DNS 模型`。
 
 四个子页共享同一份页面草稿（源 / 分组 / 策略 / 高级）与顶部唯一的“保存 DNS”按钮：
 
 - **DNS 源**：`Table` 展示名称（含源 ID）、协议、地址、参数摘要、引用分组与操作；添加/编辑用居中 `Modal`。编辑器从 mihomo server 字符串解析出受支持协议（`https`/`http`/`tls`/`quic`/`udp`/`tcp`/纯 IP/`system`/`dhcp`/`rcode`/`ts`/`et`）、主机/IP、端口、DoH 路径与常用参数（`h3`、`skip-cert-verify`、`name-cert-verify`、`ecs`、`proxy`）；`proxy` 按 mihomo 语义写作裸片段（`#组名`/`#en0`/`#RULES`），其余参数写作 `key=value`。片段中的未知参数、裸片段与当前协议未展示的参数按原顺序保留，界面列出“已保留的片段”；未知协议、带用户名/密码或无法表示的 URL 形态回退到“原始 server 字符串”模式，保存前用与后端一致的语法校验。预览区实时展示最终 server 字符串；源 ID 自动生成（`sN`）且不可修改，源名称必须唯一。被分组引用的源不能直接删除，删除入口提示引用分组。
 - **DNS 分组**：`Table` 展示名称、成员数、有序成员标签、策略角色/规则引用与操作；添加/编辑 `Modal` 提供名称、有序成员表与“添加源到分组”`Select`，成员用上移/下移/移除调整（禁止拖拽）；成员不能为空或重复。被策略角色或规则引用的分组不能删除并提示引用位置；分组 ID 自动生成（`gN`），名称唯一。
-- **DNS 策略**：角色组 `Select` 将分组分配给 `nameserver`（必填）、`fallback`、`default-nameserver`、`direct-nameserver`（可空，不选即编译省略对应字段）；`default-nameserver` 组内包含非纯 IP/`system` 源时即时提示并阻断保存。规则 `Table` 展示顺序、`domain`/`suffix_plus`/`suffix_dot`/`geosite`/`rule_set`、规则值、编译后的 policy key、目标组与上移/下移/删除；同一 `Modal` 完成新增/编辑，`rule_set` 需对应 Base `rule-providers`（由后端校验）。规则值、目标组与重复 key 在编辑器和页面中前端预检；GeoIP 不是 mihomo `nameserver-policy` 的合法 key，页面与规则编辑器均明确说明，并引导到 `fallback 组 + fallback-filter`（`geoip`/`geoip-code`/`geosite`/`ipcidr`/`domain`）或 `geosite` 规则。`fallback-filter` 在本页与 `fallback` 组一起编辑，选择 fallback 组后才生效。
-- **高级**：编辑其余高级 DNS 字段：`enable`、`prefer-h3`、`ipv6`、`ipv6-timeout`、`use-hosts`、`use-system-hosts`、`respect-rules`、`fallback-lazy-query`、`listen`、`listen-routing-mark`、`enhanced-mode`、`fake-ip-range`、`fake-ip-range6`、`fake-ip-filter`、`fake-ip-filter-mode`、`fake-ip-ttl`、`cache-algorithm`、`cache-max-size`、`direct-nameserver-follow-policy`。`fallback-filter` 不在本页重复编辑；Base 中保留的未知 DNS 字段只读展示且保存时不发送、不删除。
+- **DNS 策略**：角色组 `Select` 将分组分配给 `nameserver`（必填）、`fallback`、`default-nameserver`、`direct-nameserver`（可空，不选即编译省略对应字段）；`default-nameserver` 组内包含非纯 IP/`system` 源时由校验错误汇总提示并阻断保存。规则 `Table` 展示顺序、`domain`/`suffix_plus`/`suffix_dot`/`geosite`/`rule_set`、规则值、编译后的 policy key、目标组与上移/下移/删除；同一 `Modal` 完成新增/编辑，`rule_set` 需对应 Base `rule-providers`（由后端校验）。规则值、目标组与重复 key 在编辑器和页面中前端预检；GeoIP 不是 mihomo `nameserver-policy` 的合法 key：规则表以 `geoip 不合法` 标记，规则编辑器保留可关闭的上下文警告，并引导到 `fallback 组 + fallback-filter`（`geoip`/`geoip-code`/`geosite`/`ipcidr`/`domain`）或 `geosite` 规则；策略页不再重复展示固定大提示。`fallback-filter` 在本页与 `fallback` 组一起编辑，选择 fallback 组后才生效；表单用 AntD 栅格排布：首行 `geoip`(4) + `geoip-code`(8) + `geosite`(12)，次行 `ipcidr`(12) + `domain`(12) 与首行半宽边界对齐，说明文案放入 tooltip 避免长文案造成字段错位，`geoip-code` 为空时就地显示字段错误，移动端 `xs=24` 纵向堆叠。未选择 fallback 组时仅由卡片说明提示，不再弹出固定 `Alert`。
+- **高级**：编辑其余高级 DNS 字段：`enable`、`prefer-h3`、`ipv6`、`ipv6-timeout`、`use-hosts`、`use-system-hosts`、`respect-rules`、`fallback-lazy-query`、`listen`、`listen-routing-mark`、`enhanced-mode`、`fake-ip-range`、`fake-ip-range6`、`fake-ip-filter`、`fake-ip-filter-mode`、`fake-ip-ttl`、`cache-algorithm`、`cache-max-size`、`direct-nameserver-follow-policy`。`fallback-filter` 不在本页重复编辑，也不展示 fallback-filter 位置或保存字段范围等固定 info 提示；Base 中保留的未知 DNS 字段只读展示（可关闭警告），保存时不发送、不删除。
 
 保存提交完整 `{model, advanced}`（全部 20 个已知高级字段）到 `PUT /api/profiles/{id}/dns`：保存前先做本地模型/高级字段校验，失败时切到首个问题子页并提示；保存中禁用保存与编辑入口；失败保留草稿并展示后端真实错误与诊断（`DNS_MODEL_INVALID`、`BASE_INVALID`、`BASE_MANAGED_DNS` 等），按 `details[].location.field` 自动切到对应子页。成功后以响应重建草稿与基线、`source` 切为 `model`，更新 DNS 视图缓存并丢弃旧 Profile/Base 缓存，使 Profile 编辑器与 Raw 立即读到移除模型-owned 字段后的新 Base。保存不自动刷新当前已发布配置。
 
 ### GeoIP 配置页
 
-`/geoip` 复用 `ProfileBaseEditor`（GeoIP / Raw，默认 GeoIP 子 Tab），编辑当前 Profile Base 中的 GeoIP/GeoSite 字段；`保存 GeoIP` 通过 `PATCH /api/profiles/:id/base` 只提交发生变化的覆盖字段，回退默认时发送 `null`。Raw 是完整 Base 覆盖，由页面“保存 Raw”通过 `PATCH /api/profiles/:id` 提交，失败（含 422）展示真实错误并保留文本。DNS 不在此页编辑，`Alert` 指向 DNS 配置页。
+`/geoip` 复用 `ProfileBaseEditor`（GeoIP / Raw，默认 GeoIP 子 Tab），编辑当前 Profile Base 中的 GeoIP/GeoSite 字段；`保存 GeoIP` 通过 `PATCH /api/profiles/:id/base` 只提交发生变化的覆盖字段，回退默认时发送 `null`。Raw 是完整 Base 覆盖，由页面“保存 Raw”通过 `PATCH /api/profiles/:id` 提交，失败（含 422）展示真实错误并保留文本。DNS 不在此页编辑，页面顶部操作区提供“DNS 配置”按钮跳转 `/dns`；不展示归属、DNS 管理说明或受管 DNS 固定提示。
 
 ## 预览页
 
@@ -286,7 +286,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 ## 移动端
 
 - `Grid.useBreakpoint` 判断窄屏。
-- 窄屏隐藏路由、Base、顶层 DNS / GeoIP 配置页、导入向导、预览编辑等复杂编辑器，展示 `Alert` 或只读 `Descriptions`/`Table`；顶层配置页不请求 `base`/`dns` 配置，仅保留当前 Profile 归属与跳转入口。
+- 窄屏隐藏路由、Base、顶层 DNS / GeoIP 配置页、导入向导、预览编辑等复杂编辑器，展示 `Alert` 或只读 `Descriptions`/`Table`；顶层配置页不请求 `base`/`dns` 配置，仅保留跳转入口，隐藏编辑器提示可关闭。
 - 路由同步弹窗在窄屏保留居中 `Modal`、来源入口与 URL 层的完整安全展示 URL、层数量、脱敏说明、差异摘要、遍历节点总数和手工修改/不自动刷新警告，隐藏完整 diff 表、导入树明细与逐类统计。
 - 保留订阅 URL 复制、二维码、刷新、启停等轻操作。
 - 不写自研响应式 CSS；只用 AntD 断点与组件属性。
@@ -300,7 +300,7 @@ API 类型由 OpenAPI 生成；前端不手写重复 DTO。
 
 ## 测试
 
-- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、路由 INI 同步（可用性/加载/diff/无变化遍历文案/来源完整展示路径（入口 + URL 层）与层数量/账号与查询参数不泄漏/不渲染假链接/不可刷新 URL 来源仍展示路径与原因/导入树统计与可展开层级/镜像缓存提示/确认替换/错误/窄屏隐藏完整 diff 与树明细/列表入口）、来源展示脱敏与导入树统计/镜像判定工具函数、订阅复制、配置验证页成功/失败/未运行/provider 模式、Profile Base 的 GeoIP 保存、Raw 同步、`BASE_MANAGED_DNS`/`BASE_DNS_MODEL_MANAGED` 422 展示、Raw 与结构化只读互锁、DNS 源/分组/策略/高级四子页（协议构建与 raw 兜底、未知参数保留、成员/规则上移下移、角色与 default-nameserver 校验、GeoIP 语义提示、重复 key、保存完整 `{model, advanced}`、422 诊断与子页定位、旧 Base 派生提示与切换模型、Profile 切换与未保存守卫、保存中禁用、Raw/Profile 缓存同步）、GeoIP 顶层页（默认子 Tab、保存与恢复内核默认、Raw 422、切换 Profile 与未保存守卫）、无 Profile 空态、入口导航、移动端隐藏编辑器。
-- Playwright 冒烟（`web/e2e/profile-base.spec.ts`、`web/e2e/profile-base-pages.spec.ts`）在真实 Chromium 中覆盖 Profile Base 的 GeoIP 保存、CodeMirror Raw 同步、受管 DNS 与模型-owned DNS 422；顶层 DNS 页的侧栏入口、四子页、源/分组/策略新增与保存、旧 Base 派生提示与 422 诊断；GeoIP 页保存与 Raw 422、切换 Profile 确认、无 Profile 空态与窄屏隐藏；Base API、真实生成与 `mihomo -t` 链路由 Go 集成测试与本地真实 server 验证覆盖。
+- Vitest + Testing Library 覆盖：导入向导、组编辑器、规则集 pending diff、路由 INI 同步（可用性/加载/diff/无变化遍历文案/来源完整展示路径（入口 + URL 层）与层数量/账号与查询参数不泄漏/不渲染假链接/不可刷新 URL 来源仍展示路径与原因/导入树统计与可展开层级/镜像缓存提示/确认替换/错误/窄屏隐藏完整 diff 与树明细/列表入口）、来源展示脱敏与导入树统计/镜像判定工具函数、订阅复制、配置验证页成功/失败/未运行/provider 模式、Profile Base 的 GeoIP 保存、Raw 同步、`BASE_MANAGED_DNS`/`BASE_DNS_MODEL_MANAGED` 422 展示、Raw 与结构化只读互锁、被删固定提示不再出现、保留 info/warning 的关闭按钮与关闭行为（含错误仍展示）、DNS 源/分组/策略/高级四子页（协议构建与 raw 兜底、未知参数保留、成员/规则上移下移、角色与 default-nameserver 校验、GeoIP 非法 key 规则编辑器上下文警告与关闭、重复 key、保存完整 `{model, advanced}`、422 诊断与子页定位、旧 Base 派生来源标记与切换模型、fallback-filter 栅格与字段顺序、Profile 切换与未保存守卫、保存中禁用、Raw/Profile 缓存同步）、GeoIP 顶层页（默认子 Tab、顶部 DNS 配置入口、保存与恢复内核默认、Raw 422、切换 Profile 与未保存守卫）、无 Profile 空态、入口导航、移动端隐藏编辑器与可关闭提示。
+- Playwright 冒烟（`web/e2e/profile-base.spec.ts`、`web/e2e/profile-base-pages.spec.ts`）在真实 Chromium 中覆盖 Profile Base 的 GeoIP 保存、CodeMirror Raw 同步、受管 DNS 与模型-owned DNS 422；顶层 DNS 页的侧栏入口、四子页、源/分组/策略新增与保存、固定提示移除、保留 warning 关闭、fallback-filter 栅格对齐与字段顺序、旧 Base 派生来源标记与 422 诊断；GeoIP 页保存与 Raw 422、顶部 DNS 配置入口、切换 Profile 确认、无 Profile 空态与窄屏隐藏；Base API、真实生成与 `mihomo -t` 链路由 Go 集成测试与本地真实 server 验证覆盖。
 - Playwright 冒烟：登录 → 加源 → 导入 INI → 建 profile → 预览 → 复制订阅。
 - 静态约束检查：无自研 CSS 文件、无内联样式、无 `Drawer`、无 ProComponents/Tailwind/拖拽库；组件导入只来自 AntD 与允许的编辑器/基础设施库。

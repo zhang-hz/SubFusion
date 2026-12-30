@@ -132,14 +132,6 @@ export function DnsRuleEditorModal({
       }
     >
       <Flex vertical gap="middle">
-        {groups.length === 0 ? (
-          <Alert
-            type="warning"
-            showIcon
-            title="尚无 DNS 分组"
-            description="请先在「DNS 分组」页创建分组并添加源，再添加策略规则。"
-          />
-        ) : null}
         <Form layout="vertical">
           <Form.Item label="匹配类型" required>
             <Select
@@ -195,8 +187,9 @@ export function DnsRuleEditorModal({
           <Alert
             type="warning"
             showIcon
+            closable
             title="GeoIP 不是 nameserver-policy 的合法 key"
-            description="mihomo 的 nameserver-policy 只支持 domain / suffix_plus / suffix_dot / geosite / rule_set。按 GeoIP 分流请在「DNS 策略」页配置 fallback 组与 fallback-filter（geoip / geoip-code / geosite / ipcidr / domain）；GeoSite 也可改用 geosite 规则。"
+            description="nameserver-policy 只支持 domain / suffix_plus / suffix_dot / geosite / rule_set；请改用 geosite 规则，或在「DNS 策略」页配置 fallback 组与 fallback-filter。"
           />
         ) : null}
         <Card size="small" title="编译后的 nameserver-policy key">

@@ -227,6 +227,7 @@ export function DnsGroupEditorModal({
           <Alert
             type="info"
             showIcon
+            closable
             title="该分组当前被策略引用"
             description={`${[
               ...references.roles.map((role) => `${role.key} 角色`),
@@ -255,6 +256,7 @@ export function DnsGroupEditorModal({
             <Alert
               type="warning"
               showIcon
+              closable
               title="还没有 DNS 源"
               description="请先在「DNS 源」页添加源，再为分组选择成员。"
             />

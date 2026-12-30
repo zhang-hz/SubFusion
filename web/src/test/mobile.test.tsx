@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { appRoutes } from '../router'
@@ -73,7 +73,7 @@ describe('窄屏隐藏复杂编辑器', () => {
     expect(requests.some((request) => request.url.endsWith('/base'))).toBe(false)
   })
 
-  it('顶层 DNS/GeoIP 页面在窄屏隐藏编辑器、保留导航与归属', async () => {
+  it('顶层 DNS/GeoIP 页面在窄屏隐藏编辑器、保留导航入口，隐藏提示可关闭', async () => {
     const user = userEvent.setup()
     const { requests } = installApiMock([
       {
@@ -100,9 +100,21 @@ describe('窄屏隐藏复杂编辑器', () => {
     renderApp(appRoutes, { route: '/dns' })
 
     expect(await screen.findByText('当前 Profile：Router')).toBeInTheDocument()
-    expect(screen.getByText('窄屏隐藏 DNS 编辑器')).toBeInTheDocument()
-    expect(screen.getByText('这些配置归属于当前 Profile')).toBeInTheDocument()
-    expect(screen.getByText(/归属 Profile：Router。/)).toBeInTheDocument()
+    const hiddenAlert = screen.getByText('窄屏隐藏 DNS 编辑器').closest<HTMLElement>('.ant-alert')
+    if (!hiddenAlert) {
+      throw new Error('未找到窄屏隐藏编辑器提示')
+    }
+    expect(screen.queryByText('这些配置归属于当前 Profile')).not.toBeInTheDocument()
+    expect(screen.queryByText(/归属 Profile：Router。/)).not.toBeInTheDocument()
+    // 窄屏提示不再是永久提示：关闭后本页内不再显示。
+    const closeButton = hiddenAlert.querySelector<HTMLElement>('.ant-alert-close-icon')
+    if (!closeButton) {
+      throw new Error('窄屏提示缺少关闭按钮')
+    }
+    await user.click(closeButton)
+    await waitFor(() => {
+      expect(hiddenAlert).toHaveAttribute('data-show', 'false')
+    })
     expect(screen.getByRole('menuitem', { name: /DNS 配置/ })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'DNS 源' })).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'DNS 分组' })).not.toBeInTheDocument()

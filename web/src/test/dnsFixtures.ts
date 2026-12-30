@@ -78,11 +78,12 @@ export function legacyDnsView(overrides: DnsViewOverrides = {}): DNSView {
     warnings: overrides.warnings ?? [
       {
         severity: 'warning',
-        code: 'DNS_MODEL_DERIVED',
+        code: 'DNS_MODEL_POLICY_KEY_SKIPPED',
         scope: 'dns',
         message:
-          'profile has no DNS model; the model is derived from legacy Base fields dns.nameserver; saving the model switches to model mode and removes these fields from Base',
-        hint: 'review the derived model and save it; after saving, edit DNS only through the model',
+          'legacy nameserver-policy key "*.wild.test" cannot be represented by the DNS model and was skipped',
+        hint:
+          'only exact domains, +.suffix, .suffix, geosite: and rule-set: keys can be represented by the DNS model; edit the derived model to replace this key',
       },
     ],
     ...overrides,

@@ -112,27 +112,46 @@ beforeEach(() => {
   useAppStore.setState({ currentProfileId: 'router' })
 })
 
+/** 取 Alert 的 AntD 关闭按钮；仅 info/warning 提示带该按钮。 */
+function alertCloseButton(alert: HTMLElement): HTMLElement {
+  const button = alert.querySelector<HTMLElement>('.ant-alert-close-icon')
+  if (!button) {
+    throw new Error('Alert 缺少关闭按钮')
+  }
+  return button
+}
+
 describe('顶层 GeoIP 配置页', () => {
-  it('侧栏入口进入 GeoIP 页面，默认 GeoIP 子 Tab 并保留 DNS 入口与 Raw', async () => {
+  it('侧栏入口进入 GeoIP 页面，默认 GeoIP 子 Tab，顶部提供 DNS 配置入口与 Raw', async () => {
+    const user = userEvent.setup()
     appMocks({
       profiles: [profileSummary('router', 'Router')],
       details: { router: profile(ROUTER_BASE, { id: 'router', name: 'Router' }) },
       bases: { router: routerView },
+      extra: [{ match: '/api/profiles/router/dns', body: dnsView() }],
     })
-    renderApp(appRoutes, { route: '/geoip' })
+    const { router } = renderApp(appRoutes, { route: '/geoip' })
 
     expect(await screen.findByRole('heading', { name: 'GeoIP 配置' })).toBeInTheDocument()
     expect(await screen.findByText('当前 Profile：Router')).toBeInTheDocument()
-    expect(screen.getByText('这些配置归属于当前 Profile')).toBeInTheDocument()
-    expect(screen.getByText(/归属 Profile：Router。/)).toBeInTheDocument()
+    // 页面级归属/管理提示已移除，进入 DNS 页的便利由顶部按钮提供。
+    expect(screen.queryByText('这些配置归属于当前 Profile')).not.toBeInTheDocument()
+    expect(screen.queryByText(/归属 Profile：Router。/)).not.toBeInTheDocument()
+    expect(screen.queryByText('DNS 由 DNS 配置页管理')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        'proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成',
+      ),
+    ).not.toBeInTheDocument()
     expect(await screen.findByRole('tab', { name: 'GeoIP', selected: true })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Raw' })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'DNS' })).not.toBeInTheDocument()
-    expect(screen.getByText('DNS 由 DNS 配置页管理')).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /GeoIP 配置/ })).toHaveClass(
       'ant-menu-item-selected',
     )
     expect(screen.getByRole('menuitem', { name: /DNS 配置/ })).toBeInTheDocument()
+    const dnsButton = screen.getByRole('button', { name: 'DNS 配置' })
+    expect(dnsButton).toBeInTheDocument()
     expect(document.querySelector('.ant-breadcrumb')).toHaveTextContent('GeoIP 配置')
     expect(await screen.findByLabelText('geox-url.geoip')).toHaveValue(ROUTER_GEOIP)
     expect(screen.getByLabelText('geox-url.geoip')).toHaveAttribute(
@@ -141,6 +160,42 @@ describe('顶层 GeoIP 配置页', () => {
     )
     expect(screen.getByRole('button', { name: /返回 Profile 编辑/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /打开预览/ })).toBeInTheDocument()
+
+    await user.click(dnsButton)
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/dns')
+    })
+    expect(await screen.findByRole('heading', { name: 'DNS 配置' })).toBeInTheDocument()
+  })
+
+  it('旧 Base 受管 DNS 字段警告可关闭', async () => {
+    const user = userEvent.setup()
+    appMocks({
+      profiles: [profileSummary('router', 'Router')],
+      details: { router: profile(ROUTER_BASE, { id: 'router', name: 'Router' }) },
+      bases: {
+        router: baseView(
+          {
+            base: ROUTER_BASE,
+            geoOverrides: { 'geox-url': { geoip: ROUTER_GEOIP } },
+            ignoredManaged: ['dns.proxy-server-nameserver'],
+          },
+          'router',
+        ),
+      },
+    })
+    renderApp(appRoutes, { route: '/geoip' })
+
+    const alert = (await screen.findByText('旧 Base 包含系统自动生成的 DNS 字段')).closest<HTMLElement>(
+      '.ant-alert',
+    )
+    if (!alert) {
+      throw new Error('未找到受管 DNS 字段警告')
+    }
+    await user.click(alertCloseButton(alert))
+    await waitFor(() => {
+      expect(alert).toHaveAttribute('data-show', 'false')
+    })
   })
 
   it('无 Profile 时显示空态与去 Profiles，且不请求 Base', async () => {

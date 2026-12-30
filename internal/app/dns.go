@@ -25,7 +25,6 @@ const (
 )
 
 const (
-	diagDNSModelDerived       domain.DiagnosticCode = "DNS_MODEL_DERIVED"
 	diagDNSModelPolicySkipped domain.DiagnosticCode = "DNS_MODEL_POLICY_KEY_SKIPPED"
 	diagDNSModelRuleSet       domain.DiagnosticCode = "DNS_MODEL_RULE_SET_MISSING"
 	diagDNSModelNoNameserver  domain.DiagnosticCode = "DNS_MODEL_NAMESERVER_EMPTY"
@@ -357,20 +356,6 @@ func buildDNSView(profile domain.Profile) (DNSView, error) {
 	view.Derived = true
 	view.Model = derived
 	view.Advanced = advanced.toMap(unknown)
-	stale := modelOwnedBaseDNSFields(doc.mapping)
-	if len(stale) > 0 {
-		paths := make([]string, 0, len(stale))
-		for _, field := range stale {
-			paths = append(paths, "dns."+field)
-		}
-		warnings = append(warnings, dnsWarning(diagDNSModelDerived,
-			"profile has no DNS model; the model is derived from legacy Base fields "+strings.Join(paths, ", ")+"; saving the model switches to model mode and removes these fields from Base",
-			"review the derived model and save it; after saving, edit DNS only through the model"))
-	} else {
-		warnings = append(warnings, dnsWarning(diagDNSModelDerived,
-			"profile has no DNS model; the model is derived from the built-in DNS defaults; saving the model persists these defaults and switches to model mode",
-			"review the derived model and save it to make it authoritative"))
-	}
 	warnings = append(warnings, deriveWarnings...)
 	view.Warnings = warnings
 	return view, nil

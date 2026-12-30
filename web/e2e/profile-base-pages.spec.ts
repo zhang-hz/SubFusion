@@ -2,8 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 /**
  * 顶层 DNS / GeoIP 配置页的真实浏览器链路（mock 管理 API）：
- * DNS 页四子页与源/分组/策略新增、完整 PUT 保存、旧 Base 派生提示与 422 诊断；
- * GeoIP 页保存、Raw 同步与受管 DNS 422；切换 Profile 确认、空态与窄屏隐藏编辑器。
+ * DNS 页四子页与源/分组/策略新增、完整 PUT 保存、固定提示移除、保留 warning 关闭、
+ * fallback-filter 栅格对齐与 422 诊断；GeoIP 页保存、Raw 同步与受管 DNS 422；
+ * 切换 Profile 确认、空态与窄屏隐藏编辑器。
  * 真实 Go 后端与生成链路由 scripts/e2e-smoke.sh 与 Go 集成测试覆盖。
  */
 const SESSION = {
@@ -182,11 +183,12 @@ function legacyView(id: string): DnsView {
     warnings: [
       {
         severity: 'warning',
-        code: 'DNS_MODEL_DERIVED',
+        code: 'DNS_MODEL_POLICY_KEY_SKIPPED',
         scope: 'dns',
         message:
-          'profile has no DNS model; the model is derived from legacy Base fields dns.nameserver; saving the model switches to model mode and removes these fields from Base',
-        hint: 'review the derived model and save it; after saving, edit DNS only through the model',
+          'legacy nameserver-policy key "*.wild.test" cannot be represented by the DNS model and was skipped',
+        hint:
+          'only exact domains, +.suffix, .suffix, geosite: and rule-set: keys can be represented by the DNS model; edit the derived model to replace this key',
       },
     ],
   })
@@ -424,12 +426,14 @@ test('DNS 顶层页：侧栏入口、源/分组/策略新增与完整保存，Ge
   await expect(page).toHaveURL(/\/dns$/)
   await expect(page.getByRole('heading', { name: 'DNS 配置' })).toBeVisible()
   await expect(page.getByText('当前 Profile：Router')).toBeVisible()
-  await expect(page.getByText('这些配置归属于当前 Profile', { exact: true })).toBeVisible()
   await expect(page.getByText('来源：DNS 模型')).toBeVisible()
+  // 固定页面提示已移除：归属、proxy-server 自动生成、保存不自动刷新与旧 Base 派生 Alert。
+  await expect(page.getByText('这些配置归属于当前 Profile', { exact: true })).toHaveCount(0)
   await expect(
     page.getByText('proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成'),
-  ).toBeVisible()
-  await expect(page.getByText('保存不会自动刷新当前已发布配置')).toBeVisible()
+  ).toHaveCount(0)
+  await expect(page.getByText('保存不会自动刷新当前已发布配置')).toHaveCount(0)
+  await expect(page.getByText('当前由 Base DNS 派生；保存后切换到 DNS 模型')).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'DNS 源', selected: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'DNS 分组' })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'DNS 策略' })).toBeVisible()
@@ -469,9 +473,72 @@ test('DNS 顶层页：侧栏入口、源/分组/策略新增与完整保存，Ge
 
   // 新增 DNS 策略规则：suffix_plus 编译预览。
   await page.getByRole('tab', { name: 'DNS 策略' }).click()
+  // 顶部 GeoIP 大提示与未选 fallback 组提示已移除；卡片说明与栅格保留。
+  await expect(page.getByText('GeoIP 不是 mihomo nameserver-policy 的合法 key')).toHaveCount(0)
+  await expect(page.getByText('尚未选择 fallback 组')).toHaveCount(0)
+  // 外层“当前 Profile”卡片也包含该文案；取最近的 fallback-filter 卡片。
+  const fallbackCard = page
+    .locator('.ant-card')
+    .filter({ has: page.getByText('fallback-filter（GeoIP / GeoSite 分流）', { exact: true }) })
+    .last()
   await expect(
-    page.getByText('GeoIP 不是 mihomo nameserver-policy 的合法 key'),
+    fallbackCard.getByText(/未选择 fallback 组时该配置不生效/),
   ).toBeVisible()
+  // Form.Item 内部也用 .ant-row/.ant-col 排 label 与控件；只取卡片的两行栅格。
+  const fallbackRows = fallbackCard.locator('.ant-row').filter({
+    has: page.locator('.ant-col-xs-24'),
+  })
+  await expect(fallbackRows).toHaveCount(2)
+  const geoipControl = fallbackCard.getByRole('switch', { name: 'fallback-filter geoip' })
+  const geoipCodeControl = fallbackCard.getByLabel('fallback-filter geoip-code')
+  const geositeControl = fallbackCard.getByLabel('fallback-filter geosite')
+  const ipcidrControl = fallbackCard.getByLabel('fallback-filter ipcidr')
+  const domainControl = fallbackCard.getByLabel('fallback-filter domain')
+  await expect(geoipControl).toBeVisible()
+  await expect(geoipCodeControl).toBeVisible()
+  await expect(geositeControl).toBeVisible()
+  await expect(ipcidrControl).toBeVisible()
+  await expect(domainControl).toBeVisible()
+  // 第一行 geoip(4)+geoip-code(8)+geosite(12)，第二行 ipcidr/domain 各 12；两行半宽边界对齐。
+  const geoipCol = fallbackRows.first().locator('.ant-col-xs-24').nth(0)
+  const geoipCodeCol = fallbackRows.first().locator('.ant-col-xs-24').nth(1)
+  const geositeCol = fallbackRows.first().locator('.ant-col-xs-24').nth(2)
+  const secondRow = fallbackRows.last()
+  const ipcidrCol = secondRow.locator('.ant-col-xs-24').nth(0)
+  const domainCol = secondRow.locator('.ant-col-xs-24').nth(1)
+  await expect(geoipCol).toHaveClass(/ant-col-md-4/)
+  await expect(geoipCodeCol).toHaveClass(/ant-col-md-8/)
+  await expect(geositeCol).toHaveClass(/ant-col-md-12/)
+  await expect(ipcidrCol).toHaveClass(/ant-col-md-12/)
+  await expect(domainCol).toHaveClass(/ant-col-md-12/)
+  const [geoipBox, codeBox, geositeBox, ipcidrBox, domainBox] = await Promise.all([
+    geoipCol.boundingBox(),
+    geoipCodeCol.boundingBox(),
+    geositeCol.boundingBox(),
+    ipcidrCol.boundingBox(),
+    domainCol.boundingBox(),
+  ])
+  for (const box of [geoipBox, codeBox, geositeBox, ipcidrBox, domainBox]) {
+    expect(box).not.toBeNull()
+  }
+  const geoipSpan = geoipBox!
+  const codeSpan = codeBox!
+  const geositeSpan = geositeBox!
+  const ipcidrSpan = ipcidrBox!
+  const domainSpan = domainBox!
+  // 两行的前半宽右边界、后半宽左边界分别对齐。
+  expect(Math.abs(codeSpan.x + codeSpan.width - (ipcidrSpan.x + ipcidrSpan.width))).toBeLessThan(2)
+  expect(Math.abs(geositeSpan.x - domainSpan.x)).toBeLessThan(2)
+  expect(Math.abs(geoipSpan.x - ipcidrSpan.x)).toBeLessThan(2)
+  // geoip 开关与 geoip-code 输入框垂直居中对齐（不符合基线错位）。
+  const [switchBox, codeInputBox] = await Promise.all([
+    geoipControl.boundingBox(),
+    geoipCodeControl.boundingBox(),
+  ])
+  const switchCenter = (switchBox?.y ?? 0) + (switchBox?.height ?? 0) / 2
+  const codeInputCenter = (codeInputBox?.y ?? 0) + (codeInputBox?.height ?? 0) / 2
+  expect(Math.abs(switchCenter - codeInputCenter)).toBeLessThan(2)
+  expect(geoipSpan.x + geoipSpan.width).toBeLessThan(geositeSpan.x)
   await page.getByRole('button', { name: /添加规则/ }).click()
   const ruleDialog = page.getByRole('dialog')
   await chooseOption(page, ruleDialog.getByLabel('匹配类型'), 'suffix_plus（子域名，+.value）')
@@ -513,6 +580,13 @@ test('DNS 顶层页：侧栏入口、源/分组/策略新增与完整保存，Ge
   await expect(page).toHaveURL(/\/geoip$/)
   await expect(page.getByRole('heading', { name: 'GeoIP 配置' })).toBeVisible()
   await expect(page.getByText('当前 Profile：Router')).toBeVisible()
+  // GeoIP 页同样不再展示固定归属/管理/受管 DNS 提示；顶部按钮保留进入 DNS 页的便利。
+  await expect(page.getByText('这些配置归属于当前 Profile', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('DNS 由 DNS 配置页管理')).toHaveCount(0)
+  await expect(
+    page.getByText('proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成'),
+  ).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'DNS 配置' })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'GeoIP', selected: true })).toBeVisible()
   await page.getByLabel('geox-url.geoip', { exact: true }).fill('https://geo.example.test/geoip.dat')
   await page.getByLabel('geo-auto-update').click()
@@ -543,7 +617,7 @@ test('DNS 顶层页：侧栏入口、源/分组/策略新增与完整保存，Ge
   await expect(baseEditor).toContainText('proxy-server-nameserver: [1.1.1.1]')
 })
 
-test('旧 Profile 派生提示、422 诊断与保存后切换到 DNS 模型', async ({ page }) => {
+test('旧 Profile 派生来源标记、warning 关闭、422 诊断与保存后切换到 DNS 模型', async ({ page }) => {
   const router = makeState('router', 'Router', 7891, legacyView('router'))
   router.dnsPutFailure = { status: 422, body: DNS_MODEL_ERROR }
   await mockApi(page, [router])
@@ -551,9 +625,15 @@ test('旧 Profile 派生提示、422 诊断与保存后切换到 DNS 模型', as
   await page.goto('/dns')
   await expect(page.getByText('当前 Profile：Router')).toBeVisible()
   await expect(page.getByText('来源：Base DNS 派生')).toBeVisible()
-  await expect(page.getByText('当前由 Base DNS 派生；保存后切换到 DNS 模型')).toBeVisible()
+  // 派生 Alert 与 DNS_MODEL_DERIVED 已移除；来源 Tag 与真实派生 warning 保留。
+  await expect(page.getByText('当前由 Base DNS 派生；保存后切换到 DNS 模型')).toHaveCount(0)
+  await expect(page.getByText(/DNS_MODEL_DERIVED/)).toHaveCount(0)
   await expect(page.getByText('服务端提示（1）')).toBeVisible()
-  await expect(page.getByText(/DNS_MODEL_DERIVED/)).toBeVisible()
+  await expect(page.getByText(/DNS_MODEL_POLICY_KEY_SKIPPED/)).toBeVisible()
+  // 服务端 warning 可关闭；关闭后本页不再显示。
+  const warningAlert = page.locator('.ant-alert').filter({ hasText: '服务端提示（1）' })
+  await warningAlert.locator('.ant-alert-close-icon').click()
+  await expect(page.getByText('服务端提示（1）')).not.toBeVisible()
 
   // 修改高级字段后保存：首次返回 422 DNS_MODEL_INVALID。
   await page.getByRole('tab', { name: '高级' }).click()
@@ -572,7 +652,7 @@ test('旧 Profile 派生提示、422 诊断与保存后切换到 DNS 模型', as
   await page.getByRole('tab', { name: '高级' }).click()
   await expect(page.getByLabel('listen', { exact: true })).toHaveValue('0.0.0.0:7874')
 
-  // 再次保存成功：切换到模型模式，旧派生提示消失。
+  // 再次保存成功：切换到模型模式，来源 Tag 改为“DNS 模型”。
   const retryPut = page.waitForRequest(
     (request) =>
       request.method() === 'PUT' && new URL(request.url()).pathname === '/api/profiles/router/dns',
@@ -585,6 +665,7 @@ test('旧 Profile 派生提示、422 诊断与保存后切换到 DNS 模型', as
   expect(payload.model).toEqual(router.dns.model)
   expect(payload.advanced.listen).toBe('0.0.0.0:7874')
   await expect(page.getByText(/DNS 已保存；Raw Base 与 Profile 已同步/)).toBeVisible()
+  await expect(page.getByText(/当前配置未自动刷新/)).toBeVisible()
   await expect(page.getByText('来源：DNS 模型')).toBeVisible()
   await expect(page.getByText('当前由 Base DNS 派生；保存后切换到 DNS 模型')).toHaveCount(0)
   await expect(page.getByText('有未保存修改', { exact: true })).toHaveCount(0)
@@ -668,7 +749,7 @@ test('无 Profile 时顶层 DNS/GeoIP 页面展示空态并可去 Profiles', asy
   await expect(page.getByRole('heading', { name: 'Profiles' })).toBeVisible()
 })
 
-test('窄屏访问顶层 DNS/GeoIP 页面隐藏编辑器、保留导航与 Profile 归属', async ({ page }) => {
+test('窄屏访问顶层 DNS/GeoIP 页面隐藏编辑器、保留导航入口与可关闭提示', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 900 })
   const router = makeState('router', 'Router', 7891)
   await mockApi(page, [router])
@@ -686,9 +767,13 @@ test('窄屏访问顶层 DNS/GeoIP 页面隐藏编辑器、保留导航与 Profi
 
   await page.goto('/dns')
   await expect(page.getByText('当前 Profile：Router')).toBeVisible()
-  await expect(page.getByText('这些配置归属于当前 Profile', { exact: true })).toBeVisible()
-  await expect(page.getByText(/归属 Profile：Router。/)).toBeVisible()
-  await expect(page.getByText('窄屏隐藏 DNS 编辑器')).toBeVisible()
+  // 归属 Alert 已移除；窄屏隐藏编辑器提示保留但可关闭。
+  await expect(page.getByText('这些配置归属于当前 Profile', { exact: true })).toHaveCount(0)
+  await expect(page.getByText(/归属 Profile：Router。/)).toHaveCount(0)
+  const mobileAlert = page.locator('.ant-alert').filter({ hasText: '窄屏隐藏 DNS 编辑器' })
+  await expect(mobileAlert).toBeVisible()
+  await mobileAlert.locator('.ant-alert-close-icon').click()
+  await expect(page.getByText('窄屏隐藏 DNS 编辑器')).not.toBeVisible()
   await expect(page.getByRole('tab', { name: 'DNS 源' })).toHaveCount(0)
   await expect(page.getByLabel('listen', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: /DNS 配置/ })).toBeVisible()

@@ -700,14 +700,7 @@ Content-Type 二选一：
     "keys": ["dns.proxy-server-nameserver", "dns.proxy-server-nameserver-policy"],
     "ignored": []
   },
-  "warnings": [
-    {
-      "severity": "warning",
-      "code": "DNS_MODEL_DERIVED",
-      "scope": "dns",
-      "message": "profile has no DNS model; the model is derived from the built-in DNS defaults; saving the model persists these defaults and switches to model mode"
-    }
-  ]
+  "warnings": []
 }
 ```
 
@@ -715,7 +708,7 @@ Content-Type 二选一：
 - 无模型时从有效 Base DNS 派生只读模型：`nameserver`/`fallback`/`default-nameserver`/`direct-nameserver` 各成角色组，`nameserver-policy` 每个 key 成规则与组；source 按 server 去重、ID 稳定（`s1`、`s2`…），角色组 ID 固定为 `nameserver`/`fallback`/`default-nameserver`/`direct-nameserver`，policy 组为 `policy-1`…。派生不写库，保存（PUT）才落库并切换到模型模式。
 - `advanced`：当前有效的高级 DNS 字段（模板/内核默认值叠加 Base 覆盖），外加 Base 中保留的未知 DNS 字段；不含模型-owned 与 proxy-server 字段。已知字段始终物化出现；未知字段按 Base 原值出现。
 - `managed`：`keys` 列出始终由 `dnsfusion` 生成的字段；`ignored` 列出旧 Base 中实际残留并被忽略的字段。
-- `warnings`：非阻断诊断；包括旧 Base 字段派生（`DNS_MODEL_DERIVED`）、模型-owned 残留（`DNS_MODEL_BASE_IGNORED`）、受管字段忽略（`DNS_MANAGED_DNS_IGNORED`）、不可表达的旧 policy key（`DNS_MODEL_POLICY_KEY_SKIPPED`）、缺失 rule-provider（`DNS_MODEL_RULE_SET_MISSING`）、旧 nameserver 为空（`DNS_MODEL_NAMESERVER_EMPTY`）、存储模型无法编译（`DNS_MODEL_COMPILE`）。
+- `warnings`：非阻断诊断；包括模型-owned 残留（`DNS_MODEL_BASE_IGNORED`）、受管字段忽略（`DNS_MANAGED_DNS_IGNORED`）、不可表达的旧 policy key（`DNS_MODEL_POLICY_KEY_SKIPPED`）、缺失 rule-provider（`DNS_MODEL_RULE_SET_MISSING`）、旧 nameserver 为空（`DNS_MODEL_NAMESERVER_EMPTY`）、存储模型无法编译（`DNS_MODEL_COMPILE`）。无模型时直接从有效 Base DNS 派生，`source=legacy`/`derived=true` 已表达该状态，不再发出派生 warning。
 - 已存 Base YAML 非法、Base 高级 DNS 非法或无模型时模型-owned Base 字段非法返回 422 `BASE_INVALID`；已存模型非法返回 422 `DNS_MODEL_INVALID`。
 - 模型存在时，模型-owned 字段以本端点的 `model` 为准；`/base` 的 `effective` 是遗留 Base 视图，不把模型值混入其中。
 

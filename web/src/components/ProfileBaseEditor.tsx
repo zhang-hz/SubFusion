@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { useNavigate } from 'react-router'
 import { Alert, Button, Flex, Popconfirm, Tabs, Typography } from 'antd'
-import { ClearOutlined, GlobalOutlined } from '@ant-design/icons'
+import { ClearOutlined } from '@ant-design/icons'
 import { useProfileBase } from '../api/profiles'
 import type { ProfileBaseView } from '../api/types'
 import { CodeEditor } from './CodeEditor'
@@ -27,7 +26,7 @@ export type BaseSubTab = 'geoip' | 'raw'
 
 /**
  * Profile Base 编辑器：GeoIP / Raw 两个子页；DNS 模型（源/分组/策略/高级）由
- * 顶层 DNS 配置页管理，这里只展示入口与模型-owned 字段约束。
+ * 顶层 DNS 配置页管理。
  * 结构化 GeoIP 与服务端 Base 状态一致；Raw 有未保存修改时禁用结构化保存，
  * 结构化表单有未保存修改时 Raw 只读，避免互相覆盖丢失。
  */
@@ -40,7 +39,6 @@ export function ProfileBaseEditor({
   initialTab = 'geoip',
   onDirtyChange,
 }: ProfileBaseEditorProps) {
-  const navigate = useNavigate()
   const baseQuery = useProfileBase(profileId)
   const [activeTab, setActiveTab] = useState<BaseSubTab>(initialTab)
   const [geoipDirty, setGeoipDirty] = useState(false)
@@ -98,33 +96,11 @@ export function ProfileBaseEditor({
 
   return (
     <Flex vertical gap="middle">
-      <Alert
-        type="info"
-        showIcon
-        icon={<GlobalOutlined />}
-        title="DNS 由 DNS 配置页管理"
-        description="nameserver、fallback、default-nameserver、direct-nameserver、nameserver-policy 由当前 Profile 的 DNS 模型（源 / 分组 / 策略）编译生成；高级 DNS 字段在 DNS 配置页的「高级」子页编辑。Base 仅保留 GeoIP 与 Raw。"
-        action={
-          <Button
-            size="small"
-            onClick={() => {
-              navigate('/dns')
-            }}
-          >
-            前往 DNS 配置
-          </Button>
-        }
-      />
-      <Alert
-        type="info"
-        showIcon
-        title="proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成"
-        description="这两个字段由 dnsfusion 按源自动生成，DNS 配置页与 Raw 都不提供编辑；Raw 也不能覆盖它们，保存包含它们的 Base 会返回 422 BASE_MANAGED_DNS。节点域名解析策略始终以系统生成结果为准。"
-      />
       {ignoredManaged.length > 0 ? (
         <Alert
           type="warning"
           showIcon
+          closable
           title="旧 Base 包含系统自动生成的 DNS 字段"
           description={`检测到 ${ignoredManaged.join('、')}。生成时会忽略这些字段；结构化保存会被 422 BASE_MANAGED_DNS 拒绝，请先在 Raw 中删除。`}
         />
@@ -159,6 +135,7 @@ export function ProfileBaseEditor({
                   <Alert
                     type="warning"
                     showIcon
+                    closable
                     title="GeoIP 有未保存修改"
                     description="Raw 暂时只读；请先在 GeoIP 子页保存，避免结构化修改与 Raw 互相覆盖。"
                   />
@@ -167,6 +144,7 @@ export function ProfileBaseEditor({
                   <Alert
                     type="warning"
                     showIcon
+                    closable
                     title="Raw 有未保存修改"
                     description="Raw 修改通过“保存 Raw”（或 Profile 编辑器顶部“保存”）写入 Profile；保存前 GeoIP 子页保持只读，避免覆盖未保存的 YAML。"
                     action={

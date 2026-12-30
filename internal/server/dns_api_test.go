@@ -153,16 +153,9 @@ func TestProfileDNSAPIGetLegacyAndPut(t *testing.T) {
 	if len(legacy.Managed.Keys) != 2 || len(legacy.Managed.Ignored) != 0 {
 		t.Fatalf("legacy managed = %+v", legacy.Managed)
 	}
-	warningFound := false
-	for _, warning := range legacy.Warnings {
-		if warning.Code == "DNS_MODEL_DERIVED" && warning.Severity == "warning" {
-			warningFound = true
-			if !strings.Contains(warning.Message, "dns.nameserver") {
-				t.Fatalf("legacy warning does not list Base fields: %+v", warning)
-			}
-		}
-	}
-	if !warningFound {
+	// The derived source is conveyed by source=legacy/derived=true; the legacy
+	// Base here has no real derivation warning.
+	if len(legacy.Warnings) != 0 {
 		t.Fatalf("legacy warnings = %+v", legacy.Warnings)
 	}
 	// GET never writes a model.

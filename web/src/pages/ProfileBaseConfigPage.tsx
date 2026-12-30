@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Alert, App as AntdApp, Button, Card, Flex, Space, Tag, Typography } from 'antd'
+import { App as AntdApp, Button, Card, Flex, Space, Tag, Typography } from 'antd'
 import { EyeOutlined, SaveOutlined } from '@ant-design/icons'
 import { useProfile, useUpdateProfile } from '../api/profiles'
 import { CurrentProfileGate, MobileProfileConfigNotice } from '../components/CurrentProfileGate'
@@ -14,17 +14,6 @@ import { profileBasePageMeta } from '../utils/profileBasePages'
 import { profileDraftToInput, profileToDraft } from '../utils/profileDraft'
 
 const GEOIP_TITLE = profileBasePageMeta.geoip.title
-
-function GeoIPOwnershipAlert({ profileName }: { profileName: string }) {
-  return (
-    <Alert
-      type="info"
-      showIcon
-      title="这些配置归属于当前 Profile"
-      description={`归属 Profile：${profileName}。GeoIP/GeoSite 配置保存在当前 Profile 的 Base 中；DNS 配置由 DNS 配置页通过 DNS 模型管理。顶部切换 Profile 会加载对应 Profile 的 Base。`}
-    />
-  )
-}
 
 interface GeoIPContentProps {
   profileId: string
@@ -77,6 +66,7 @@ function GeoIPConfigContent({ profileId, profileName }: GeoIPContentProps) {
         <Space wrap>
           <Button onClick={() => navigate('/profiles')}>返回 Profiles</Button>
           <Button onClick={() => navigate(`/profiles/${profileId}`)}>返回 Profile 编辑</Button>
+          <Button onClick={() => navigate('/dns')}>DNS 配置</Button>
           <Button
             icon={<EyeOutlined />}
             onClick={() => navigate(`/profiles/${profileId}/preview`)}
@@ -103,7 +93,6 @@ function GeoIPConfigContent({ profileId, profileName }: GeoIPContentProps) {
         }
       >
         <Flex vertical gap="middle">
-          <GeoIPOwnershipAlert profileName={profileName} />
           {profile.isError ? (
             <ErrorAlert
               error={profile.error}
@@ -147,10 +136,8 @@ export function GeoIPConfigPage() {
             title={GEOIP_TITLE}
             profileId={profileId}
             profileName={profileName}
-            ownershipTitle="这些配置归属于当前 Profile"
-            ownershipDescription={`归属 Profile：${profileName}。GeoIP/GeoSite 配置保存在当前 Profile 的 Base 中；DNS 配置由 DNS 配置页通过 DNS 模型管理。`}
             hiddenTitle="窄屏隐藏 GeoIP 编辑器"
-            hiddenDescription="GeoIP 与 Raw 属于复杂配置编辑器，请在桌面端编辑；窄屏保留当前 Profile 归属与跳转入口。"
+            hiddenDescription="GeoIP 与 Raw 属于复杂配置编辑器，请在桌面端编辑；窄屏保留跳转入口。"
           />
         ) : (
           <GeoIPConfigContent key={profileId} profileId={profileId} profileName={profileName} />

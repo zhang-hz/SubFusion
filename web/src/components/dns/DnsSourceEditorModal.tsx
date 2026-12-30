@@ -316,6 +316,7 @@ export function DnsSourceEditorModal({
                 <Alert
                   type="warning"
                   showIcon
+                  closable
                   title="无法用结构化字段表示"
                   description={`${state.rawNote}。可继续用原始 server 字符串编辑；保存前会校验语法。`}
                 />
@@ -332,17 +333,26 @@ export function DnsSourceEditorModal({
                 />
               </Form.Item>
               {state.raw.trim() ? (
-                <Alert
-                  type={rawError ? 'error' : 'info'}
-                  showIcon
-                  title={rawError ? 'server 字符串语法校验未通过' : 'server 字符串语法校验通过'}
-                  description={
-                    rawError ??
-                    (unknownRawScheme
-                      ? `未内置协议 ${unknownRawScheme}：已按 URL 形态通过语法校验；保存后由后端与 mihomo 最终校验。`
-                      : '未知参数与裸片段会原样保存；保存后由后端与 mihomo 最终校验。')
-                  }
-                />
+                rawError ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title="server 字符串语法校验未通过"
+                    description={rawError}
+                  />
+                ) : (
+                  <Alert
+                    type="info"
+                    showIcon
+                    closable
+                    title="server 字符串语法校验通过"
+                    description={
+                      unknownRawScheme
+                        ? `未内置协议 ${unknownRawScheme}：已按 URL 形态通过语法校验；保存后由后端与 mihomo 最终校验。`
+                        : '未知参数与裸片段会原样保存；保存后由后端与 mihomo 最终校验。'
+                    }
+                  />
+                )
               ) : null}
             </Flex>
           ) : (
@@ -436,6 +446,7 @@ export function DnsSourceEditorModal({
                 <Alert
                   type="info"
                   showIcon
+                  closable
                   title="system 使用系统 DNS"
                   description="无需主机、端口、路径或常用参数；片段仅在原始模式中编辑。"
                 />
@@ -445,6 +456,7 @@ export function DnsSourceEditorModal({
                 <Alert
                   type="info"
                   showIcon
+                  closable
                   title={`已保留的片段（${preservedTokens.length}）`}
                   description={
                     <Flex vertical gap="small">

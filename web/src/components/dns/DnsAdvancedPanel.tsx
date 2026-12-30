@@ -270,22 +270,11 @@ export function DnsAdvancedPanel({ draft, issues, disabled, onChange }: DnsAdvan
         </Form>
       </Card>
 
-      <Alert
-        type="info"
-        showIcon
-        title="fallback-filter 在「DNS 策略」页编辑"
-        description="fallback-filter（geoip / geoip-code / geosite / ipcidr / domain）与 fallback 组配合实现 GeoIP / GeoSite 分流；请到「DNS 策略」页配置。"
-      />
-      <Alert
-        type="info"
-        showIcon
-        title="保存会提交全部高级字段"
-        description="保存 DNS 会把上述完整高级字段写入 Base（可选字段留空即写入空值/空列表）；模型仍接管 nameserver、fallback、default-nameserver、direct-nameserver 与 nameserver-policy。"
-      />
       {draft.unknownAdvancedKeys.length > 0 ? (
         <Alert
           type="warning"
           showIcon
+          closable
           title="Base 中保留了表单未展示的未知 DNS 字段"
           description={
             <Flex vertical gap={4}>

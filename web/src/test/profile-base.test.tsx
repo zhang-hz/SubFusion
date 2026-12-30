@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,7 +29,6 @@ vi.mock('../components/CodeEditor', () => ({
 import { appRoutes } from '../router'
 import { useAppStore } from '../store/app'
 import { ProfileEditorPage } from '../pages/ProfileEditorPage'
-import { dnsView } from './dnsFixtures'
 import {
   GEOX_DEFAULTS,
   baseView,
@@ -40,19 +39,28 @@ import {
 import { installApiMock } from './apiMock'
 import { renderApp, renderRoute } from './render'
 
+/** 取 Alert 的 AntD 关闭按钮；仅 info/warning 提示带该按钮。 */
+function alertCloseButton(alert: HTMLElement): HTMLElement {
+  const button = alert.querySelector<HTMLElement>('.ant-alert-close-icon')
+  if (!button) {
+    throw new Error('Alert 缺少关闭按钮')
+  }
+  return button
+}
+
 async function openBase(user: ReturnType<typeof userEvent.setup>) {
   renderRoute(<ProfileEditorPage />, { path: '/profiles/:id', route: '/profiles/router' })
   await screen.findByRole('heading', { name: 'Router' })
   await user.click(screen.getByRole('tab', { name: 'Base' }))
-  await screen.findByText('DNS 由 DNS 配置页管理')
+  await screen.findByRole('tab', { name: 'Raw' })
 }
 
 beforeEach(() => {
   useAppStore.setState({ currentProfileId: 'router' })
 })
 
-describe('Profile Base：DNS 入口、GeoIP 与 Raw', () => {
-  it('Base 不再提供旧 DNS 表单，展示 DNS 配置页入口并可跳转 /dns', async () => {
+describe('Profile Base：GeoIP 与 Raw', () => {
+  it('Base 不再提供旧 DNS 表单与固定 DNS 提示，仅保留 GeoIP 与 Raw 子页', async () => {
     const user = userEvent.setup()
     installApiMock([
       {
@@ -62,32 +70,26 @@ describe('Profile Base：DNS 入口、GeoIP 与 Raw', () => {
       { match: '/api/profiles', body: [profileSummary('router', 'Router')] },
       { match: '/api/profiles/router', body: profile('mixed-port: 7891\n', { id: 'router', name: 'Router' }) },
       { match: '/api/profiles/router/base', body: baseView({}, 'router') },
-      { match: '/api/profiles/router/dns', body: dnsView() },
       { match: '/api/sources', body: [] },
       { match: '/api/routings', body: [] },
     ])
-    const { router } = renderApp(appRoutes, { route: '/profiles/router' })
+    renderApp(appRoutes, { route: '/profiles/router' })
     await screen.findByRole('heading', { name: 'Router' })
     await user.click(screen.getByRole('tab', { name: 'Base' }))
 
-    expect(await screen.findByText('DNS 由 DNS 配置页管理')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'GeoIP' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: 'GeoIP' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Raw' })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'DNS' })).not.toBeInTheDocument()
+    expect(screen.queryByText('DNS 由 DNS 配置页管理')).not.toBeInTheDocument()
     expect(
-      screen.getByText(
+      screen.queryByText(
         'proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成',
       ),
-    ).toBeInTheDocument()
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '前往 DNS 配置' })).not.toBeInTheDocument()
     // 旧 DNS 表单字段不再出现在 Base 中。
     expect(screen.queryByLabelText('nameserver')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('nameserver-policy 域名')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '前往 DNS 配置' }))
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/dns')
-    })
-    expect(await screen.findByRole('heading', { name: 'DNS 配置' })).toBeInTheDocument()
   })
 
   it('GeoIP 页面 placeholder 展示内核默认，保存后 Raw 同步', async () => {
@@ -237,7 +239,23 @@ geox-url:
     const geoipInput = await screen.findByLabelText('geox-url.geoip')
     await user.type(geoipInput, 'https://draft.example.test/geoip.dat')
     await user.click(screen.getByRole('tab', { name: 'Raw' }))
-    expect((await screen.findAllByText('GeoIP 有未保存修改')).length).toBeGreaterThan(0)
+    const rawPane = document.querySelector<HTMLElement>('.ant-tabs-content-active')
+    if (!rawPane) {
+      throw new Error('未找到 Raw 子页')
+    }
+    // 页面里还有未保存 Tag；按 Alert 容器定位警告本身。
+    const geoipDirtyAlert = (await within(rawPane).findAllByText('GeoIP 有未保存修改'))
+      .map((element) => element.closest<HTMLElement>('.ant-alert'))
+      .find((element): element is HTMLElement => element !== null)
+    if (!geoipDirtyAlert) {
+      throw new Error('未找到 GeoIP 未保存修改警告')
+    }
+    expect(screen.getByLabelText('Profile base YAML')).toHaveAttribute('readonly')
+    // 警告可关闭；关闭提示不解除真正阻断保存的只读状态。
+    await user.click(alertCloseButton(geoipDirtyAlert))
+    await waitFor(() => {
+      expect(geoipDirtyAlert).toHaveAttribute('data-show', 'false')
+    })
     expect(screen.getByLabelText('Profile base YAML')).toHaveAttribute('readonly')
 
     await user.click(screen.getByRole('button', { name: /保\s*存/ }))

@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import {
-  Alert,
   App as AntdApp,
   Button,
   Card,
@@ -28,12 +27,7 @@ import {
 import type { DNSPolicy, DNSRule } from '../../api/types'
 import type { DnsFallbackFilterForm } from '../../utils/dnsDraft'
 import type { DnsDraft, DnsValidationIssue } from '../../utils/dnsDraft'
-import {
-  DNS_ROLES,
-  defaultNameserverProblems,
-  groupById,
-  groupSelectOptions,
-} from '../../utils/dnsDraft'
+import { DNS_ROLES, groupById, groupSelectOptions } from '../../utils/dnsDraft'
 import { compileDnsPolicyKey } from '../../utils/dnsModel'
 import { DnsIssuesAlert } from './DnsIssuesAlert'
 import { DnsRuleEditorModal } from './DnsRuleEditorModal'
@@ -51,7 +45,7 @@ function isGeoipPolicyValue(value: string): boolean {
 
 /**
  * DNS 策略子页：角色组选择（nameserver 必填，其余可空省略）、有序
- * nameserver-policy 规则（重复 key 提示 + GeoIP 非合法 key 的明确说明）以及
+ * nameserver-policy 规则（重复 key 提示 + GeoIP 非合法 key 的标记）以及
  * fallback-filter（GeoIP/GeoSite 分流的正确入口，与 fallback 组配合）。
  */
 export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyPanelProps) {
@@ -109,14 +103,6 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
     message.success(index === null ? '策略规则已添加' : '策略规则已更新')
   }
 
-  const defaultGroup = groupById(draft.groups, policy.default_nameserver_group ?? '')
-  const defaultProblems = defaultNameserverProblems(defaultGroup, draft.sources)
-  const fallbackGroupSelected = Boolean(policy.fallback_group)
-  const customFallbackFilter =
-    filter.geosite.length > 0 ||
-    filter.ipcidr.length > 0 ||
-    filter.domain.length > 0 ||
-    filter['geoip-code'].trim() !== 'CN'
   // 规则没有稳定 ID 且允许重复 key 草稿，使用渲染下标作为行 key 字段。
   const ruleRows = policy.rules.map((rule, index) => ({ ...rule, rowKey: String(index) }))
 
@@ -221,24 +207,10 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
 
   return (
     <Flex vertical gap="middle">
-      <Alert
-        type="warning"
-        showIcon
-        title="GeoIP 不是 mihomo nameserver-policy 的合法 key"
-        description="nameserver-policy 规则只支持 domain / suffix_plus / suffix_dot / geosite / rule_set。按 GeoIP / GeoSite 区分 DNS 请配置下方 fallback 组 + fallback-filter（geoip / geoip-code / geosite / ipcidr / domain）；GeoSite 也可以直接写成 geosite 规则。fallback-filter 仅在选择了 fallback 组时生效。"
-      />
       <DnsIssuesAlert title="DNS 策略校验未通过" issues={issues} />
 
       <Card title="角色组" size="small">
         <Flex vertical gap="middle">
-          {draft.groups.length === 0 ? (
-            <Alert
-              type="warning"
-              showIcon
-              title="尚无 DNS 分组"
-              description="请先在「DNS 分组」页创建分组并添加源；nameserver 角色必须选择一个分组。"
-            />
-          ) : null}
           <Form layout="vertical">
             <Row gutter={[16, 0]}>
               {DNS_ROLES.map((role) => (
@@ -266,16 +238,6 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
               ))}
             </Row>
           </Form>
-          {defaultProblems.length > 0 ? (
-            <Alert
-              type="warning"
-              showIcon
-              title="default-nameserver 组包含不能用作默认解析器的源"
-              description={`${defaultProblems
-                .map((source) => `${source.name}（${source.server}）`)
-                .join('、')}。该角色只接受纯 IP（可带协议/端口）或 system；请调整分组或改选其他分组。`}
-            />
-          ) : null}
         </Flex>
       </Card>
 
@@ -319,21 +281,9 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
           <Typography.Text type="secondary">
             选择 fallback 组后，命中以下条件的解析请求改走 fallback 组，未命中走 nameserver 组；未选择 fallback 组时该配置不生效。geoip / geoip-code 基于 GeoIP 数据，geosite 为 GeoSite code 列表，ipcidr 为 CIDR 列表，domain 为域名模式列表。
           </Typography.Text>
-          {!fallbackGroupSelected ? (
-            <Alert
-              type={customFallbackFilter ? 'warning' : 'info'}
-              showIcon
-              title={
-                customFallbackFilter
-                  ? '未选择 fallback 组：已配置的 fallback-filter 不会生效'
-                  : '尚未选择 fallback 组'
-              }
-              description="fallback-filter 需要与 fallback 组配合使用；请在角色组选择 fallback 组后再依赖此配置分流。"
-            />
-          ) : null}
           <Form layout="vertical">
-            <Row gutter={[16, 0]}>
-              <Col xs={24} md={8}>
+            <Row gutter={[16, 0]} align="top">
+              <Col xs={24} md={4}>
                 <Form.Item
                   label="geoip"
                   tooltip="启用 GeoIP 判断：命中 geoip-code 的解析走 fallback 组"
@@ -352,12 +302,9 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
                 <Form.Item
                   label="geoip-code"
                   required
+                  tooltip="GeoIP 国家/地区代码，例如 CN"
                   validateStatus={filter['geoip-code'].trim() === '' ? 'error' : undefined}
-                  help={
-                    filter['geoip-code'].trim() === ''
-                      ? 'geoip-code 不能为空（例如 CN）'
-                      : 'GeoIP 国家/地区代码，例如 CN'
-                  }
+                  help={filter['geoip-code'].trim() === '' ? 'geoip-code 不能为空（例如 CN）' : undefined}
                 >
                   <Input
                     aria-label="fallback-filter geoip-code"
@@ -370,8 +317,8 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
                   />
                 </Form.Item>
               </Col>
-              <Col xs={24} md={8}>
-                <Form.Item label="geosite" extra="GeoSite code 列表，例如 gfw、cn">
+              <Col xs={24} md={12}>
+                <Form.Item label="geosite" tooltip="GeoSite code 列表，例如 gfw、cn">
                   <Select
                     aria-label="fallback-filter geosite"
                     mode="tags"
@@ -384,8 +331,10 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
                   />
                 </Form.Item>
               </Col>
+            </Row>
+            <Row gutter={[16, 0]} align="top">
               <Col xs={24} md={12}>
-                <Form.Item label="ipcidr" extra="CIDR 前缀列表，例如 240.0.0.0/4">
+                <Form.Item label="ipcidr" tooltip="CIDR 前缀列表，例如 240.0.0.0/4">
                   <Select
                     aria-label="fallback-filter ipcidr"
                     mode="tags"
@@ -399,7 +348,7 @@ export function DnsPolicyPanel({ draft, issues, disabled, onChange }: DnsPolicyP
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
-                <Form.Item label="domain" extra="域名模式列表，例如 +.example.com">
+                <Form.Item label="domain" tooltip="域名模式列表，例如 +.example.com">
                   <Select
                     aria-label="fallback-filter domain"
                     mode="tags"

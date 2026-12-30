@@ -89,19 +89,15 @@ interface MobileProfileConfigNoticeProps {
   title: string
   profileId: string
   profileName: string
-  ownershipTitle: string
-  ownershipDescription: string
   hiddenTitle: string
   hiddenDescription: string
 }
 
-/** 窄屏顶层配置页提示：隐藏复杂编辑器，只保留 Profile 归属与跳转入口。 */
+/** 窄屏顶层配置页提示：隐藏复杂编辑器，只保留跳转入口。 */
 export function MobileProfileConfigNotice({
   title,
   profileId,
   profileName,
-  ownershipTitle,
-  ownershipDescription,
   hiddenTitle,
   hiddenDescription,
 }: MobileProfileConfigNoticeProps) {
@@ -111,8 +107,7 @@ export function MobileProfileConfigNotice({
       <Typography.Title level={4}>{title}</Typography.Title>
       <Card title={`当前 Profile：${profileName}`}>
         <Flex vertical gap="middle">
-          <Alert type="info" showIcon title={ownershipTitle} description={ownershipDescription} />
-          <Alert type="info" showIcon title={hiddenTitle} description={hiddenDescription} />
+          <Alert type="info" showIcon closable title={hiddenTitle} description={hiddenDescription} />
           <Space wrap>
             <Button onClick={() => navigate('/profiles')}>返回 Profiles</Button>
             <Button onClick={() => navigate(`/profiles/${profileId}`)}>返回 Profile 编辑</Button>

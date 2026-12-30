@@ -133,7 +133,7 @@ async function pasteIntoBaseEditor(page: Page, content: string): Promise<void> {
   }, content)
 }
 
-test('Profile Base：DNS 入口、GeoIP 保存、Raw 同步与 DNS 模型约束 422', async ({ page }) => {
+test('Profile Base：GeoIP 保存、Raw 同步与 DNS 模型约束 422', async ({ page }) => {
   const state: ProfileState = {
     raw: 'mixed-port: 7891\nalpha-section:\n  keep: true\n',
     geoOverrides: {},
@@ -204,14 +204,14 @@ test('Profile Base：DNS 入口、GeoIP 保存、Raw 同步与 DNS 模型约束 
   await expect(page.getByRole('heading', { name: 'Router' })).toBeVisible()
   await page.getByRole('tab', { name: 'Base', exact: true }).click()
 
-  // Base 仅保留 GeoIP / Raw，DNS 通过入口前往 DNS 配置页。
-  await expect(page.getByText('DNS 由 DNS 配置页管理')).toBeVisible()
+  // Base 仅保留 GeoIP / Raw；固定 DNS 与受管 DNS 提示已移除。
   await expect(page.getByRole('tab', { name: 'GeoIP', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Raw', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'DNS', exact: true })).toHaveCount(0)
+  await expect(page.getByText('DNS 由 DNS 配置页管理')).toHaveCount(0)
   await expect(
     page.getByText('proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成'),
-  ).toBeVisible()
+  ).toHaveCount(0)
 
   // GeoIP 保存：只提交 geoip 覆盖，Raw 同步为新 Base。
   await page.getByLabel('geox-url.geoip').fill('https://geo.example.test/geoip.dat')

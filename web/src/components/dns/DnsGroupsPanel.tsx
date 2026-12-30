@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import {
-  Alert,
   App as AntdApp,
   Button,
   Flex,
@@ -175,14 +174,6 @@ export function DnsGroupsPanel({ draft, issues, disabled, onChange }: DnsGroupsP
           添加 DNS 分组
         </Button>
       </Flex>
-      {draft.sources.length === 0 ? (
-        <Alert
-          type="warning"
-          showIcon
-          title="尚无 DNS 源"
-          description="请先在「DNS 源」页添加源，再创建分组并选择有序成员。"
-        />
-      ) : null}
       <DnsIssuesAlert title="DNS 分组校验未通过" issues={issues} />
       <Table<DNSGroup>
         size="small"

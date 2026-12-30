@@ -158,9 +158,9 @@ func TestProfileDNSLegacyDerivesFromTemplateDefaults(t *testing.T) {
 	if _, dnsConfig := storedProfileDNS(t, env, "router"); dnsConfig != "" {
 		t.Fatalf("GET wrote a DNS model: %q", dnsConfig)
 	}
-	if len(first.Warnings) != 1 || first.Warnings[0].Code != "DNS_MODEL_DERIVED" ||
-		first.Warnings[0].Severity != domain.SeverityWarning ||
-		!strings.Contains(first.Warnings[0].Message, "built-in DNS defaults") {
+	// Derivation is conveyed by source=legacy/derived=true; the derived model
+	// from template defaults has no real warning to report.
+	if len(first.Warnings) != 0 {
 		t.Fatalf("warnings = %+v", first.Warnings)
 	}
 	if len(first.Managed.Keys) != 2 || len(first.Managed.Ignored) != 0 {
@@ -289,8 +289,8 @@ func TestProfileDNSLegacyDerivesFromBaseFields(t *testing.T) {
 		t.Fatalf("fallback-filter geosite = %#v", filter["geosite"])
 	}
 
-	// Warnings explain the legacy derivation, the skipped key and the missing
-	// rule-provider.
+	// Warnings explain the skipped key and the missing rule-provider; the
+	// derivation itself is conveyed by source=legacy/derived=true.
 	codes := map[domain.DiagnosticCode]int{}
 	for _, warning := range view.Warnings {
 		if warning.Severity != domain.SeverityWarning {
@@ -298,11 +298,8 @@ func TestProfileDNSLegacyDerivesFromBaseFields(t *testing.T) {
 		}
 		codes[warning.Code]++
 	}
-	if codes["DNS_MODEL_DERIVED"] != 1 {
-		t.Fatalf("legacy derivation warnings = %+v", view.Warnings)
-	}
-	if !strings.Contains(findWarning(t, view.Warnings, "DNS_MODEL_DERIVED").Message, "dns.direct-nameserver") {
-		t.Fatalf("legacy warning does not list model-owned fields: %+v", view.Warnings)
+	if codes["DNS_MODEL_DERIVED"] != 0 {
+		t.Fatalf("legacy derivation warning must not be emitted: %+v", view.Warnings)
 	}
 	if codes["DNS_MODEL_POLICY_KEY_SKIPPED"] != 1 || codes["DNS_MODEL_RULE_SET_MISSING"] != 1 {
 		t.Fatalf("derivation warnings = %+v", view.Warnings)

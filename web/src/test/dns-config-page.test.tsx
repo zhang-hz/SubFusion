@@ -120,6 +120,24 @@ function createGate(): { promise: Promise<void>; release: () => void } {
   return { promise, release }
 }
 
+/** 取 Alert 的 AntD 关闭按钮；仅 info/warning 提示带该按钮，错误汇总不带。 */
+function alertCloseButton(alert: HTMLElement): HTMLElement {
+  const button = alert.querySelector<HTMLElement>('.ant-alert-close-icon')
+  if (!button) {
+    throw new Error('Alert 缺少关闭按钮')
+  }
+  return button
+}
+
+/** 按可见文案定位所在 Alert 容器。 */
+function alertFor(container: HTMLElement, text: string): HTMLElement {
+  const alert = within(container).getByText(text).closest<HTMLElement>('.ant-alert')
+  if (!alert) {
+    throw new Error(`未找到 Alert：${text}`)
+  }
+  return alert
+}
+
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole('tab', { name }))
 }
@@ -157,17 +175,20 @@ beforeEach(() => {
 })
 
 describe('顶层 DNS 配置页：结构与四个子页', () => {
-  it('展示模型来源、系统生成提示、不自动刷新提示与源/分组/策略/高级内容', async () => {
+  it('展示模型来源与源/分组/策略/高级内容，不再展示固定页面提示', async () => {
     const user = userEvent.setup()
     const { requests } = await openDnsPage(dnsView())
 
     expect(screen.getByText('来源：DNS 模型')).toBeInTheDocument()
+    // 归属、proxy-server 自动生成与“保存不自动刷新”的固定提示已移除；
+    // 保存成功消息仍保留“当前配置未自动刷新”说明。
+    expect(screen.queryByText('这些配置归属于当前 Profile')).not.toBeInTheDocument()
     expect(
-      screen.getByText(
+      screen.queryByText(
         'proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成',
       ),
-    ).toBeInTheDocument()
-    expect(screen.getByText('保存不会自动刷新当前已发布配置')).toBeInTheDocument()
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('保存不会自动刷新当前已发布配置')).not.toBeInTheDocument()
     expect(screen.queryByText('当前由 Base DNS 派生；保存后切换到 DNS 模型')).not.toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'DNS 源', selected: true })).toBeInTheDocument()
 
@@ -190,25 +211,66 @@ describe('顶层 DNS 配置页：结构与四个子页', () => {
     expect(within(activePane()).getByText('规则目标 × 2')).toBeInTheDocument()
     expect(within(activePane()).getByText('未引用')).toBeInTheDocument()
 
-    // DNS 策略：角色必填/可空语义、规则编译结果与 GeoIP 语义说明。
+    // DNS 策略：角色必填/可空语义、规则编译结果与 fallback-filter 栅格。
     await openTab(user, 'DNS 策略')
     expect(
-      within(activePane()).getByText('GeoIP 不是 mihomo nameserver-policy 的合法 key'),
-    ).toBeInTheDocument()
+      within(activePane()).queryByText('GeoIP 不是 mihomo nameserver-policy 的合法 key'),
+    ).not.toBeInTheDocument()
     expect(within(activePane()).getAllByText('不设置（省略该字段）').length).toBeGreaterThan(0)
     expect(within(activePane()).getAllByText('example.test').length).toBeGreaterThan(0)
     expect(within(activePane()).getByText('geosite:cn')).toBeInTheDocument()
     expect(
       within(activePane()).getByText('fallback-filter（GeoIP / GeoSite 分流）'),
     ).toBeInTheDocument()
+    // fallback-filter 栅格：第一行 geoip(4)+geoip-code(8)+geosite(12)，第二行 ipcidr/domain 各 12。
+    const fallbackCard = within(activePane())
+      .getByText('fallback-filter（GeoIP / GeoSite 分流）')
+      .closest<HTMLElement>('.ant-card')
+    if (!fallbackCard) {
+      throw new Error('未找到 fallback-filter 卡片')
+    }
+    // Form.Item 内部也用 .ant-row/.ant-col 排 label 与控件；只取本卡片的两行栅格。
+    const fallbackRows = Array.from(
+      fallbackCard.querySelectorAll<HTMLElement>('.ant-row'),
+    ).filter((row) =>
+      Array.from(row.children).some((child) => child.classList.contains('ant-col-xs-24')),
+    )
+    expect(fallbackRows).toHaveLength(2)
+    const firstRowCols = Array.from(fallbackRows[0]?.children ?? []) as HTMLElement[]
+    const secondRowCols = Array.from(fallbackRows[1]?.children ?? []) as HTMLElement[]
+    expect(firstRowCols).toHaveLength(3)
+    expect(secondRowCols).toHaveLength(2)
+    expect(firstRowCols[0]).toHaveClass('ant-col-md-4')
+    expect(firstRowCols[1]).toHaveClass('ant-col-md-8')
+    expect(firstRowCols[2]).toHaveClass('ant-col-md-12')
+    expect(secondRowCols[0]).toHaveClass('ant-col-md-12')
+    expect(secondRowCols[1]).toHaveClass('ant-col-md-12')
+    // 窄屏每项独占整行，纵向堆叠。
+    for (const col of [...firstRowCols, ...secondRowCols]) {
+      expect(col).toHaveClass('ant-col-xs-24')
+    }
+    const geoipControl = within(fallbackCard).getByRole('switch', {
+      name: 'fallback-filter geoip',
+    })
+    const geoipCodeControl = within(fallbackCard).getByLabelText('fallback-filter geoip-code')
+    const geositeControl = within(fallbackCard).getByLabelText('fallback-filter geosite')
+    expect(
+      geoipControl.compareDocumentPosition(geoipCodeControl) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      geoipCodeControl.compareDocumentPosition(geositeControl) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
 
-    // 高级：完整高级字段与 fallback-filter 入口说明。
+    // 高级：完整高级字段；固定说明提示已移除。
     await openTab(user, '高级')
     expect(screen.getByLabelText('listen')).toHaveValue('')
     expect(screen.getByLabelText('fake-ip-range')).toHaveValue('198.18.0.1/16')
     expect(screen.getByLabelText('cache-max-size')).toHaveValue('4096')
     expect(screen.getByRole('switch', { name: 'enable' })).toBeChecked()
-    expect(screen.getByText('fallback-filter 在「DNS 策略」页编辑')).toBeInTheDocument()
+    expect(screen.queryByText('fallback-filter 在「DNS 策略」页编辑')).not.toBeInTheDocument()
+    expect(screen.queryByText('保存会提交全部高级字段')).not.toBeInTheDocument()
   }, LONG_TEST_TIMEOUT)
 })
 
@@ -386,6 +448,12 @@ describe('DNS 源子页', () => {
     expect(within(dialog).getByLabelText('proxy')).toHaveValue('RULES')
     expect(within(dialog).getByText('已保留的片段（1）')).toBeInTheDocument()
     expect(within(dialog).getByText('foo=bar')).toBeInTheDocument()
+    // 保留的 info 提示可关闭，关闭后本弹窗内不再显示。
+    const preservedAlert = alertFor(dialog, '已保留的片段（1）')
+    await user.click(alertCloseButton(preservedAlert))
+    await waitFor(() => {
+      expect(preservedAlert).toHaveAttribute('data-show', 'false')
+    })
     expect(within(dialog).getByTestId('dns-server-preview')).toHaveTextContent(
       'https://dns.extra.test/dns-query#RULES&foo=bar',
     )
@@ -404,7 +472,12 @@ describe('DNS 源子页', () => {
     // 未知协议：自动进入原始 server 字符串模式，保留原字符串并可修改。
     await user.click(screen.getByRole('button', { name: '编辑源 FTP DNS' }))
     dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('无法用结构化字段表示')).toBeInTheDocument()
+    const rawNoteAlert = alertFor(dialog, '无法用结构化字段表示')
+    expect(rawNoteAlert).toBeInTheDocument()
+    await user.click(alertCloseButton(rawNoteAlert))
+    await waitFor(() => {
+      expect(rawNoteAlert).toHaveAttribute('data-show', 'false')
+    })
     expect(within(dialog).getByRole('textbox', { name: '原始 server 字符串' })).toHaveValue(
       'ftp://1.1.1.1/custom#x=1&y',
     )
@@ -412,6 +485,11 @@ describe('DNS 源子页', () => {
     await user.type(within(dialog).getByRole('textbox', { name: '原始 server 字符串' }), 'ftp://2.2.2.2/custom#z=2')
     expect(within(dialog).getByText('server 字符串语法校验通过')).toBeInTheDocument()
     expect(within(dialog).getAllByText(/未内置协议 ftp/).length).toBeGreaterThan(0)
+    const syntaxOkAlert = alertFor(dialog, 'server 字符串语法校验通过')
+    await user.click(alertCloseButton(syntaxOkAlert))
+    await waitFor(() => {
+      expect(syntaxOkAlert).toHaveAttribute('data-show', 'false')
+    })
     await user.click(within(dialog).getByRole('button', { name: '保存源' }))
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -602,9 +680,12 @@ describe('DNS 策略子页', () => {
     })
     await openTab(user, 'DNS 策略')
 
-    // GeoIP 说明与角色语义。
+    // 顶部 GeoIP 大提示已移除；角色语义与 fallback-filter 卡片说明保留。
     expect(
-      within(activePane()).getByText('GeoIP 不是 mihomo nameserver-policy 的合法 key'),
+      within(activePane()).queryByText('GeoIP 不是 mihomo nameserver-policy 的合法 key'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(activePane()).getByText(/未选择 fallback 组时该配置不生效/),
     ).toBeInTheDocument()
     expect(within(activePane()).getByText(/不选则省略 dns\.fallback/)).toBeInTheDocument()
     expect(
@@ -617,12 +698,15 @@ describe('DNS 策略子页', () => {
       within(activePane()).getByLabelText('default-nameserver 组'),
       'Default（2 个源）',
     )
+    // 重复的专项 Alert 已移除；校验错误汇总仍展示同一问题。
     expect(
-      await within(activePane()).findByText('default-nameserver 组包含不能用作默认解析器的源'),
+      await within(activePane()).findByText(
+        /default-nameserver 组「Default」包含不能用作默认解析器的源/,
+      ),
     ).toBeInTheDocument()
     expect(
-      within(activePane()).getByText(/default-nameserver 组「Default」包含不能用作默认解析器的源/),
-    ).toBeInTheDocument()
+      within(activePane()).queryByText('default-nameserver 组包含不能用作默认解析器的源'),
+    ).not.toBeInTheDocument()
     await chooseOption(
       user,
       within(activePane()).getByLabelText('default-nameserver 组'),
@@ -630,16 +714,14 @@ describe('DNS 策略子页', () => {
     )
     await waitFor(() => {
       expect(
-        within(activePane()).queryByText('default-nameserver 组包含不能用作默认解析器的源'),
+        within(activePane()).queryByText(/default-nameserver 组「Default」包含不能用作默认解析器的源/),
       ).not.toBeInTheDocument()
     })
 
-    // 选择 fallback 组后，fallback-filter 生效提示消失。
-    expect(within(activePane()).getByText('尚未选择 fallback 组')).toBeInTheDocument()
+    // 未选择 fallback 组时不再弹出固定 Alert。
+    expect(within(activePane()).queryByText('尚未选择 fallback 组')).not.toBeInTheDocument()
     await chooseOption(user, within(activePane()).getByLabelText('fallback 组'), 'Default（2 个源）')
-    await waitFor(() => {
-      expect(within(activePane()).queryByText('尚未选择 fallback 组')).not.toBeInTheDocument()
-    })
+    expect(within(activePane()).queryByText('尚未选择 fallback 组')).not.toBeInTheDocument()
 
     // 添加规则：必填校验 → 非法域名 → GeoIP 非法 key 提示 → 合法 suffix_plus。
     await user.click(within(activePane()).getByRole('button', { name: /添加规则/ }))
@@ -660,7 +742,15 @@ describe('DNS 策略子页', () => {
     expect(
       await within(dialog).findByText(/GeoIP 不是 mihomo nameserver-policy 的合法 key；请改用/),
     ).toBeInTheDocument()
-    expect(within(dialog).getByText('GeoIP 不是 nameserver-policy 的合法 key')).toBeInTheDocument()
+    const geoipContextAlert = alertFor(dialog, 'GeoIP 不是 nameserver-policy 的合法 key')
+    // GeoIP 上下文警告可关闭；字段错误（阻断保存）在关闭后仍显示。
+    await user.click(alertCloseButton(geoipContextAlert))
+    await waitFor(() => {
+      expect(geoipContextAlert).toHaveAttribute('data-show', 'false')
+    })
+    expect(
+      within(dialog).getByText(/GeoIP 不是 mihomo nameserver-policy 的合法 key；请改用/),
+    ).toBeInTheDocument()
 
     await chooseOption(user, within(dialog).getByLabelText('匹配类型'), 'suffix_plus（子域名，+.value）')
     await user.clear(valueInput)
@@ -776,6 +866,11 @@ describe('高级子页与保存前校验', () => {
       within(activePane()).getByText('Base 中保留了表单未展示的未知 DNS 字段'),
     ).toBeInTheDocument()
     expect(within(activePane()).getByText('custom-dns-field')).toBeInTheDocument()
+    const unknownAlert = alertFor(activePane(), 'Base 中保留了表单未展示的未知 DNS 字段')
+    await user.click(alertCloseButton(unknownAlert))
+    await waitFor(() => {
+      expect(unknownAlert).not.toBeVisible()
+    })
 
     // 打开 prefer-h3、填 listen、清空 listen-routing-mark。
     await user.click(screen.getByRole('switch', { name: 'prefer-h3' }))
@@ -823,7 +918,7 @@ describe('高级子页与保存前校验', () => {
 })
 
 describe('旧 Profile 派生与保存', () => {
-  it('legacy 派生来源提示与保存后切换为 DNS 模型', async () => {
+  it('legacy 派生来源标记、真实 warning 可关闭与保存后切换为 DNS 模型', async () => {
     const user = userEvent.setup()
     const legacy = legacyDnsView()
     const savedView = dnsView({ model: legacy.model })
@@ -832,8 +927,21 @@ describe('旧 Profile 派生与保存', () => {
     })
 
     expect(screen.getByText('来源：Base DNS 派生')).toBeInTheDocument()
-    expect(screen.getByText('当前由 Base DNS 派生；保存后切换到 DNS 模型')).toBeInTheDocument()
-    expect(screen.getByText(/DNS_MODEL_DERIVED/)).toBeInTheDocument()
+    // 派生方式由来源 Tag 表达，不再展示固定 Alert 与无信息量的 DNS_MODEL_DERIVED warning。
+    expect(screen.queryByText('当前由 Base DNS 派生；保存后切换到 DNS 模型')).not.toBeInTheDocument()
+    expect(screen.queryByText(/DNS_MODEL_DERIVED/)).not.toBeInTheDocument()
+    // 真实的派生 warning 仍展示，且可关闭。
+    expect(screen.getByText('服务端提示（1）')).toBeInTheDocument()
+    expect(screen.getByText(/DNS_MODEL_POLICY_KEY_SKIPPED/)).toBeInTheDocument()
+    const warningAlert = screen.getByText('服务端提示（1）').closest<HTMLElement>('.ant-alert')
+    if (!warningAlert) {
+      throw new Error('未找到服务端提示 Alert')
+    }
+    await user.click(alertCloseButton(warningAlert))
+    await waitFor(() => {
+      expect(warningAlert).not.toBeVisible()
+    })
+    expect(screen.getByText(/DNS_MODEL_POLICY_KEY_SKIPPED/)).not.toBeVisible()
     expect(screen.queryByText('有未保存修改')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /保存 DNS/ }))
@@ -851,6 +959,7 @@ describe('旧 Profile 派生与保存', () => {
       ).not.toBeInTheDocument()
     })
     expect(await screen.findByText(/DNS 已保存；Raw Base 与 Profile 已同步/)).toBeInTheDocument()
+    expect(await screen.findByText(/当前配置未自动刷新/)).toBeInTheDocument()
   })
 })
 
@@ -1215,7 +1324,7 @@ describe('保存后同步 Raw Base 与 Profile 状态', () => {
     await user.click(screen.getByRole('button', { name: /返回 Profile 编辑/ }))
     expect(await screen.findByRole('heading', { name: 'Router' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Base' }))
-    await screen.findByText('DNS 由 DNS 配置页管理')
+    expect(await screen.findByRole('tab', { name: 'Raw' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Raw' }))
     const editor = await screen.findByLabelText('Profile base YAML')
     await waitFor(() => {

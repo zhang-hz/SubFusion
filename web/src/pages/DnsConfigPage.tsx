@@ -72,17 +72,6 @@ function firstErrorSection(error: unknown): DnsSection | null {
   return null
 }
 
-function DnsOwnershipAlert({ profileName }: { profileName: string }) {
-  return (
-    <Alert
-      type="info"
-      showIcon
-      title="这些配置归属于当前 Profile"
-      description={`归属 Profile：${profileName}。DNS 源、分组、策略与高级字段保存在当前 Profile 的 DNS 模型中；顶部切换 Profile 会加载对应 Profile 的 DNS 配置，不会自动刷新已发布的当前配置。`}
-    />
-  )
-}
-
 interface DnsPageFrameProps {
   profileId: string
   profileName: string
@@ -91,7 +80,7 @@ interface DnsPageFrameProps {
   children: ReactNode
 }
 
-/** 顶层 DNS 页框架：标题、入口按钮、当前 Profile 卡片与归属说明。 */
+/** 顶层 DNS 页框架：标题、入口按钮与当前 Profile 卡片。 */
 function DnsPageFrame({ profileId, profileName, tags, saveButton, children }: DnsPageFrameProps) {
   const navigate = useNavigate()
   return (
@@ -113,10 +102,7 @@ function DnsPageFrame({ profileId, profileName, tags, saveButton, children }: Dn
         </Space>
       </Flex>
       <Card title={`当前 Profile：${profileName}`} extra={saveButton}>
-        <Flex vertical gap="middle">
-          <DnsOwnershipAlert profileName={profileName} />
-          {children}
-        </Flex>
+        <Flex vertical gap="middle">{children}</Flex>
       </Card>
     </Flex>
   )
@@ -212,30 +198,11 @@ function DnsEditor({ view, profileId, profileName }: DnsEditorProps) {
         </Button>
       }
     >
-      {legacy ? (
-        <Alert
-          type="warning"
-          showIcon
-          title="当前由 Base DNS 派生；保存后切换到 DNS 模型"
-          description="当前 Profile 没有 DNS 模型，下方模型由 Base 有效 DNS（模板默认叠加 Base 覆盖）派生。请先核对源、分组与策略；点击“保存 DNS”会以当前草稿落库为 DNS 模型，并移除 Base 中的 nameserver / fallback / default-nameserver / direct-nameserver / nameserver-policy，之后由 DNS 模型接管。"
-        />
-      ) : null}
-      <Alert
-        type="info"
-        showIcon
-        title="proxy-server-nameserver 与 proxy-server-nameserver-policy 由系统按源自动生成"
-        description="这两个字段由 dnsfusion 按源自动生成，DNS 模型与高级字段都不提供编辑，Raw 写入会返回 422 BASE_MANAGED_DNS。保存 DNS 后模型接管常规 DNS 列表与策略（nameserver / fallback / default-nameserver / direct-nameserver / nameserver-policy，编译生成），Base 中这五个字段会被移除；Profile 已有 DNS 模型时，Raw Base 再写入这五个字段会返回 422 BASE_DNS_MODEL_MANAGED。"
-      />
-      <Alert
-        type="info"
-        showIcon
-        title="保存不会自动刷新当前已发布配置"
-        description="保存 DNS 只更新当前 Profile 的 DNS 模型与 Base，不会自动刷新 Profile 当前已发布配置；需在合并预览执行“刷新发布”或等待订阅请求重新生成后生效。"
-      />
       {view.warnings.length > 0 ? (
         <Alert
           type="warning"
           showIcon
+          closable
           title={`服务端提示（${view.warnings.length}）`}
           description={
             <Flex vertical gap={4}>
@@ -357,10 +324,8 @@ export function DnsConfigPage() {
             title={DNS_TITLE}
             profileId={profileId}
             profileName={profileName}
-            ownershipTitle="这些配置归属于当前 Profile"
-            ownershipDescription={`归属 Profile：${profileName}。DNS 源、分组、策略与高级字段保存在当前 Profile 的 DNS 模型中；顶部切换 Profile 会加载对应 Profile 的 DNS 配置，不会自动刷新已发布的当前配置。`}
             hiddenTitle="窄屏隐藏 DNS 编辑器"
-            hiddenDescription="DNS 源、分组、策略与高级字段属于复杂配置编辑器，请在桌面端编辑；窄屏保留当前 Profile 归属与跳转入口。"
+            hiddenDescription="DNS 源、分组、策略与高级字段属于复杂配置编辑器，请在桌面端编辑；窄屏保留跳转入口。"
           />
         ) : (
           <DnsConfigContent profileId={profileId} profileName={profileName} />

@@ -99,6 +99,7 @@ export function ProfileGeoIPForm({
         <Alert
           type="warning"
           showIcon
+          closable
           title="Raw 有未保存修改"
           description="请先保存或放弃 Raw 修改，再编辑/保存 GeoIP，避免两边状态互相覆盖。"
           action={
@@ -108,12 +109,6 @@ export function ProfileGeoIPForm({
           }
         />
       ) : null}
-      <Alert
-        type="info"
-        showIcon
-        title="留空使用内核默认"
-        description="表单显示 Base 中的覆盖值；placeholder 为 mihomo v1.19.34 默认值。留空保存会删除 Base 覆盖并回退到内核默认。"
-      />
       <Form
         form={form}
         layout="vertical"
